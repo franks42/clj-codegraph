@@ -357,11 +357,11 @@ Name resolution must accept what agents actually type: an unqualified name insid
 
 The same operations are reachable through three front doors, all thin:
 
-| Front door      | How the agent uses it                                                                      | Context cost                                          | Notes                                                       |
-| --------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------- |
-| bb CLI          | `cg callers signet.key/kid --limit 20` through Bash; EDN out                               | none until used                                       | M2; also what humans use; output can be piped              |
-| Claude Code skill | a short `SKILL.md`: when to use which command, with examples; runs the CLI               | the skill's one-line description until it's loaded   | Claude Code only; Bash permission prompts possible          |
-| MCP adapter     | the operations as MCP tools (M5)                                                           | every tool definition, on every turn                  | works in any MCP client; structured arguments               |
+| Front door        | How the agent uses it                                                      | Context cost                                       | Notes                                              |
+| ----------------- | -------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------- |
+| bb CLI            | `cg callers signet.key/kid --limit 20` through Bash; EDN out               | none until used                                    | M2; also what humans use; output can be piped      |
+| Claude Code skill | a short `SKILL.md`: when to use which command, with examples; runs the CLI | the skill's one-line description until it's loaded | Claude Code only; Bash permission prompts possible |
+| MCP adapter       | the operations as MCP tools (M5)                                           | every tool definition, on every turn               | works in any MCP client; structured arguments      |
 
 **Which door works best is an empirical question, and part of the A/B** (S5, S6): token savings depend on the fixed per-turn cost of tool definitions, and whether agents pick the tools unprompted depends on how the skill text or tool descriptions are written. See O9.
 
