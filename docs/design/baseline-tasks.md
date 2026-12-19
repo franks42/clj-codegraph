@@ -7,17 +7,31 @@
 
 ## How the A/B runs
 
-- **Arms:** (A) Claude Code with native file tools plus a REPL, no codegraph; (B) the same plus the codegraph MCP tools and the CLAUDE.md snippet (M5). Same model, same prompt, fresh session per run.
+- ~~**Arms:** (A) Claude Code with native file tools plus a REPL, no codegraph; (B) the same plus the codegraph MCP tools and the CLAUDE.md snippet (M5). Same model, same prompt, fresh session per run.~~ Replaced by the arm variants below (design §8.1, O9).
+- **Arms.** Same model, same task prompt, fresh session per run. Every B arm reaches the same daemon operations; only the front door differs.
+
+| Arm | Setup                                                                                           | What it measures                                              |
+| --- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| A   | Claude Code with native file tools plus a REPL; no codegraph                                     | the baseline                                                  |
+| B1  | A + the `cg` bb CLI + a Claude Code skill (`SKILL.md`: when to use which command, examples)      | named operations through skill + CLI                          |
+| B2  | A + the same operations as MCP tools (M5) + a CLAUDE.md snippet saying when to use them          | named operations through MCP                                  |
+| B3  | A + only `cg q` (read-only Datalog) + a schema document and the daemon's snapshot-scoping rules  | how much the named operations are worth over raw Datalog      |
+
+- **Keeping the B arms comparable:** the guidance text (when to reach for the tools) is the same in substance across B1, B2 and B3, adapted to each door. The fixed context cost of each door (tool definitions, skill description, schema document) is measured once, separately, so per-turn overhead can be told apart from per-task savings.
+- **Two phases** (O9):
+  1. **Phase 1, choose the door:** a subset of 5 tasks covering each kind (T3 callers, T4 impact, T8 effects, T11 reachability, T12 edit) × arms A, B1, B2, B3 × 3 runs = 60 sessions.
+  2. **Phase 2, full A/B:** all 13 tasks × arm A and the best B arm from phase 1 × 3 runs = 78 sessions. "Best" = most token savings without lower success; a tie goes to the door with higher unprompted tool use (S6).
+- If phase 1 shows B3 close to B1/B2, that's a finding in itself: the schema plus rules would be enough, and the named operations could stay small.
 - **Repos pinned** to these commits, each run in a fresh clone or worktree so edit tasks can't leak between runs:
 
-| Repo          | Commit    | Note                                      |
-| ------------- | --------- | ----------------------------------------- |
-| stroopwafel   | `4d432fb` |                                           |
-| signet        | `ec08f9f` |                                           |
+| Repo          | Commit    | Note                                              |
+| ------------- | --------- | ------------------------------------------------- |
+| stroopwafel   | `4d432fb` |                                                   |
+| signet        | `ec08f9f` |                                                   |
 | bb-mcp-server | `638abc0` | working tree has 2 untracked dirs; use the commit |
 
-- **Runs:** 3 per task per arm (S5).
-- **Measured per run:** total tokens (in + out), tool calls, wall time, success (the check below), and for B whether the agent used the tools when they applied (S6).
+- **Runs:** 3 per task per arm (S5); 138 sessions over both phases.
+- **Measured per run:** total tokens (in + out), tool calls, wall time, success (the check below), and for the B arms whether the agent used the tools when they applied (S6).
 - **Ground truth must not come from codegraph itself.** Each check names an independent source: clojure-lsp references, clj-kondo analysis run directly, the repo's test suite, `git grep`, or Frank's labels.
 - **Success** is binary per run. For list-type answers: recall ≥ 95% and no more than one wrong item, unless the task says otherwise.
 
