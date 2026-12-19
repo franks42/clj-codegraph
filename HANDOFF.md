@@ -69,6 +69,7 @@ Notes:
 - Effect seed table goes in `resources/effects-seed.edn`, keyed by FQN symbol. Each entry is an effect keyword set. Include the allow-list for pure interop (`Math/*`, common `String` methods).
 - Var identity is the FQN symbol. For `.cljc`, include `:lang` until O5 is decided.
 - Every command takes `--limit` / `--offset` and returns `{:total n :items [...]}`.
+- All writes follow design §6.3 (immutable objects put-if-absent, CAS on refs, one committer thread, jobs de-duplicated by output key). Concurrent agent writes of graph-only data are a requirement, so build the write path for it from M1 on, even before agents use it.
 - No UI work. The v1 Mermaid viewer stays in `code-expert`, untouched.
 
 ---

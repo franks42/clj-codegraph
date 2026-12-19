@@ -29,7 +29,7 @@ Clojure has an unusually good foundation for building this ourselves:
 
 ## 3. Non-goals (for stage 1)
 
-- No editing through the tool. Files and git stay the single source of truth.
+- No editing of code through the tool. Files and git stay the single source of truth for code. Agents can write graph-only data (effect overrides, notes, labels, checkpoints, index jobs) concurrently through the daemon (§6.3).
 - No UI work beyond what's needed for debugging. The earlier Mermaid viewer stays in `code-expert` (v1).
 - No runtime tracing, REPL-state capture or "staleness of the live image" tracking. That was clj-surveyor's scope; see §4.
 - No macroexpansion engine. Macros are handled through clj-kondo configuration (`:lint-as`, hooks) and declared effect annotations.
@@ -125,15 +125,16 @@ Git already gives every file content a hash (the blob SHA), and that's the dedup
 - **Forward edges only, no stored back-pointers.** Usages live in the unit that contains the call site (a file version or a library snapshot), pointing at a target FQN. "Who uses X" is a query over the `:usage/to` index, scoped to a snapshot. So adding or changing a project never rewrites anything inside a library or another project. This avoids both write contention and cache invalidation.
 - **The one cross-unit derived fact is propagated effects.** A library var's transitive effects depend on the versions of *its* dependencies, and those are chosen by the consuming project's resolution. So propagated effects are cached under a key made from the hash of the dependency closure (the lib plus resolved dep versions), and shared between projects that resolve the same closure.
 
-### 6.2 Concurrency: many readers, one writer per snapshot
+### 6.2 Concurrency: many readers, many writers, one commit queue
 
 LMDB (and therefore Datalevin) serializes writes: one write transaction at a time, while readers run concurrently, each on its own consistent snapshot. That fits a design where:
 
-- **Agents never write the graph directly in stage 1.** They change files and commits, and the indexer derives the facts. Two agents can't produce conflicting graph writes, because they don't produce graph writes at all.
-- **Writers:** one indexer process per repo owns all writes. It updates the worktree snapshot(s) it watches and adds commit snapshots.
+- ~~**Agents never write the graph directly in stage 1.** They change files and commits, and the indexer derives the facts. Two agents can't produce conflicting graph writes, because they don't produce graph writes at all.~~ Superseded 2026-12-19: concurrent agent writes are a requirement. See §6.3.
+- ~~**Writers:** one indexer process per repo owns all writes. It updates the worktree snapshot(s) it watches and adds commit snapshots.~~ Superseded: indexers, ingestion jobs and agents are all writers, and they all follow the same write model (§6.3).
+- **Writers:** many at once (agents, file indexers, several ingestion jobs). Their work runs in parallel; only the short commit step is serialized.
 - **Readers:** any number of agents, through the CLI/MCP (and the read-only `q` escape hatch).
 - **Deployment: one daemon owns the database; every client goes through it.** This was the 2025 architecture (`scittle-nrepl-bb-dl-db`). The daemon serializes writes in one queue, runs on-demand dependency indexing jobs (de-duplicated: two agents asking for the same library trigger one analysis), enforces read-only for agents in its API, and listens on a **Unix domain socket** (file-permission access control, no port) and/or 127.0.0.1. The CLI is a thin bb client; the MCP adapter is a thin stdio shim.
-- **Writers submit jobs, the daemon writes.** File watchers, the release monitor and (in stage 2) agents never open the database. They send jobs or write requests to the daemon, which de-duplicates them, runs the analysis, and commits through its single write queue with the optimistic-concurrency check below. A crashed worker can't damage the database.
+- **Writers submit jobs, the daemon writes.** File watchers, the release monitor and agents never open the database. They send jobs or write requests to the daemon, which de-duplicates them, runs the analysis, and commits through its single write queue with the optimistic-concurrency check below. A crashed worker can't damage the database.
 - **Reliability (24×7).** Run the daemon under a supervisor (launchd on macOS) with a capped heap. Give every query a timeout and cancel queries that exceed it. Spike S0.1 had one unbounded recursive query exhaust memory, so a single bad query must not take the service down.
 - **Network access later.** Off by default. When added, it's an explicit opt-in listener with authentication (and TLS beyond localhost), enforcing the same read-only/write roles as the socket API. Datalevin 1.2's client API also offers replication (`replica-status`, `ha-update-membership!`) if a second machine is ever needed.
 - **How the daemon reaches Datalevin. Decided 2026-12-19 after spike S0.1: option (3), JVM in-process.** The options as compared (numbers in `notes.md`):
@@ -144,7 +145,35 @@ LMDB (and therefore Datalevin) serializes writes: one write transaction at a tim
   - ~~Current leaning: **(3) if S0.1 shows the pod's round-trip cost or missing API matters for the real query mix; otherwise (1).**~~ The 2025 slowness came largely from the hop chain (browser → WebSocket → nREPL eval of code strings → bb → pod). Even with the pod, our path is two hops (CLI → daemon → pod); with (3) it's one.
   - **Why (3):** S0.1 showed agent queries are fast either way (< 10 ms p95), so the deciding factors are the 24×7 multi-client goal. The pod serializes requests (latency doubled with 3 clients), is 2–5× slower on bulk loads and large transactions, lacks transaction functions and remote `with-transaction`, and died outright on one out-of-memory query. The JVM gives parallel readers, the full API, heap control and monitoring. Its costs (about 3 s startup, about 1.7 GB RSS untuned) don't matter for a long-running service.
   - **Not:** several independent processes opening the same database files in embedded mode. LMDB itself allows multi-process access, but Datalevin keeps per-connection state in process memory (caches, entity-id counters), and two writing processes could step on each other. Until the Datalevin docs or a test say otherwise, treat this as unsafe.
-- **Stage 2 writes by agents** (form edits, effect overrides, notes) use **optimistic concurrency**. Each write carries the content hash of the version it was based on. Inside `with-transaction`, the writer re-reads the current hash and aborts if it changed, and the agent then re-reads and retries. LMDB's single writer rules out corruption; this rules out lost updates.
+- ~~**Stage 2 writes by agents**~~ **Writes to mutable state** (by agents or jobs: effect overrides, notes, worktree pointers, later form edits) use **optimistic concurrency**. Each write carries the content hash of the version it was based on. Inside `with-transaction`, the writer re-reads the current hash and aborts if it changed, and the agent then re-reads and retries. LMDB's single writer rules out corruption; this rules out lost updates. §6.3 generalizes this to every writer.
+
+### 6.3 Write model: immutable objects, CAS-updated refs (git's model)
+
+Every writer (an agent, a file indexer, an ingestion job) does the same thing: it reads some state, does work, and proposes a change based on what it read. So there's one write path for all of them, and the question "is an ingestion job like an agent update?" has the answer: yes, structurally. They differ in duration and in how often they conflict, not in kind.
+
+Every fact belongs to one of three classes:
+
+| Class                                       | Examples                                                                                                                           | How it's written                                                                                                 | Conflicts                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| **Immutable objects** (content-addressed)   | file versions (key: blob SHA), library snapshots (key: coordinates + jar SHA), commit snapshots, checkpoints (key: tree SHA)       | put-if-absent; the key is derived from the content                                                               | none: two writers producing the same key produce the same facts, so the second is a no-op |
+| **Refs** (mutable pointers and annotations) | worktree snapshot entries (path → file version), "repo X latest release", effect overrides, notes, agent labels; later, form edits | compare-and-set against the version the writer read                                                              | possible: the loser gets a conflict with the current value, re-reads and retries          |
+| **Derived facts**                           | propagated effects, resolved cross-unit edges                                                                                      | written only by the daemon, recomputed after a commit, keyed by their inputs (snapshot, dependency-closure hash) | none: no client writes them                                                               |
+
+**Write path in the daemon:**
+
+1. A writer submits a job (ingest library L, re-index file F) or a write request (set override on var V, based on version h).
+2. **Jobs are de-duplicated by the key of what they produce.** If a job for the same key is queued or running, the caller attaches to it and gets the same result. If the object already exists, the job finishes immediately.
+3. **Work runs in parallel outside the write lock:** git and jar fetches, clj-kondo analysis, building tx data, in a bounded worker pool. A long ingestion job never blocks other writers or readers.
+4. **One committer thread** applies proposals in order, each in its own short `with-transaction`: put-if-absent objects, then CAS ref updates. If any CAS fails, the whole proposal aborts and the conflict goes back to the writer.
+5. After a commit, the daemon recomputes affected derived facts (for example, propagated effects for the snapshots whose inputs changed). Readers keep seeing the previous consistent state until that finishes.
+
+**Consequences:**
+
+- **Concurrent ingestion jobs** (two projects needing the same library, a release monitor and an agent both asking for `lib@1.2`) never conflict. The job registry de-duplicates the work and put-if-absent makes duplicate commits harmless. They only compete for worker-pool slots.
+- **Concurrent agents** conflict only when they update the same ref from the same base. That's the case to surface to the agent ("someone changed this since you read it"), not to merge silently.
+- **An ingestion job and an agent** touch different classes (objects vs refs), except when a job's final step moves a ref (such as "repo X latest release"). That step uses CAS like any other ref write.
+- **Files stay the source of truth for code.** Agents' graph writes are annotations and pointers, not code. Code changes go through files (stage 2: form edits written through to files, then re-indexed like any other save).
+- Simple to reason about: objects can be cached forever and shared between projects, all mutation sits in a small set of refs, and every ref write is checked.
 
 Open question O1: should usages be entities, or only `:var/calls` / `:var/refs` edges? Entities cost more storage but answer "show me the call sites with line numbers", which agents want for edits.
 

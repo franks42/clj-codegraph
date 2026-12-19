@@ -100,3 +100,4 @@ The data doesn't force the JVM. **Option (1), bb + pod, meets G1 and S2 on these
 
 - 2026-12-19: daemon is JVM Clojure with Datalevin in-process (O2 → option 3). Why: the target is a reliable 24×7 service with many concurrent clients and ingestion workers, where the pod's request serialization, bulk slowness, API gaps and crash-on-OOM matter; agent query latency was fine either way.
 - 2026-12-19: bb stays for CLI, MCP shim and workers; workers submit jobs and only the daemon opens the database. Why: fast client start, and a crashed worker can't damage the database.
+- 2026-12-19: concurrent agent writes are a requirement; one write model for all writers (design §6.3): immutable content-addressed objects (put-if-absent), CAS-updated refs, daemon-only derived facts; jobs de-duplicated by output key, parallel work, one committer. Why: makes ingestion jobs, indexers and agents the same case, and confines conflicts to refs.
