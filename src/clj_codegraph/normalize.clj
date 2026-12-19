@@ -2,6 +2,7 @@
   "Per-file clj-kondo + edamame output → entity maps for one file version
   (design §6). Keys are strings: file version key, then FQN/ns/index, then :lang."
   (:require [clj-codegraph.analyze :as an]
+            [clj-codegraph.params :as params]
             [clojure.string :as str]))
 
 (defn file-lang [path]
@@ -79,19 +80,29 @@
                       (:doc d) (assoc :var/doc (:doc d))
                       src (assoc :var/source src)
                       (:test d) (assoc :var/test? true)
+                      ;; ^{:effects #{…}} declares the var's local effects (design §7.4)
+                      (set? (get-in d [:meta :effects])) (assoc :var/declared-effects (pr-str (get-in d [:meta :effects])))
                       (:deprecated d) (assoc :var/deprecated? true))))
         var-key-of (into {} (map (juxt (juxt :var/fqn :var/lang) :var/key) vars))
         impls (:protocol-impls analysis)
         defmethod-usages (filter :defmethod (:var-usages analysis))
+        ;; the defining macro (defn, def, defprotocol …) sits at the var definition's start
+        def-starts (set (map (juxt :row :col) var-defs))
         owner-of
         (fn [u]
           (let [p [(or (:row u) (:name-row u) 0) (or (:col u) (:name-col u) 0)]]
-            (if (:from-var u)
-              [:var (fqn (canon-ns (:from u)) (:from-var u))]
+            (cond
+              (:from-var u) [:var (fqn (canon-ns (:from u)) (:from-var u))]
+              (def-starts p) [:def nil]
+              :else
               (let [impl (->> impls (filter #(contains-pos? % p)) (sort-by span-size) first)
+                    vdef (->> var-defs
+                              (remove #(#{"defrecord" "deftype"} (name (:defined-by %))))
+                              (filter #(contains-pos? % p)) (sort-by span-size) first)
                     top (top-at p)]
                 (cond
                   impl [:impl (fqn (:protocol-ns impl) (:method-name impl))]
+                  vdef [:var (fqn (canon-ns (:ns vdef)) (:name vdef))]
                   (nil? top) [:load nil]
                   :else
                   (case (:kind top)
@@ -128,6 +139,37 @@
              vals
              (map (fn [g] (or (first (filter #(= :call (:usage/kind %)) g)) (first g))))
              vec)
+        owned (fn [prefix x]
+                (let [[okind ofqn] (owner-of x)]
+                  (cond-> {(keyword prefix "owner-kind") okind}
+                    ofqn (assoc (keyword prefix "from-fqn") ofqn))))
+        ;; interop: static calls and instance method calls (constructors aren't separable from
+        ;; type hints in clj-kondo's output: a known gap)
+        interops (vec (concat
+                       (for [u (:java-class-usages analysis)
+                             :when (and (:call u) (:method-name u) (:row u))]
+                         (merge {:interop/kind :static :interop/class (str (:class u))
+                                 :interop/method (str (:method-name u)) :interop/lang (lang-of u)
+                                 :interop/row (:row u) :interop/col (:col u)}
+                                (owned "interop" u)))
+                       (for [u (:instance-invocations analysis)
+                             :when (:name-row u)]
+                         (merge {:interop/kind :instance :interop/method (str (:method-name u))
+                                 :interop/lang (lang-of u)
+                                 :interop/row (:name-row u) :interop/col (:name-col u)}
+                                (owned "interop" u)))))
+        ;; :unknown/param evidence (design §7.3)
+        local-names (set (map :name (:locals analysis)))
+        call-at (into {} (for [u (:var-usages analysis) :when (and (:arity u) (:row u) (symbol? (:to u)))]
+                           [[(:row u) (:col u)] (fqn (:to u) (:name u))]))
+        exempt-for (memoize (fn [p] (if-let [t (top-at p)] (params/exempt-locals (:form t)) #{})))
+        param-hits (concat (params/call-position-hits (:local-usages analysis) exempt-for)
+                           (mapcat #(params/walk-hits (:form %) local-names call-at) (filter :form forms)))
+        params (vec (for [h param-hits]
+                      (merge {:param/name (symbol (str (:name h))) :param/rule (:rule h)
+                              :param/lang (or (:lang h) (if (= :cljc flang) :clj flang))
+                              :param/row (:row h) :param/col (:col h)}
+                             (owned "param" h))))
         nss (vec (for [n (or (seq ns-defs) [{:name sns}])
                        :let [lang (lang-of n)]]
                    (cond-> (merge {:ns/key (k fv-key (:name n) (name lang))
@@ -156,6 +198,8 @@
            parse-error (assoc :fv/parse-error parse-error))
      :nss nss
      :nsdeps nsdeps
+     :interops interops
+     :params params
      :vars vars
      :forms fforms
      :usages usages}))

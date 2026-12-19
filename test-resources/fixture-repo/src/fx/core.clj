@@ -31,3 +31,6 @@
 (def config (slurp "config.edn"))
 (def handler-fn (partial helper 1))
 (defn twice [x] (+ (helper x) (helper x)))
+(defn ^{:effects #{}} quiet-log [x] (println x) x)
+(defn uses-quiet [] (quiet-log 1))
+(defn noisy [] (println "hi"))

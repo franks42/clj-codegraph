@@ -1,0 +1,86 @@
+(ns clj-codegraph.effects-test
+  (:require [clj-codegraph.index :as index]
+            [clj-codegraph.query :as q]
+            [clj-codegraph.store :as store]
+            [clj-codegraph.test-util :as tu]
+            [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
+            [datalevin.core :as d]))
+
+(defn- with-snapshot [f & {:keys [effects-edn]}]
+  (let [repo (tu/fixture-repo)
+        db-dir (tu/temp-dir "cg-fxdb")
+        conn (store/open db-dir)]
+    (try
+      (when effects-edn (spit (io/file repo "effects.edn") effects-edn))
+      (let [{:keys [snap]} (index/index-snapshot! conn {:repo repo :kind :worktree})]
+        (f (q/context (d/db conn) snap)))
+      (finally (store/close conn) (tu/delete-tree db-dir) (tu/delete-tree repo)))))
+
+(defn- effs [ctx nm] (-> (q/effects ctx {:name nm}) :items first :effects set))
+(defn- entry [ctx nm] (-> (q/effects ctx {:name nm}) :items first))
+
+(deftest local-and-propagated-effects
+  (with-snapshot
+    (fn [ctx]
+      (testing "seed primitives"
+        (is (= #{:state/read :state/write} (effs ctx "fx.core/deref-atom")))
+        (is (= #{:io/console} (effs ctx "fx.core/dyn"))))
+      (testing "pure code, including pure clojure.string calls"
+        (is (= #{} (effs ctx "fx.core/uses-call")))
+        (is (= [:pure :deterministic] (:views (entry ctx "fx.core/uses-call")))))
+      (testing "interop: static nondet call, pure String/Math calls"
+        (is (= #{:nondet} (effs ctx "fx.core/interop"))))
+      (testing ":unknown/param rules"
+        (is (contains? (effs ctx "fx.core/caller-of-param") :unknown/param) "rule 1: call position")
+        (is (contains? (effs ctx "fx.core/passes-param") :unknown/param) "rule 3: passed to map")
+        (is (contains? (effs ctx "fx.core/threaded") :unknown/param) "rule 2: threaded")
+        (is (contains? (effs ctx "fx.core/apply-param") :unknown/param) "rule 3: passed to apply")
+        (is (= #{} (effs ctx "fx.core/local-fn")) "a local bound to an inline fn is exempt"))
+      (testing "value defs: init effects are load-time effects of the namespace"
+        (is (= #{} (effs ctx "fx.core/config")))
+        (is (= #{} (effs ctx "fx.core/handler-fn")) "fn-valued def counts like defn"))
+      (testing "protocol and multimethod impl bodies feed the method var"
+        (is (= #{} (effs ctx "fx.core/calls-protocol"))))
+      (testing "calls into unknown code are unknown, not pure"
+        (is (contains? (effs ctx "fx.core/in-unknown-macro") :unknown/external)))
+      (testing "propagation with a why-chain"
+        (let [e (entry ctx "fx.core/deref-atom")]
+          (is (= '[fx.core/deref-atom clojure.core/swap!] (get-in e [:why :state/write])))))
+      (testing ".cljc: effects per lang"
+        (let [r (q/effects ctx {:name "fx.plat/now"})
+              by-lang (into {} (map (juxt :lang (comp set :effects)) (:items r)))]
+          (is (= #{:nondet} (by-lang :clj)))
+          (is (= #{:unknown/external} (by-lang :cljs)))))
+      (testing "declared metadata replaces the inferred set and stops propagation"
+        (is (= :declared (:source (entry ctx "fx.core/quiet-log"))))
+        (is (= #{} (effs ctx "fx.core/quiet-log")))
+        (is (= #{} (effs ctx "fx.core/uses-quiet")))
+        (is (= #{:io/console} (effs ctx "fx.core/noisy")))))))
+
+(deftest effects-edn-overrides-are-pinned
+  (testing "an unpinned override applies, and says so"
+    (with-snapshot
+      (fn [ctx]
+        (let [e (entry ctx "fx.core/noisy")]
+          (is (= #{} (set (:effects e))))
+          (is (= :effects-edn (:declared-in e)))
+          (is (:unpinned-override e))))
+      :effects-edn "{fx.core/noisy {:effects #{}}}"))
+  (testing "an override pinned to an old hash is stale and not applied"
+    (with-snapshot
+      (fn [ctx]
+        (let [e (entry ctx "fx.core/noisy")]
+          (is (= #{:io/console} (set (:effects e))))
+          (is (= "0000" (get-in e [:stale-override :pinned])))))
+      :effects-edn "{fx.core/noisy {:effects #{} :hash \"0000\"}}")))
+
+(deftest impact-reaches-tests
+  (with-snapshot
+    (fn [ctx]
+      (let [r (q/impact ctx {:name "fx.util/helper"})]
+        (is (= {:depth 2 :via 'fx.core/pm}
+               (select-keys (first (filter #(= 'fx.core/calls-protocol (:fqn %)) (:items r))) [:depth :via]))
+            "transitive through the protocol method")
+        (is (= 2 (:max-depth r)))
+        (is (contains? (:by-ns r) 'fx.core))))))

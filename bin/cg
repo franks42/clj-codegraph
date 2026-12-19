@@ -38,7 +38,7 @@
         nm (first pos)
         base (select-keys opts [:ns :depth :limit :offset :source :direction :external :include-comments])
         args (case op
-               (:def :source :callers :callees) (assoc base :name nm)
+               (:def :source :callers :callees :effects :impact) (assoc base :name nm)
                (:ns :ns-deps) (assoc base :name nm)
                :find (assoc base :text (str/join " " pos))
                :q (cond-> (assoc base :query nm) (:inputs opts) (assoc :inputs (edn/read-string (:inputs opts))))
@@ -60,7 +60,8 @@
     (.flush w)
     (edn/read-string (.readLine r))))
 
-(def known-ops #{"def" "source" "callers" "callees" "ns" "ns-deps" "find" "q" "index" "stats" "snapshots" "ping"})
+(def known-ops #{"def" "source" "callers" "callees" "effects" "impact" "ns" "ns-deps" "find" "q"
+                 "index" "stats" "snapshots" "ping"})
 
 (let [[opts pos] (parse-args *command-line-args*)]
   (if (or (empty? pos) (not (known-ops (first pos))))

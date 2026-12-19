@@ -92,7 +92,9 @@
                                    :head (when (and (seq? f) (symbol? (first f))) (first f))
                                    :span (select-keys m [:row :col :end-row :end-col])
                                    :hash (sha256 (pr-str f))
-                                   :def-fn-like? (def-fn-like? f)})))
+                                   :def-fn-like? (def-fn-like? f)
+                                   ;; kept in memory for the :unknown/param walk; not stored
+                                   :form f})))
                  vec)}
     (catch Exception ex
       {:forms [] :error (ex-message ex)})))

@@ -5,7 +5,8 @@
 
   Request:  {:op kw :args map :repo path? :snap id? :req-id str}
   Response: {:ok result :ms n :snap id :req-id str} or {:error msg :type kw :data map :req-id str}"
-  (:require [clj-codegraph.index :as index]
+  (:require [clj-codegraph.effects :as fx]
+            [clj-codegraph.index :as index]
             [clj-codegraph.query :as query]
             [clj-codegraph.store :as store]
             [clojure.edn :as edn]
@@ -17,6 +18,23 @@
            [java.util.concurrent TimeUnit TimeoutException]))
 
 (def default-timeout-ms 10000)
+
+;; Effects are derived per snapshot (design §7): cache them by snapshot id and version.
+(defonce ^:private effects-cache (atom {}))
+
+(defn- snapshot-version [db snap-id]
+  (d/q '[:find ?t . :in $ ?id :where [?s :snap/id ?id] [?s :snap/indexed-at ?t]] db snap-id))
+
+(defn- cached-effects [db snap-id fvs]
+  (let [v (snapshot-version db snap-id)
+        hit (get @effects-cache snap-id)]
+    (if (= v (:version hit))
+      (:value hit)
+      (let [value (fx/compute db snap-id fvs)]
+        (log/log! {:level :debug :id ::effects-computed
+                   :data {:snap snap-id :nodes (:nodes value) :ms (:ms value) :overrides (:overrides value)}})
+        (swap! effects-cache assoc snap-id {:version v :value value})
+        value))))
 
 (defn default-socket [] (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock"))
 
@@ -37,7 +55,10 @@
                                         :rev (or (:rev args) "HEAD")
                                         :writer (or (:writer args) "cli")})
     (if-let [f (get query/ops op)]
-      (f (query/context (d/db conn) (snapshot-for req)) args)
+      (let [db (d/db conn)
+            ctx (query/context db (snapshot-for req))
+            ctx (assoc ctx :effects (delay (cached-effects db (:snap ctx) (:fvs ctx))))]
+        (f ctx args))
       (throw (ex-info (str "unknown op " op) {:type :unknown-op})))))
 
 (defn- with-timeout [ms f]

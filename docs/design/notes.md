@@ -334,9 +334,42 @@ About 20 ms of each is bb startup plus `git rev-parse`. Transitive callers went 
 - The M2 server is deliberately minimal: no watcher, no write queue, no supervision, no per-snapshot cache. Each request recomputes the snapshot's file-version set.
 - `index` through the server holds the committer for the whole run; M4's job queue should run analysis outside it (design §6.3).
 
+## M3 Effects (2026-12-19, in progress: waiting for S4 labels)
+
+Code: `src/clj_codegraph/effects.clj` (local effects, propagation, views, why-chains), `params.clj` (`:unknown/param` evidence, design §7.3 rules 1/2/3/6/7), `resources/effects-seed.edn` (seed table, ported from S0.3 unchanged), `query.clj` ops `effects` and `impact`, server cache. The index now also stores interop calls (`:interop/*`), `:unknown/param` evidence (`:param/*`) and `^{:effects …}` metadata (`:var/declared-effects`). Tests: 99 assertions. Labeling helper: `tools/s4/sheet.clj`.
+
+### What M3 does
+
+- **Local effects** per node `[:var fqn lang]` / `[:load ns lang]`: seed primitives (cljs.core looked up as clojure.core), static and instance interop (seed `:static`, `:pure-classes`, `:pure-methods`, `:method-effects`; otherwise `:unknown/java`), unresolved calls (`:unknown/external`), `:unknown/param` evidence, edges for `:call` and `:ref` usages of snapshot vars (macros skipped).
+- **Attribution** extended: interop and param evidence have no `:from-var`, so ownership falls back to the innermost var-definition span; the defining macro itself (`defn` at the def's start) gets owner kind `:def` and is ignored.
+- **Value defs** move to their namespace's load node; **declared effects** (`^{:effects #{…}}` metadata) replace a var's whole set and stop propagation through it; **`effects.edn`** in the repo root (`{fqn {:effects #{…} :hash "…"}}`) does the same, and an entry pinned to a hash that no longer matches the var is reported as `:stale-override` and not applied (design §6.5); an entry without a hash applies and is flagged `:unpinned-override`.
+- **Propagation:** Tarjan SCCs + union, one witness per effect, why-chains per `:lang`.
+- **Derived, not stored:** computed on demand per snapshot and cached in the server by snapshot id + `:snap/indexed-at`. A whole snapshot takes 28 ms (stroopwafel), 124 ms (signet), 235–382 ms (bb-mcp-server, 3,578 nodes). An `effects.edn` edit without a re-index isn't picked up yet (noted for M4's watcher).
+- **`impact`**: transitive callers (to depth 50) grouped by namespace, with the test vars among them.
+
+### Distribution (non-test, non-macro `:clj` vars, commit snapshots)
+
+| Repo          | Vars  | Pure      | Pure modulo logging | Impure      | Unknown only |
+| ------------- | ----- | --------- | ------------------- | ----------- | ------------ |
+| stroopwafel   | 71    | 43 (61%)  | 0                   | 23 (32%)    | 5 (7%)       |
+| signet        | 539   | 220 (41%) | 0                   | 219 (41%)   | 100 (19%)    |
+| bb-mcp-server | 1,947 | 665 (34%) | 93 (5%)             | 1,153 (59%) | 36 (2%)      |
+
+signet's unknown-only share sits just under S4's 20%. Its top sources: JDK crypto and byte interop (`System/arraycopy` 12, Base64 `withoutPadding` 8, `BigInteger.mod` 5, `MessageDigest`/`Cipher` calls), its sibling libraries `nacljc` and `cedn` (not indexed until M4b), and genuinely higher-order code (`with-material`). **The seed table was deliberately not tuned before labeling**, to avoid fitting it to the set it's scored on; M4b's dependency snapshots are the principled fix for the library part.
+
+### S4 labeling sheet
+
+`docs/design/s4-labeling.md`: 105 vars from the pinned commit snapshots: `signet.sign/verify-edn` (T6), all 21 vars of `bb-mcp-server.port-registry` (T8), plus 30 signet, 40 bb-mcp-server and 13 stroopwafel random non-test vars. Each entry: location, snapshot, var hash, inferred effects with why-chains, `- [ ] inferred is right`, `Label:`, `Notes:`, source. `bb tools/s4/sheet.clj score` computes false-pure rate, unknown-only share, per-effect agreement and the disagreement list (tested on a scratch copy).
+
+### Known gaps
+
+- Constructor calls (`(FileOutputStream. f)`) aren't separable from type hints in clj-kondo's output, so they add no interop effect.
+- Instance methods are judged by name only (no class), as in S0.3.
+- Latent effects of returned or stored inline fns are attributed to the enclosing var (S0.3 cause 4).
+
 ## Open questions
 
-- None open here; the S0.4 task list has its own in `baseline-tasks.md`.
+- None open here; the S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
 
 ## Decisions
 

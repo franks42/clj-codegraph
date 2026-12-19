@@ -78,6 +78,26 @@
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}
    :usage/end-col    {:db/valueType :db.type/long}
+   :var/declared-effects {:db/valueType :db.type/string}
+   ;; interop calls inside one file version
+   :interop/fv       {:db/valueType :db.type/ref}
+   :interop/kind     {:db/valueType :db.type/keyword}
+   :interop/class    {:db/valueType :db.type/string}
+   :interop/method   {:db/valueType :db.type/string}
+   :interop/lang     {:db/valueType :db.type/keyword}
+   :interop/row      {:db/valueType :db.type/long}
+   :interop/col      {:db/valueType :db.type/long}
+   :interop/owner-kind {:db/valueType :db.type/keyword}
+   :interop/from-fqn {:db/valueType :db.type/symbol}
+   ;; :unknown/param evidence inside one file version
+   :param/fv         {:db/valueType :db.type/ref}
+   :param/name       {:db/valueType :db.type/symbol}
+   :param/rule       {:db/valueType :db.type/long}
+   :param/lang       {:db/valueType :db.type/keyword}
+   :param/row        {:db/valueType :db.type/long}
+   :param/col        {:db/valueType :db.type/long}
+   :param/owner-kind {:db/valueType :db.type/keyword}
+   :param/from-fqn   {:db/valueType :db.type/symbol}
    ;; top-level forms
    :form/key         {:db/valueType :db.type/string :db/unique :db.unique/identity}
    :form/fv          {:db/valueType :db.type/ref}
@@ -128,12 +148,14 @@
 
 (defn fv-tx
   "Tx data for one normalized file version; tempids are the entity keys."
-  [{:keys [fv nss nsdeps vars forms usages]}]
+  [{:keys [fv nss nsdeps vars forms usages interops params]}]
   (let [fid (str "fv:" (:fv/key fv))]
     (concat
      [(assoc fv :db/id fid :fv/indexed-at (now))]
      (for [n nss] (assoc n :ns/fv fid))
      (for [n nsdeps] (assoc n :nsdep/fv fid))
+     (for [i interops] (assoc i :interop/fv fid))
+     (for [p params] (assoc p :param/fv fid))
      (for [v vars] (assoc v :db/id (:var/key v) :var/fv fid))
      (for [f forms] (assoc f :form/fv fid))
      ;; :usage/from-var holds the var's key, which is also its tempid in this tx

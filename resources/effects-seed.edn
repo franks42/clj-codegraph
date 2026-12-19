@@ -1,0 +1,94 @@
+;; Effect seed table (design §7.2). Keys are FQN symbols. cljs.core vars are looked up
+;; under clojure.core. Extend it rather than special-casing code.
+{:vars
+ {clojure.core/println #{:io/console} clojure.core/print #{:io/console} clojure.core/prn #{:io/console}
+  clojure.core/pr #{:io/console} clojure.core/printf #{:io/console} clojure.core/newline #{:io/console}
+  clojure.core/flush #{:io/console} clojure.core/read-line #{:io/console} clojure.core/time #{:io/console}
+  clojure.core/slurp #{:io/fs} clojure.core/spit #{:io/fs}
+  clojure.core/swap! #{:state/write} clojure.core/reset! #{:state/write} clojure.core/compare-and-set! #{:state/write}
+  clojure.core/swap-vals! #{:state/write} clojure.core/reset-vals! #{:state/write}
+  clojure.core/vreset! #{:state/write} clojure.core/vswap! #{:state/write}
+  clojure.core/alter #{:state/write} clojure.core/ref-set #{:state/write} clojure.core/commute #{:state/write}
+  clojure.core/send #{:state/write :concurrency} clojure.core/send-off #{:state/write :concurrency}
+  clojure.core/alter-var-root #{:state/write} clojure.core/set! #{:state/write}
+  clojure.core/add-watch #{:state/write} clojure.core/remove-watch #{:state/write}
+  clojure.core/alter-meta! #{:state/write} clojure.core/reset-meta! #{:state/write}
+  clojure.core/deref #{:state/read}
+  clojure.core/rand #{:nondet} clojure.core/rand-int #{:nondet} clojure.core/rand-nth #{:nondet}
+  clojure.core/shuffle #{:nondet} clojure.core/random-uuid #{:nondet} clojure.core/random-sample #{:nondet}
+  clojure.core/future #{:concurrency} clojure.core/future-call #{:concurrency} clojure.core/pmap #{:concurrency}
+  clojure.core/pcalls #{:concurrency} clojure.core/pvalues #{:concurrency} clojure.core/promise #{:concurrency}
+  clojure.core/deliver #{:concurrency} clojure.core/agent #{:concurrency} clojure.core/locking #{:concurrency}
+  clojure.core/shutdown-agents #{:concurrency} clojure.core/future-cancel #{:concurrency}
+  clojure.core/eval #{:eval} clojure.core/load-string #{:eval} clojure.core/load-file #{:eval} clojure.core/load #{:eval}
+  clojure.core/require #{:eval} clojure.core/use #{:eval} clojure.core/requiring-resolve #{:eval}
+  clojure.core/resolve #{:state/read} clojure.core/ns-resolve #{:state/read} clojure.core/find-var #{:state/read}
+  clojure.core/all-ns #{:state/read} clojure.core/find-ns #{:state/read} clojure.core/ns-publics #{:state/read}
+  clojure.core/ns-interns #{:state/read} clojure.core/the-ns #{:state/read}
+  clojure.core/intern #{:state/define} clojure.core/create-ns #{:state/define} clojure.core/remove-ns #{:state/define}
+  clojure.core/ns-unmap #{:state/define}
+  clojure.core/tap> #{:io/log}
+  clojure.pprint/pprint #{:io/console} clojure.pprint/print-table #{:io/console}
+  clojure.test/run-tests #{:io/console} clojure.test/run-all-tests #{:io/console}
+  clojure.edn/read #{:io/fs}}
+
+ ;; Every var in these namespaces has these effects, except :pure-vars.
+ :namespaces
+ {babashka.fs #{:io/fs} babashka.process #{:io/process} babashka.http-client #{:io/net}
+  clojure.java.io #{:io/fs} clojure.java.shell #{:io/process}
+  taoensso.trove #{:io/log} taoensso.timbre #{:io/log} clojure.tools.logging #{:io/log}
+  pod.huahaiy.datalevin #{:io/fs} babashka.pods #{:io/process :eval} babashka.classpath #{:state/define}
+  clojure.core.async #{:concurrency} bencode.core #{:io/net}}
+
+ :pure-vars
+ #{clojure.java.io/file clojure.java.io/as-file clojure.java.io/resource
+   babashka.fs/path babashka.fs/file babashka.fs/file-name babashka.fs/extension babashka.fs/parent
+   babashka.fs/strip-ext babashka.fs/components babashka.fs/relativize}
+
+ ;; Namespaces whose vars are pure (clojure.core is pure unless listed in :vars).
+ :pure-namespaces
+ #{clojure.core clojure.string clojure.set clojure.edn clojure.walk clojure.zip clojure.data
+   cheshire.core malli.core malli.error clojure.test clojure.pprint edamame.core}
+
+ ;; Core functions that call function arguments: arg indexes (0-based) that are called; :all = every arg.
+ :hofs
+ {clojure.core/map [0] clojure.core/mapv [0] clojure.core/mapcat [0] clojure.core/filter [0] clojure.core/filterv [0]
+  clojure.core/remove [0] clojure.core/keep [0] clojure.core/keep-indexed [0] clojure.core/map-indexed [0]
+  clojure.core/reduce [0] clojure.core/reduce-kv [0] clojure.core/transduce [0 1] clojure.core/run! [0]
+  clojure.core/some [0] clojure.core/every? [0] clojure.core/not-any? [0] clojure.core/not-every? [0]
+  clojure.core/sort-by [0] clojure.core/group-by [0] clojure.core/partition-by [0] clojure.core/take-while [0]
+  clojure.core/drop-while [0] clojure.core/split-with [0] clojure.core/iterate [0] clojure.core/repeatedly :all
+  clojure.core/apply [0] clojure.core/partial [0] clojure.core/comp :all clojure.core/juxt :all
+  clojure.core/some-fn :all clojure.core/every-pred :all clojure.core/fnil [0] clojure.core/memoize [0]
+  clojure.core/trampoline [0] clojure.core/max-key [0] clojure.core/min-key [0] clojure.core/merge-with [0]
+  clojure.core/swap! [1] clojure.core/swap-vals! [1] clojure.core/vswap! [1] clojure.core/alter [1]
+  clojure.core/send [1] clojure.core/send-off [1] clojure.core/update [2] clojure.core/update-in [2]
+  clojure.core/update-vals [1] clojure.core/update-keys [1] clojure.core/add-watch [2]
+  clojure.core/frequencies-by [0] clojure.core/distinct-by [0] clojure.core/future-call [0]}
+
+ ;; Interop.
+ :static
+ {java.lang.System/exit #{:io/process} java.lang.System/currentTimeMillis #{:nondet} java.lang.System/nanoTime #{:nondet}
+  java.lang.System/getProperty #{:state/read} java.lang.System/getenv #{:state/read} java.lang.System/setProperty #{:state/write}
+  java.lang.Thread/sleep #{:concurrency} java.lang.Thread/currentThread #{:concurrency}
+  java.lang.ProcessHandle/of #{:io/process} java.lang.ProcessHandle/current #{:io/process}
+  java.lang.Runtime/getRuntime #{:io/process} java.io.File/createTempFile #{:io/fs}
+  java.time.Instant/now #{:nondet} java.time.ZoneId/systemDefault #{:state/read} java.lang.Class/forName #{:eval}
+  java.util.UUID/randomUUID #{:nondet}}
+ :pure-classes
+ #{java.lang.Math java.lang.Integer java.lang.Long java.lang.Double java.lang.Character java.lang.String
+   java.lang.Boolean java.util.Base64 java.time.format.DateTimeFormatter java.time.Instant java.time.Duration
+   java.util.regex.Pattern java.lang.StringBuilder java.util.Arrays}
+ ;; Instance methods by name (no class info from clj-kondo).
+ :pure-methods
+ #{getName getMessage charAt endsWith startsWith toUpperCase toLowerCase trim length substring indexOf
+   contains equals hashCode toString isPresent getBytes encodeToString decode encode getClassName getPath
+   style foreground background append toAttributedString isEmpty split replace matches format getCause
+   getData toEpochMilli plusMillis getKey getValue keySet values size}
+ :method-effects
+ {exists #{:io/fs} delete #{:io/fs} listFiles #{:io/fs} mkdirs #{:io/fs} isFile #{:io/fs} isDirectory #{:io/fs}
+  getAbsolutePath #{:state/read} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
+  start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:io/process} pid #{:io/process}
+  destroy #{:io/process} destroyForcibly #{:io/process} exec #{:io/process} directory #{:io/process}
+  await #{:concurrency} countDown #{:concurrency} addShutdownHook #{:state/write} flush #{:io/console}
+  write #{:io/fs} close #{:io/fs} read #{:io/fs} readLine #{:io/console} println #{:io/console}}}

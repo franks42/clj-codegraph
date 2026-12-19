@@ -38,6 +38,12 @@
 (defn resolve-commit [root rev]
   (str/trim (run root ["rev-parse" "--verify" (str rev "^{commit}")])))
 
+(defn file-at
+  "Contents of path at commit, or nil if it doesn't exist there."
+  [root commit path]
+  (try (run root ["show" (str commit ":" path)])
+       (catch clojure.lang.ExceptionInfo _ nil)))
+
 (defn commit-entries
   "Source files at a commit: [{:path :blob}]."
   [root commit]

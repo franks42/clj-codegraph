@@ -2,7 +2,8 @@
   "Named query operations (design §8, §8.1). Every operation is scoped to one
   snapshot (§6.5) and returns {:total n :items [...]} with :limit/:offset,
   or a single map for def/source."
-  (:require [clojure.edn :as edn]
+  (:require [clj-codegraph.effects :as fx]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [datalevin.core :as d]))
 
@@ -332,7 +333,55 @@
       (page (vec result) opts)
       {:total 1 :items [result]})))
 
+;;; ---------------------------------------------------------------- effects and impact
+
+(defn snapshot-effects
+  "The snapshot's effect analysis: from the caller's cache (:effects delay in ctx) or computed now."
+  [{:keys [db snap fvs effects]}]
+  (if effects (force effects) (fx/compute db snap fvs)))
+
+(defn effects
+  "Effect set per :lang with views, one why-chain per effect, and how it was decided."
+  [ctx {:keys [name ns]}]
+  (let [fqn (resolved! ctx name ns)
+        {:keys [result]} (snapshot-effects ctx)
+        entries (for [lang [:clj :cljs]
+                      :let [node [:var fqn lang] r (get result node)]
+                      :when r]
+                  (let [effs (sort (keys (:effects r)))]
+                    (cond-> {:lang lang
+                             :effects (vec effs)
+                             :views (fx/views effs)
+                             :source (if (:declared r) :declared :inferred)
+                             :why (into (sorted-map) (for [e effs] [e (fx/why-chain result node e)]))}
+                      (:declared r) (assoc :declared-in (:declared r))
+                      (:stale-override r) (assoc :stale-override (:stale-override r))
+                      (:unpinned-override r) (assoc :unpinned-override true))))]
+    (when (empty? entries)
+      (throw (ex-info (str "no effect data for " fqn " (macro, or not defined in this snapshot)")
+                      {:type :not-found :fqn fqn})))
+    {:fqn fqn :items (vec entries)}))
+
+(defn- test-var? [fqn]
+  (let [ns (namespace fqn)]
+    (or (str/ends-with? ns "-test") (str/includes? ns ".test."))))
+
+(defn impact
+  "Everything that can reach a var: transitive callers grouped by namespace, and the tests among them."
+  [ctx {:keys [name ns] :as opts}]
+  (let [r (callers ctx {:name name :ns ns :depth 50 :limit 100000})
+        items (:items r)
+        by-ns (into (sorted-map) (for [[n g] (group-by #(symbol (namespace (:fqn %))) items)]
+                                   [n (count g)]))
+        tests (vec (sort (map :fqn (filter #(test-var? (:fqn %)) items))))]
+    (assoc (page (sort-by (juxt :depth (comp str :fqn)) items) opts)
+           :fqn (:fqn r)
+           :by-ns by-ns
+           :tests tests
+           :max-depth (reduce max 0 (map :depth items)))))
+
 ;;; ---------------------------------------------------------------- dispatch
 
 (def ops
-  {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q})
+  {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
+   :effects effects :impact impact})
