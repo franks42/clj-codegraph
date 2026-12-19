@@ -12,7 +12,7 @@ Running log of findings, measurements and surprises. Feeds the next design itera
 - **G2 feasibility (effects):** yes on `bb-mcp-server`: no false pure in 35 checked vars, 2% unknown-only. Remaining errors are over-approximations (S0.3).
 - **O7 (recursive queries):** BFS in Clojure; Datalevin recursive rules blew up (S0.1).
 - **Design updates made during stage 0:** JVM daemon (§5, §6.2), write model for concurrent writers (§6.3), `:unknown/param` rule (§7.3), value-def and script-namespace rules (§6, §7.3).
-- **Needs Frank:** the var-identity question and the tx-log question under Open questions; review of the S0.4 task list in `baseline-tasks.md` (its own Open questions).
+- ~~**Needs Frank:** the var-identity question and the tx-log question under Open questions; review of the S0.4 task list in `baseline-tasks.md` (its own Open questions).~~ All resolved 2026-12-19 (see Decisions here and in `baseline-tasks.md`). Remaining: Frank's go for stage 1 (M1).
 
 ---
 
