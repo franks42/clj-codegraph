@@ -1,0 +1,4 @@
+{:lint-as {datalevin.core/with-transaction clojure.core/let
+           clj-codegraph.index-test/with-fixture clojure.core/fn}
+ ;; the fixture repo contains unresolved symbols on purpose (S0.2 unknown-macro cases)
+ :output {:exclude-files ["test-resources/fixture-repo"]}}

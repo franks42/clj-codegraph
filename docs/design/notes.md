@@ -244,6 +244,49 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 - **Latent fn effects (cause 4):** options are (a) keep the over-approximation, (b) attribute inline fns that escape (returned, stored in a map) to a latent pseudo-node that only callers who invoke the result inherit. (a) for stage 1.
 - **Instance-method classes (cause 5):** in the JVM daemon, type hints and simple local inference could supply classes; otherwise keep the name-based allow-list.
 
+## M1 Indexer (2026-12-19)
+
+Code in `src/clj_codegraph/` (JVM): `git` (snapshot entries, batched blob reads), `analyze` (clj-kondo library + edamame, files copied to a temp dir), `normalize` (entities per file version), `store` (schema, single committer, put-if-absent, snapshots, provenance), `index` (orchestration, job logging), `telemetry` (Trove + Timbre + EDN event log), `cli` (M1 command line: `index`, `stats`, `snapshots`, `show`, `callers`). Tests in `test/` against a fixture repo (39 assertions). Acceptance helpers in `spikes/m1/acceptance.clj`.
+
+### Acceptance
+
+- **Full index of the 3 repos without errors**: commit and worktree snapshots of stroopwafel, signet and bb-mcp-server; 0 parse errors, 0 failed jobs. Test repos unchanged afterwards (`git status`).
+
+| Repo          | Files | Var versions | Usages | Cold index (commit) | Worktree after commit |
+| ------------- | ----- | ------------ | ------ | ------------------- | --------------------- |
+| stroopwafel   | 7     | 215          | 2,461  | 1.3 s               | 42 ms, 0 analyzed     |
+| signet        | 42    | 1,149        | 14,631 | 2.9 s               | 45 ms, 0 analyzed     |
+| bb-mcp-server | 305   | 3,357        | 40,100 | 6.4 s               | 66 ms, 0 analyzed     |
+
+  Cold times include JVM and JIT warm-up in a fresh process each; analysis and commit are about half each. S3 (≤ 15 s for the largest repo) holds.
+- **Spot check of 10 random var versions**: 10/10 correct. For each, the stored source equals the blob text at the stored span; kind, arities, private/macro/value-def flags and docstrings checked by reading. Caller lists for 3 vars (`calculate.engine/invert-rate`, `mcp-nrepl.state.messages/enqueue-message-internal!`, `signet.vault/destroy-temp!`) match the source exactly: for `destroy-temp!`, 24 indexed call sites, and all 9 extra `git grep` hits are docstrings (8) or a `declare` (1).
+
+### Content addressing works across commits
+
+Indexing 7 older signet commits: commits 2–16 back changed no Clojure file and took about 130 ms each with nothing analyzed; 32–96 back re-analyzed only the 14–22 changed files. 13 snapshots share 407 file versions.
+
+### Snapshot-scoped queries (the M1 measurement from design §6.5)
+
+13 snapshots, query cache off (`datalog-index-cache-limit` 0; S0.1's cache pitfall showed up again), 8 signet FQNs per measurement:
+
+| Query                                      | p50 per FQN |
+| ------------------------------------------ | ----------- |
+| Usages of a FQN, unscoped (mixes versions) | 0.11 ms     |
+| Callers, snapshot join inside the query    | 1.2 ms      |
+| Callers, file-version set passed as input  | 2.1 ms      |
+| Resolve a FQN in a snapshot (+ pull)       | 0.43 ms     |
+
+Scoping costs about 10× the bare lookup but stays around 1 ms. The join inside the query beats passing the set. The join visits a usage's entries in every snapshot that shares the file version, so it grows with the number of snapshots; the M4 daemon can keep each snapshot's file-version set in memory and filter unscoped results instead, near the 0.1 ms floor.
+
+### Decisions and findings during M1
+
+- **Keys are encoded strings** (`blob|fqn|lang`, `blob@path` for ns-less files), not tuples: simple, unique, and lookups go through `:var/fqn` anyway. Revisit only if key size matters.
+- **Dot-directories are excluded** from indexing: bb-mcp-server's untracked `.clj-kondo/imports/**/hooks/*.clj` are clj-kondo hook code, not project source.
+- **`(def f other-fn)` and `(def f (partial …))` count like `defn`** (design §7.3): edamame marks fn-like `def` initializers, since clj-kondo reports no arity for them.
+- **Every job leaves a record**, also when the snapshot already exists; failed jobs log `::job-failed` with the error.
+- **Limitation:** a commit snapshot is analyzed with the worktree's `.clj-kondo` config (lint-as, hooks), not the config at that commit.
+- **Limitation:** bb-mcp-server's snapshot holds vendored modules whose FQNs can repeat within one snapshot. Resolving those needs classpath roots (M4b); `resolve-var` returns all matches for now.
+
 ## Open questions
 
 - None open here; the S0.4 task list has its own in `baseline-tasks.md`.

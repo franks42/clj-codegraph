@@ -1,0 +1,18 @@
+{:paths ["src" "resources"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.4"}
+        datalevin/datalevin {:mvn/version "1.2.13"}
+        clj-kondo/clj-kondo {:mvn/version "2026.12.07"}
+        borkdude/edamame {:mvn/version "1.6.45"}
+        com.taoensso/trove {:mvn/version "1.2.0"}
+        com.taoensso/timbre {:mvn/version "6.8.0"}}
+ :aliases
+ {:jvm {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
+                   "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+                   "--enable-native-access=ALL-UNNAMED"
+                   "-Xmx4g"]}
+  ;; clojure -M:jvm:cg index <repo> ...
+  :cg {:main-opts ["-m" "clj-codegraph.cli"]}
+  ;; clojure -M:jvm:test
+  :test {:extra-paths ["test" "test-resources"]
+         :extra-deps {io.github.cognitect-labs/test-runner {:git/tag "v0.5.1" :git/sha "dfb30dd"}}
+         :main-opts ["-m" "cognitect.test-runner"]}}}
