@@ -43,7 +43,7 @@
        (not (:varargs-min-arity d))))
 
 (defn normalize-file
-  "One file version → {:fv {...} :nss [...] :vars [...] :forms [...] :usages [...]}.
+  "One file version → {:fv {...} :nss [...] :nsdeps [...] :vars [...] :forms [...] :usages [...]}.
   blob is the git blob SHA; the file version key adds @path for ns-less files,
   because their var names come from the path (design §6)."
   [path blob {:keys [analysis forms lines findings parse-error]}]
@@ -135,6 +135,13 @@
                                    :ns/lang lang}
                                   (span-attrs "ns" n))
                      (:doc n) (assoc :ns/doc (:doc n)))))
+        nsdeps (vec (for [u (:namespace-usages analysis)
+                          :let [lang (lang-of u)]]
+                      (cond-> {:nsdep/from (canon-ns (:from u))
+                               :nsdep/to (:to u)
+                               :nsdep/lang lang}
+                        (:alias u) (assoc :nsdep/alias (:alias u))
+                        (:row u) (assoc :nsdep/row (:row u)))))
         fforms (vec (for [f forms]
                       (cond-> (merge {:form/key (k fv-key (:index f))
                                       :form/index (:index f)
@@ -148,6 +155,7 @@
                   :fv/status (if parse-error :parse-error :ok)}
            parse-error (assoc :fv/parse-error parse-error))
      :nss nss
+     :nsdeps nsdeps
      :vars vars
      :forms fforms
      :usages usages}))

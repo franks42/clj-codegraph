@@ -25,6 +25,13 @@
    :fv/parse-error   {:db/valueType :db.type/string}
    :fv/findings      {:db/valueType :db.type/long}
    :fv/indexed-at    {:db/valueType :db.type/long}
+   ;; namespace dependencies (requires, with alias) inside one file version
+   :nsdep/fv         {:db/valueType :db.type/ref}
+   :nsdep/from       {:db/valueType :db.type/symbol}
+   :nsdep/to         {:db/valueType :db.type/symbol}
+   :nsdep/alias      {:db/valueType :db.type/symbol}
+   :nsdep/lang       {:db/valueType :db.type/keyword}
+   :nsdep/row        {:db/valueType :db.type/long}
    ;; namespaces and var versions
    :ns/key           {:db/valueType :db.type/string :db/unique :db.unique/identity}
    :ns/name          {:db/valueType :db.type/symbol}
@@ -121,11 +128,12 @@
 
 (defn fv-tx
   "Tx data for one normalized file version; tempids are the entity keys."
-  [{:keys [fv nss vars forms usages]}]
+  [{:keys [fv nss nsdeps vars forms usages]}]
   (let [fid (str "fv:" (:fv/key fv))]
     (concat
      [(assoc fv :db/id fid :fv/indexed-at (now))]
      (for [n nss] (assoc n :ns/fv fid))
+     (for [n nsdeps] (assoc n :nsdep/fv fid))
      (for [v vars] (assoc v :db/id (:var/key v) :var/fv fid))
      (for [f forms] (assoc f :form/fv fid))
      ;; :usage/from-var holds the var's key, which is also its tempid in this tx

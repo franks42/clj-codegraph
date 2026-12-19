@@ -287,6 +287,53 @@ Scoping costs about 10× the bare lookup but stays around 1 ms. The join inside 
 - **Limitation:** a commit snapshot is analyzed with the worktree's `.clj-kondo` config (lint-as, hooks), not the config at that commit.
 - **Limitation:** bb-mcp-server's snapshot holds vendored modules whose FQNs can repeat within one snapshot. Resolving those needs classpath roots (M4b); `resolve-var` returns all matches for now.
 
+## M2 Query core and CLI (2026-12-19)
+
+Code: `src/clj_codegraph/query.clj` (named operations), `server.clj` (minimal read-only query server on a Unix socket; it also runs `index` so it stays the only process opening the database), `bin/cg` (bb client). The index now also stores namespace dependencies (`:nsdep/*`: from, to, alias), needed for `ns`, `ns-deps` and alias resolution. Tests: 70 assertions (fixture repo). S1 script: `spikes/m2/s1.clj`.
+
+### Operations
+
+- `def`, `source`, `callers` (depth 1: use sites with file:line, owner kind, langs, counts by ns; depth > 1: transitive calling vars with depth and the var they reach it through), `callees` (internal by default, `--external` adds library targets), `ns` (doc, requires with aliases, public vars), `ns-deps` (`--direction out|in`), `find` (name substring, then docstring full-text), `q` (read-only Datalog).
+- Every operation is scoped to a snapshot: by default the live worktree snapshot of the git repo the client runs in, or `--snap`. Lists return `{:total :offset :limit :items}`.
+- Name resolution accepts a FQN, an alias-qualified name (`key/kid --ns signet.sign`), or an unqualified name (own var, then how that file resolved it, then `clojure.core`; without context, a unique match or `:candidates`).
+- `q` safety: queries are read with the EDN reader (no `#=` read-eval), and every function call in `:where` must be on an allow-list; Datalevin would otherwise call any qualified function (`clojure.java.shell/sh`, `slurp`). Queries declaring `:in $ % ?snap` get the provided rule `(in-snapshot ?snap ?fv)` and the current snapshot id.
+- The server logs every request (`:req-id`, op, ms, total) and puts a 10 s timeout on queries.
+
+### S1 acceptance: callers vs clojure-lsp references
+
+clojure-lsp 2026.10.15 `references`, run on `git archive` exports in the scratchpad (it writes a `.lsp` cache), compared within clojure-lsp's source paths (`src`, `test`, and for bb-mcp-server `scripts`, `resources`; vendored `modules/` excluded), by (file, line), definitions excluded. Vars defined twice in a snapshot are left out of sampling.
+
+| Sample (50 vars each) | clojure-lsp refs | ours | matched | recall | precision | exact-match vars |
+| --------------------- | ---------------- | ---- | ------- | ------ | --------- | ---------------- |
+| seed 20261219         | 261              | 263  | 261     | 100%   | 99.2%     | 49 / 50          |
+| seed 42               | 76               | 73   | 73      | 96.1%  | 100%      | 47 / 50          |
+| both (100 vars)       | 337              | 336  | 334     | 99.1%  | 99.4%     | 96 / 100         |
+
+**S1 target met (≥ 98% each).** Every remaining difference was checked in the source, and none is a missed or invented use site:
+- ours-only: 2 real calls of `loader/start-module!` in an ns-less bb script that aliases with a top-level `require`; clojure-lsp doesn't resolve those.
+- clojure-lsp-only: a `defn` nested in a reader conditional (its own definition), a `declare`, and `(->MyRecord …)` which clojure-lsp also counts against the record type `MyRecord` (we attribute it to the constructor var `->MyRecord`).
+- Caveat: clojure-lsp is built on clj-kondo, so it isn't a fully independent check; M1's `git grep` cross-check covers the same ground from another angle.
+
+**Bug found by S1 and fixed:** merging a `.cljc` site's per-lang usages grouped by line, so two calls on one line (`(= (key/kid a) (key/kid b))`) collapsed into one. It cost 13 references on `signet.key/kid`. Now grouped by line and column; regression test added.
+
+### Latency (end to end, bb client, signet worktree snapshot)
+
+| Command                                            | ms  |
+| -------------------------------------------------- | --- |
+| `cg def signet.key/kid`                            | 58  |
+| `cg callers signet.key/kid --limit 20` (117 sites) | 81  |
+| `cg callers signet.key/kid --depth 3` (209 vars)   | 123 |
+| `cg callees signet.sign/verify-edn --depth 3`      | 244 |
+| `cg ns signet.vault`                               | 214 |
+| `cg find vault`                                    | 94  |
+
+About 20 ms of each is bb startup plus `git rev-parse`. Transitive callers went from 815 ms to 123 ms by querying a whole BFS level at once; `callees` and `ns` can get the same treatment if needed.
+
+### Notes for M4 (daemon)
+
+- The M2 server is deliberately minimal: no watcher, no write queue, no supervision, no per-snapshot cache. Each request recomputes the snapshot's file-version set.
+- `index` through the server holds the committer for the whole run; M4's job queue should run analysis outside it (design §6.3).
+
 ## Open questions
 
 - None open here; the S0.4 task list has its own in `baseline-tasks.md`.

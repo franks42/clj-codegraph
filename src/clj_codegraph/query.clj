@@ -1,0 +1,338 @@
+(ns clj-codegraph.query
+  "Named query operations (design §8, §8.1). Every operation is scoped to one
+  snapshot (§6.5) and returns {:total n :items [...]} with :limit/:offset,
+  or a single map for def/source."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [datalevin.core :as d]))
+
+(def default-limit 50)
+
+;;; ---------------------------------------------------------------- snapshot context
+
+(defn context
+  "Everything an operation needs about one snapshot: its file versions and their paths."
+  [db snap-id]
+  (let [rows (d/q '[:find ?fv ?p :in $ ?id
+                    :where [?s :snap/id ?id] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]]
+                  db snap-id)]
+    (when (empty? rows)
+      (throw (ex-info (str "unknown or empty snapshot: " snap-id) {:snap snap-id :type :unknown-snapshot})))
+    {:db db :snap snap-id :fvs (vec (set (map first rows))) :path-of (into {} rows)}))
+
+(defn- page [items {:keys [limit offset]}]
+  (let [limit (or limit default-limit) offset (or offset 0)]
+    {:total (count items) :offset offset :limit limit
+     :items (vec (take limit (drop offset items)))}))
+
+(defn- first-line [s] (some-> s str/split-lines first str/trim))
+
+;;; ---------------------------------------------------------------- name resolution
+
+(defn- vars-named [{:keys [db fvs]} nm]
+  (d/q '[:find [?f ...] :in $ [?fv ...] ?n :where [?v :var/name ?n] [?v :var/fv ?fv] [?v :var/fqn ?f]]
+       db fvs (symbol nm)))
+
+(defn- var-exists? [{:keys [db fvs]} fqn]
+  (boolean (d/q '[:find ?v . :in $ [?fv ...] ?f :where [?v :var/fqn ?f] [?v :var/fv ?fv]] db fvs fqn)))
+
+(defn- ns-exists? [{:keys [db fvs]} ns]
+  (boolean (d/q '[:find ?n . :in $ [?fv ...] ?ns :where [?n :ns/name ?ns] [?n :ns/fv ?fv]] db fvs ns)))
+
+(defn- ns-fvs [{:keys [db fvs]} ns]
+  (vec (d/q '[:find [?fv ...] :in $ [?fv ...] ?ns :where [?n :ns/name ?ns] [?n :ns/fv ?fv]] db fvs ns)))
+
+(defn- alias-targets [{:keys [db] :as ctx} alias from-ns]
+  (if from-ns
+    (d/q '[:find [?to ...] :in $ [?fv ...] ?a :where [?d :nsdep/alias ?a] [?d :nsdep/fv ?fv] [?d :nsdep/to ?to]]
+         db (ns-fvs ctx from-ns) alias)
+    (d/q '[:find [?to ...] :in $ [?fv ...] ?a :where [?d :nsdep/alias ?a] [?d :nsdep/fv ?fv] [?d :nsdep/to ?to]]
+         db (:fvs ctx) alias)))
+
+(defn resolve-name
+  "What an agent types → a FQN in this snapshot. Accepts a FQN, an alias-qualified
+  name (`str/join`) and an unqualified name, optionally in a namespace context.
+  Returns {:fqn sym}, {:candidates [...]} or {:not-found name}."
+  [{:keys [db] :as ctx} nm ns-ctx]
+  (let [nm (str nm)
+        ns-ctx (some-> ns-ctx symbol)
+        [q n] (if (and (str/includes? nm "/") (not (str/starts-with? nm "/")))
+                (let [i (str/last-index-of nm "/")] [(subs nm 0 i) (subs nm (inc i))])
+                [nil nm])]
+    (cond
+      ;; qualified: a namespace in the snapshot, or an alias
+      (and q (ns-exists? ctx (symbol q))) {:fqn (symbol q n)}
+      q (let [ts (alias-targets ctx (symbol q) ns-ctx)]
+          (case (count ts)
+            0 (if (var-exists? ctx (symbol q n)) {:fqn (symbol q n)} {:not-found nm})
+            1 {:fqn (symbol (str (first ts)) n)}
+            {:candidates (mapv #(symbol (str %) n) (sort ts))}))
+      ;; unqualified in a namespace context: own var, then how that file resolved it, then core
+      ns-ctx (cond
+               (var-exists? ctx (symbol (str ns-ctx) n)) {:fqn (symbol (str ns-ctx) n)}
+               :else
+               (let [tos (d/q '[:find [?to ...] :in $ [?fv ...] ?n
+                                :where [?u :usage/fv ?fv] [?u :usage/to ?to]
+                                [(name ?to) ?nm] [(= ?nm ?n)]]
+                              db (ns-fvs ctx ns-ctx) n)
+                     tos (remove #(= "?" (namespace %)) tos)]
+                 (case (count tos)
+                   0 {:fqn (symbol "clojure.core" n)}
+                   1 {:fqn (first tos)}
+                   {:candidates (vec (sort tos))})))
+      :else
+      (let [fs (vars-named ctx n)]
+        (case (count fs)
+          0 {:not-found nm}
+          1 {:fqn (first fs)}
+          {:candidates (vec (sort fs))})))))
+
+(defn- resolved!
+  "Resolve or throw an informative error (candidates or not found)."
+  [ctx nm ns-ctx]
+  (let [r (resolve-name ctx nm ns-ctx)]
+    (or (:fqn r)
+        (throw (ex-info (if (:candidates r) (str "ambiguous name " nm) (str "not found: " nm))
+                        (assoc r :type (if (:candidates r) :ambiguous :not-found)))))))
+
+;;; ---------------------------------------------------------------- def / source
+
+(defn- var-versions [{:keys [db fvs]} fqn]
+  (->> (d/q '[:find [?v ...] :in $ [?fv ...] ?f :where [?v :var/fqn ?f] [?v :var/fv ?fv]] db fvs fqn)
+       (map #(d/pull db '[* {:var/fv [:db/id]}] %))))
+
+(declare direct-callers)
+
+(defn- usage-count
+  "Use sites, counted like `callers` does (a .cljc site once, comment forms left out)."
+  [ctx fqn]
+  (count (direct-callers ctx fqn false)))
+
+(defn def*
+  "Definition(s) of a name: one entry per :lang."
+  [ctx {:keys [name ns source]}]
+  (let [fqn (resolved! ctx name ns)
+        vs (var-versions ctx fqn)]
+    (when (empty? vs)
+      (throw (ex-info (str "no definition in this snapshot: " fqn) {:type :not-found :fqn fqn})))
+    {:fqn fqn
+     :usages (usage-count ctx fqn)
+     :items (vec (for [v (sort-by :var/lang vs)]
+                   (cond-> {:lang (:var/lang v)
+                            :path ((:path-of ctx) (get-in v [:var/fv :db/id]))
+                            :row (:var/row v) :end-row (:var/end-row v)
+                            :defined-by (:var/defined-by v)}
+                     (:var/fixed-arities v) (assoc :arities (vec (sort (:var/fixed-arities v))))
+                     (:var/varargs-min v) (assoc :varargs-min (:var/varargs-min v))
+                     (:var/private? v) (assoc :private? true)
+                     (:var/macro? v) (assoc :macro? true)
+                     (:var/value-def? v) (assoc :value-def? true)
+                     (:var/doc v) (assoc :doc (:var/doc v))
+                     source (assoc :source (:var/source v)))))}))
+
+(defn source [ctx {:keys [name ns]}]
+  (let [r (def* ctx {:name name :ns ns :source true})]
+    {:fqn (:fqn r) :items (mapv #(select-keys % [:lang :path :row :source]) (:items r))}))
+
+;;; ---------------------------------------------------------------- callers / callees
+
+(defn- direct-callers [{:keys [db fvs path-of]} fqn include-comments?]
+  (->> (d/q '[:find ?u ?fv ?kind ?ok ?row ?col ?from ?lang
+              :in $ [?fv ...] ?to
+              :where [?u :usage/to ?to] [?u :usage/fv ?fv] [?u :usage/kind ?kind] [?u :usage/owner-kind ?ok]
+              [(get-else $ ?u :usage/row 0) ?row] [(get-else $ ?u :usage/col 0) ?col]
+              [(get-else $ ?u :usage/from-fqn :load) ?from] [?u :usage/lang ?lang]]
+            db fvs fqn)
+       (remove (fn [[_ _ _ ok]] (and (= :comment ok) (not include-comments?))))
+       ;; the same site in a .cljc file shows up once per :lang: merge them (by row AND column,
+       ;; so two calls on one line stay two)
+       (group-by (fn [[_ fv kind ok row col from]] [fv kind ok row col from]))
+       (map (fn [[[fv kind ok row _col from] g]]
+              (let [from-ns (when (symbol? from) (some-> (namespace from) symbol))]
+                (cond-> {:from from :path (path-of fv) :row row :kind kind :owner ok
+                         :langs (vec (sort (distinct (map last g))))}
+                  from-ns (assoc :ns from-ns)))))
+       (sort-by (juxt :path :row))))
+
+(defn callers
+  "Who uses a var. depth 1: every use site (file:line). depth > 1: transitive
+  calling vars with their depth and the var they reach it through."
+  [ctx {:keys [name ns depth include-comments] :as opts}]
+  (let [fqn (resolved! ctx name ns)
+        depth (or depth 1)]
+    (if (= 1 depth)
+      (let [sites (direct-callers ctx fqn include-comments)]
+        (assoc (page sites opts)
+               :fqn fqn
+               :by-ns (into (sorted-map) (frequencies (map #(or (:ns %) '<top-level>) sites)))))
+      (loop [frontier #{fqn} seen {} d 1]
+        (if (or (> d depth) (empty? frontier))
+          (assoc (page (sort-by (juxt :depth (comp str :fqn)) (vals seen)) opts) :fqn fqn)
+          ;; one query per level: every use of any frontier var, with its owning var
+          (let [rows (d/q '[:find ?from ?to ?fv ?row
+                            :in $ [?fv ...] [?to ...]
+                            :where [?u :usage/to ?to] [?u :usage/fv ?fv] [?u :usage/owner-kind ?ok]
+                            [(contains? #{:var :impl :defmethod} ?ok)]
+                            [?u :usage/from-fqn ?from] [(get-else $ ?u :usage/row 0) ?row]]
+                          (:db ctx) (:fvs ctx) (vec frontier))
+                found (reduce (fn [acc [from to fv row]]
+                                (if (or (= from fqn) (contains? seen from) (contains? acc from))
+                                  acc
+                                  (assoc acc from {:fqn from :depth d :via to :path ((:path-of ctx) fv) :row row})))
+                              {} (sort-by (comp str first) rows))]
+            (recur (set (keys found)) (merge found seen) (inc d))))))))
+
+(defn- direct-callees [{:keys [db fvs] :as ctx} fqn]
+  (->> (d/q '[:find ?to ?kind :in $ [?fv ...] ?from
+              :where [?u :usage/from-fqn ?from] [?u :usage/fv ?fv] [?u :usage/to ?to] [?u :usage/kind ?kind]]
+            db fvs fqn)
+       (group-by first)
+       (map (fn [[to g]] {:fqn to
+                          :kinds (vec (sort (distinct (map second g))))
+                          :in-snapshot (var-exists? ctx to)}))
+       (sort-by (comp str :fqn))))
+
+(defn callees
+  "What a var uses. depth > 1 follows callees that are defined in the snapshot."
+  [ctx {:keys [name ns depth external] :as opts}]
+  (let [fqn (resolved! ctx name ns)
+        depth (or depth 1)]
+    (loop [frontier #{fqn} seen {} d 1]
+      (if (or (> d depth) (empty? frontier))
+        (assoc (page (->> (vals seen)
+                          (filter #(or external (:in-snapshot %)))
+                          (sort-by (juxt :depth (comp str :fqn))))
+                     opts)
+               :fqn fqn)
+        (let [found (into {} (for [f frontier
+                                   c (direct-callees ctx f)
+                                   :when (and (not= (:fqn c) fqn) (not (contains? seen (:fqn c))))]
+                               [(:fqn c) (assoc c :depth d :via f)]))]
+          (recur (set (keep (fn [[k v]] (when (:in-snapshot v) k)) found)) (merge found seen) (inc d)))))))
+
+;;; ---------------------------------------------------------------- namespaces
+
+(defn ns* [{:keys [db path-of] :as ctx} {:keys [name] :as opts}]
+  (let [ns (symbol name)
+        fvs (ns-fvs ctx ns)]
+    (when (empty? fvs)
+      (throw (ex-info (str "namespace not in this snapshot: " ns) {:type :not-found :ns ns})))
+    (let [doc (d/q '[:find ?doc . :in $ [?fv ...] ?ns :where [?n :ns/name ?ns] [?n :ns/fv ?fv] [?n :ns/doc ?doc]] db fvs ns)
+          requires (->> (d/q '[:find ?to ?alias :in $ [?fv ...] ?from
+                               :where [?d :nsdep/fv ?fv] [?d :nsdep/from ?from] [?d :nsdep/to ?to]
+                               [(get-else $ ?d :nsdep/alias :none) ?alias]]
+                             db fvs ns)
+                        (map (fn [[to a]] (cond-> {:ns to} (not= :none a) (assoc :alias a))))
+                        (sort-by (comp str :ns)) vec)
+          publics (->> (d/q '[:find ?f ?doc :in $ [?fv ...] ?ns
+                              :where [?v :var/fv ?fv] [?v :var/ns ?ns] [?v :var/private? false] [?v :var/fqn ?f]
+                              [(get-else $ ?v :var/doc "") ?doc]]
+                            db fvs ns)
+                       (map (fn [[f doc]] (cond-> {:name (symbol (clojure.core/name f))}
+                                            (seq doc) (assoc :doc (first-line doc)))))
+                       distinct (sort-by (comp str :name)))]
+      (merge {:ns ns :paths (vec (sort (distinct (map path-of fvs)))) :requires requires}
+             (when doc {:doc doc})
+             {:publics (page publics opts)}))))
+
+(defn ns-deps
+  "Namespace dependency edges. :direction :out (what it requires, default) or :in (who requires it)."
+  [{:keys [db fvs path-of] :as ctx} {:keys [name direction] :as opts}]
+  (let [ns (symbol name)]
+    (if (= :in (keyword (or direction :out)))
+      (page (->> (d/q '[:find ?from ?fv :in $ [?fv ...] ?to
+                        :where [?d :nsdep/to ?to] [?d :nsdep/fv ?fv] [?d :nsdep/from ?from]]
+                      db fvs ns)
+                 (map (fn [[from fv]] {:ns from :path (path-of fv)}))
+                 distinct (sort-by (comp str :ns)))
+            opts)
+      (page (->> (d/q '[:find ?to :in $ [?fv ...] ?from
+                        :where [?d :nsdep/fv ?fv] [?d :nsdep/from ?from] [?d :nsdep/to ?to]]
+                      db (ns-fvs ctx ns) ns)
+                 (map (fn [[to]] {:ns to :in-snapshot (ns-exists? ctx to)}))
+                 (sort-by (comp str :ns)))
+            opts))))
+
+;;; ---------------------------------------------------------------- find
+
+(defn find*
+  "Vars whose name contains text (case-insensitive), then docstring full-text matches."
+  [{:keys [db fvs]} {:keys [text] :as opts}]
+  (let [needle (str/lower-case (str text))
+        by-name (->> (d/q '[:find ?f ?doc :in $ [?fv ...]
+                            :where [?v :var/fv ?fv] [?v :var/fqn ?f] [(get-else $ ?v :var/doc "") ?doc]]
+                          db fvs)
+                     (filter (fn [[f]] (str/includes? (str/lower-case (name f)) needle)))
+                     (map (fn [[f doc]] (cond-> {:fqn f :match :name} (seq doc) (assoc :doc (first-line doc))))))
+        name-set (set (map :fqn by-name))
+        fvset (set fvs)
+        by-doc (try
+                 (->> (d/q '[:find ?f ?fv ?doc :in $ ?s
+                             :where [(fulltext $ ?s) [[?v _ ?doc]]] [?v :var/fv ?fv] [?v :var/fqn ?f]]
+                           db (str text))
+                      (filter (fn [[f fv]] (and (fvset fv) (not (name-set f)))))
+                      (map (fn [[f _ doc]] {:fqn f :match :doc :doc (first-line doc)})))
+                 (catch Exception _ []))]
+    (page (vec (concat (distinct (sort-by (comp str :fqn) by-name))
+                       (distinct (sort-by (comp str :fqn) by-doc))))
+          opts)))
+
+;;; ---------------------------------------------------------------- q (read-only escape hatch)
+
+(def allowed-fns
+  "Functions a q :where clause may call. Datalevin resolves any qualified symbol,
+  so anything else is rejected rather than evaluated."
+  '#{= == not= != < > <= >= + - * / quot rem mod inc dec max min compare
+     zero? pos? neg? even? odd? identity some? nil? true? false?
+     str subs name namespace keyword symbol count empty? not-empty contains? get
+     re-find re-matches re-seq re-pattern
+     ground missing? get-else get-some tuple untuple fulltext
+     clojure.string/blank? clojure.string/includes? clojure.string/starts-with?
+     clojure.string/ends-with? clojure.string/lower-case clojure.string/upper-case})
+
+(def rules
+  "Provided rules: (in-snapshot ?snap ?fv) scopes a file version to a snapshot id."
+  '[[(in-snapshot ?snap ?fv) [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv]]])
+
+(defn- check-clauses!
+  "Walk :where clauses; a fn-call clause is a vector whose first element is a list.
+  Rule calls and data patterns pass; or/and/not(-join) bodies are checked recursively."
+  [clauses]
+  (doseq [c clauses]
+    (cond
+      (and (vector? c) (seq? (first c)))
+      (let [f (first (first c))]
+        (when-not (and (symbol? f) (contains? allowed-fns f))
+          (throw (ex-info (str "function not allowed in q: " f) {:type :forbidden :fn f}))))
+      (and (seq? c) ('#{or and not or-join not-join} (first c)))
+      (check-clauses! (filter coll? (rest c))))))
+
+(defn- check-query! [query]
+  (check-clauses! (:where query))
+  query)
+
+(defn- query-map [query]
+  (if (map? query)
+    query
+    (let [parts (partition-by keyword? query)]
+      (into {} (map (fn [[[k] vs]] [k (vec vs)]) (partition 2 parts))))))
+
+(defn q
+  "Read-only Datalog. If :in starts with `$ % ?snap`, the provided rules and the
+  current snapshot id are bound; further inputs come from :inputs."
+  [{:keys [db snap]} {:keys [query inputs] :as opts}]
+  (let [query (if (string? query) (edn/read-string query) query) ; never clojure.core/read-string (#= read-eval)
+        qm (check-query! (query-map query))
+        in (:in qm)
+        args (if (= '[$ % ?snap] (vec (take 3 in)))
+               (concat [db rules snap] inputs)
+               (concat [db] inputs))
+        result (apply d/q query args)]
+    (if (coll? result)
+      (page (vec result) opts)
+      {:total 1 :items [result]})))
+
+;;; ---------------------------------------------------------------- dispatch
+
+(def ops
+  {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q})

@@ -1,0 +1,71 @@
+#!/usr/bin/env bb
+;; cg: thin bb client for the clj-codegraph query server (design §8.1).
+;; Usage: cg <op> [name] [--ns NS] [--depth N] [--limit N] [--offset N] [--source]
+;;           [--direction in|out] [--external] [--include-comments] [--snap ID]
+;;        cg find <text> | cg q '<datalog>' [--inputs '<edn vector>']
+;;        cg index [--commit [REV]] | cg stats | cg snapshots | cg ping
+;; Output is EDN. The snapshot defaults to the live worktree of the git repo you're in.
+(ns cg
+  (:require [babashka.process :as p]
+            [clojure.edn :as edn]
+            [clojure.pprint :as pp]
+            [clojure.string :as str])
+  (:import [java.net UnixDomainSocketAddress]
+           [java.nio.channels Channels SocketChannel]))
+
+(defn socket-path []
+  (or (System/getenv "CG_SOCKET") (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock")))
+
+(defn repo-root []
+  (let [{:keys [exit out]} (p/shell {:out :string :err :string :continue true} "git" "rev-parse" "--show-toplevel")]
+    (when (zero? exit) (str/trim out))))
+
+(defn parse-args [args]
+  (loop [args args opts {} pos []]
+    (if-let [a (first args)]
+      (cond
+        (#{"--ns" "--snap" "--direction" "--inputs" "--rev"} a)
+        (recur (nnext args) (assoc opts (keyword (subs a 2)) (second args)) pos)
+        (#{"--depth" "--limit" "--offset"} a)
+        (recur (nnext args) (assoc opts (keyword (subs a 2)) (parse-long (second args))) pos)
+        (#{"--source" "--external" "--include-comments" "--commit"} a)
+        (recur (next args) (assoc opts (keyword (subs a 2)) true) pos)
+        :else (recur (next args) opts (conj pos a)))
+      [opts pos])))
+
+(defn request [[op & pos] opts]
+  (let [op (keyword op)
+        nm (first pos)
+        base (select-keys opts [:ns :depth :limit :offset :source :direction :external :include-comments])
+        args (case op
+               (:def :source :callers :callees) (assoc base :name nm)
+               (:ns :ns-deps) (assoc base :name nm)
+               :find (assoc base :text (str/join " " pos))
+               :q (cond-> (assoc base :query nm) (:inputs opts) (assoc :inputs (edn/read-string (:inputs opts))))
+               :index (cond-> {:kind (if (:commit opts) :commit :worktree)} (:rev opts) (assoc :rev (:rev opts)))
+               base)]
+    (cond-> {:op op :args args :req-id (str (random-uuid)) :client "cg"}
+      (:snap opts) (assoc :snap (:snap opts))
+      (not (:snap opts)) (assoc :repo (repo-root)))))
+
+(defn call [req]
+  (let [ch (try (SocketChannel/open (UnixDomainSocketAddress/of ^String (socket-path)))
+                (catch Exception _
+                  (binding [*out* *err*]
+                    (println "cg: no server at" (socket-path) "- start it with: clojure -M:jvm:cg serve"))
+                  (System/exit 2)))
+        w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
+        r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
+    (.println w (pr-str req))
+    (.flush w)
+    (edn/read-string (.readLine r))))
+
+(def known-ops #{"def" "source" "callers" "callees" "ns" "ns-deps" "find" "q" "index" "stats" "snapshots" "ping"})
+
+(let [[opts pos] (parse-args *command-line-args*)]
+  (if (or (empty? pos) (not (known-ops (first pos))))
+    (do (println "usage: cg def|source|callers|callees|ns|ns-deps|find|q|index|stats|snapshots|ping ...") (System/exit 1))
+    (let [resp (call (request pos opts))]
+      (if (contains? resp :ok)
+        (pp/pprint (:ok resp))
+        (do (binding [*out* *err*] (pp/pprint (dissoc resp :req-id))) (System/exit 1))))))

@@ -118,7 +118,7 @@
               kondo-ms (/ (- (System/nanoTime) t0) 1e6)
               a (:analysis res)
               by-file (fn [k] (group-by #(relativize dir (str (:filename %))) (get a k)))
-              groups (into {} (for [k [:namespace-definitions :var-definitions :var-usages :protocol-impls
+              groups (into {} (for [k [:namespace-definitions :namespace-usages :var-definitions :var-usages :protocol-impls
                                        :locals :local-usages :java-class-usages :instance-invocations]]
                                 [k (by-file k)]))
               findings (group-by #(relativize dir (str (:filename %))) (:findings res))]

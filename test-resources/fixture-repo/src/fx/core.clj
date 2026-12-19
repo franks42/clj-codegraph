@@ -30,3 +30,4 @@
 (defn apply-param [f xs] (apply f xs))
 (def config (slurp "config.edn"))
 (def handler-fn (partial helper 1))
+(defn twice [x] (+ (helper x) (helper x)))

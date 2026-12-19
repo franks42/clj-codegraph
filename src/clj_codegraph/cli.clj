@@ -4,8 +4,10 @@
     stats [--db DIR]
     snapshots [--db DIR]
     show <fqn> --snap ID [--db DIR]
-    callers <fqn> --snap ID [--db DIR]"
+    callers <fqn> --snap ID [--db DIR]
+    serve [--socket PATH] [--db DIR]   (query server for the bb client bin/cg)"
   (:require [clj-codegraph.index :as index]
+            [clj-codegraph.server :as server]
             [clj-codegraph.store :as store]
             [clj-codegraph.telemetry :as telemetry]
             [clojure.pprint :as pp]
@@ -21,6 +23,7 @@
         "--snap" (recur (nnext args) (assoc opts :snap (second args)) pos)
         "--commit" (recur (nnext args) (assoc opts :commit (second args)) pos)
         "--worktree" (recur (next args) (assoc opts :worktree true) pos)
+        "--socket" (recur (nnext args) (assoc opts :socket (second args)) pos)
         (recur (next args) opts (conj pos a)))
       [opts pos])))
 
@@ -37,6 +40,7 @@
                     (out (index/index-snapshot! conn {:repo (first pos) :kind :commit :rev (or (:commit opts) "HEAD")})))
                   (when (:worktree opts)
                     (out (index/index-snapshot! conn {:repo (first pos) :kind :worktree}))))
+        "serve" (server/start! conn (or (:socket opts) (server/default-socket)))
         "stats" (out (store/stats (d/db conn)))
         "snapshots" (out (mapv #(store/describe-snapshot (d/db conn) %) (store/snapshot-ids (d/db conn))))
         "show" (out (mapv #(dissoc % :db/id) (store/resolve-var (d/db conn) (:snap opts) (symbol (first pos)))))
