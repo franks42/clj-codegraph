@@ -16,6 +16,6 @@ pom.xml.asc
 # clj-codegraph
 /.db/
 /data/
-.clj-kondo/.cache/
+**/.clj-kondo/.cache/
 .lsp/
 *.sock
