@@ -1,0 +1,21 @@
+;; clj-kondo instance-invocations sample from signet (222 entries in full run), S0.2
+[{:method-name "toByteArray",
+  :filename "<repo>/src/signet/impl/jvm_secp256k1.clj",
+  :name-row 34,
+  :name-col 13,
+  :name-end-row 34,
+  :name-end-col 25}
+ {:method-name "getBytes",
+  :filename "<repo>/src/signet/encryption.cljc",
+  :name-row 40,
+  :name-col 40,
+  :name-end-row 40,
+  :name-end-col 49,
+  :lang :clj}
+ {:method-name "write",
+  :filename "<repo>/src/signet/key.cljc",
+  :name-row 768,
+  :name-col 9,
+  :name-end-row 768,
+  :name-end-col 15,
+  :lang :clj}]

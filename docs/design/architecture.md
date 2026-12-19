@@ -216,9 +216,32 @@ For each var:
 
 - **Calls to seed primitives.** Each one adds its effect.
 - **Calls or references to other vars.** These become graph edges, resolved by propagation (§7.4).
-- **Calls in call position on a local or parameter.** These add `:unknown/param`. They're detected by walking the form with locations, because clj-kondo's usage data doesn't mark call position for locals. (Verify this in Spike S2.)
+- ~~**Calls in call position on a local or parameter.** These add `:unknown/param`. They're detected by walking the form with locations, because clj-kondo's usage data doesn't mark call position for locals. (Verify this in Spike S2.)~~ Replaced by the `:unknown/param` rule below (S0.2 showed clj-kondo does mark direct call position, but that's only one of several cases).
+- **Higher-order use of a parameter, local or expression adds `:unknown/param`** (rule below).
 - **Interop.** Instance and static calls not on the allow-list add `:unknown/java`.
 - **Top-level non-def forms** are not vars. They're reported separately as load-time effects of their namespace.
+
+**The `:unknown/param` rule.** A function that calls a function it was handed has effects that depend on its caller: `(defn apply-twice [f x] (f (f x)))` is pure with `inc` and does I/O with `println`. Missing such a case gives a false "pure", the dangerous error. Where a handed-in function gets called (S0.2 tested rows 1–4 and 6):
+
+| # | Code (`f` a parameter or local)                              | Is `f` called?               | Detection                                                                         |
+| - | ------------------------------------------------------------ | ---------------------------- | --------------------------------------------------------------------------------- |
+| 1 | `(f x)`                                                      | yes                          | clj-kondo local-usage: `:col/:end-col` span the call form, `:name-col` the symbol |
+| 2 | `(-> x f)`, `(some-> x f)`                                   | yes                          | not by clj-kondo (looks like value position); walk the threading form             |
+| 3 | `(map f xs)`, `(apply f xs)`, `(swap! a f)`, `(partial f 1)` | yes, by the core function    | value position; argument to a known higher-order fn                               |
+| 4 | `(my-helper f xs)`                                           | maybe                        | value position; argument to a user or unresolved fn                               |
+| 5 | `{:on-click f}`, `(assoc opts :f f)`, `(fn [] f)`            | later, elsewhere             | escapes; the place that calls it is caught by row 7                               |
+| 6 | `(let [h f] (h x))`                                          | yes                          | local in call position (row 1)                                                    |
+| 7 | `((:handler opts) req)`, `((get m k) x)`                     | yes, but no symbol is called | no clj-kondo usage at all; needs the edamame walk (call head is an expression)    |
+| 8 | `(f :k)` where `f` is a map or keyword                       | not a fn call                | detected as a call; over-approximates                                             |
+
+A var gets `:unknown/param` if any parameter, local or expression is:
+1. in call position (rows 1, 6, 7), or
+2. threaded into call position (row 2), or
+3. passed as an argument to anything other than a known non-calling function: known higher-order fns, user fns and unresolved calls all count (rows 3, 4). The non-calling allow-list (`assoc`, `conj`, `str`, `=`, …) lives in the seed table.
+
+**Refinement, only if S0.3/S4 data shows `:unknown/param` inflates the unknown share:** resolve it at call sites. Effects of a function passed as an argument already reach the caller through the `:ref` edge (§7.4: `(apply-twice println 1)` gives the caller `:io/console`). So `:unknown/param` on a callee is dropped at a call site where every function-valued argument is a known var or an inline `(fn …)`, and propagates only when the caller passes along its own parameter, a local or an expression result. The data is there: the call usage's span contains the argument usages. This is a light form of effect polymorphism.
+
+Some cases can only be settled at runtime (which function actually flows in). Observing calls in a REPL is out of scope for stage 1 (§3), but REPL-observed effects could later be fed in as evidence alongside `effects.edn` declarations.
 
 ### 7.4 Propagation
 

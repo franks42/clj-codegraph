@@ -1,0 +1,42 @@
+;; clj-kondo namespace-definitions sample from signet (40 entries in full run), S0.2
+[{:end-row 21,
+  :meta nil,
+  :name-end-col 30,
+  :name-end-row 1,
+  :name-row 1,
+  :name signet.impl.jvm-secp256k1,
+  :filename "<repo>/src/signet/impl/jvm_secp256k1.clj",
+  :col 1,
+  :name-col 5,
+  :end-col 66,
+  :doc
+  "BouncyCastle-backed secp256k1 ECDSA. JVM-only.\n\n   This namespace does NOT load on babashka because BC is excluded\n   from bb's SCI class allowlist. signet.sign / signet.key resolve\n   these functions lazily via `requiring-resolve`, so the namespace is\n   only loaded when a secp256k1 operation is actually invoked. On bb,\n   that load fails with a clear ClassNotFoundException — which we wrap\n   in a more informative exception at the call site.\n\n   Wire conventions (matching threshold-signatures and the rest of\n   signet's API):\n     public key  — 33-byte sec1 compressed [parity_byte || x32]\n     private key — 32-byte big-endian scalar\n     signature   — 64-byte raw r||s on output;\n                   verify accepts raw 64 OR DER (auto-detected)",
+  :row 1}
+ {:end-row 53,
+  :meta nil,
+  :name-end-col 17,
+  :name-end-row 1,
+  :name-row 1,
+  :name signet.chain,
+  :lang :clj,
+  :filename "<repo>/src/signet/chain.cljc",
+  :col 1,
+  :name-col 5,
+  :end-col 46,
+  :doc
+  "Cryptographic block chains for capability/bearer tokens.\n\n\n   Developer API — only block content goes in, all key plumbing is internal:\n\n     (extend {:facts ...})              — create chain (uses default signing keypair as root)\n     (extend root-kp {:facts ...})      — create chain with explicit root key\n     (extend token {:checks ...})       — add attenuating block to existing chain\n     (close token {:checks ...})        — add final block + seal (no more extensions)\n     (close token)                      — seal without adding a block\n     (verify token)                     — verify chain integrity + signatures\n     (export-token token ack)           — the sendable form: :proof as bytes\n     (import-token! token)              — a received token's :proof into the vault\n     (discard! token)                   — destroy an open token's proof\n\n   The developer never touches ephemeral keys, next-key fields, prev-sig linking,\n   or signatures. Each block is a signed envelope (sign/sign-edn) under the hood.\n\n   Chain structure:\n     {:type   :signet/chain\n      :root   <kid URN of root authority>\n      :blocks [<signed-envelope-0> <signed-envelope-1> ...]\n      :proof  <open: a vault handle (local) or the ephemeral seed (sendable form);\n               sealed: {:sealed true :signature …}>}\n\n   An open token is a bearer credential: whoever holds the proof can\n   extend it. Locally the proof is a vault handle (signet.vault), so the\n   seed stays in the vault and a token prints and serialises safely. To\n   send a token, export-token gives the form with the seed (it needs the\n   acknowledgement {:i-understand :exposes-secret}); the receiver's\n   import-token! puts it into their vault. Both forms can be extended and\n   verified. Extending leaves the old proof usable (one token can be\n   narrowed in several directions); close destroys it; discard! destroys it\n   when a token is no longer needed.\n\n   Each block's :message contains:\n     {:data     <developer's content — opaque EDN>\n      :next-key <kid URN of next block's signer>\n      :prev-sig <previous block's signature, or nil for block 0>}\n\n   Security properties:\n     - Blocks are cryptographically chained (prev-sig links)\n     - Each block's signer must match previous block's next-key\n     - Block 0's signer must be the root authority\n     - Sealed tokens cannot be extended (ephemeral key is gone)\n     - Content can only be added, never removed or reordered",
+  :row 1}
+ {:end-row 36,
+  :meta nil,
+  :name-end-col 22,
+  :name-end-row 1,
+  :name-row 1,
+  :name signet.encryption,
+  :lang :clj,
+  :filename "<repo>/src/signet/encryption.cljc",
+  :col 1,
+  :name-col 5,
+  :end-col 46,
+  :doc
+  "box v2 — authenticated encryption between signet identities, as a\n   self-describing EDN value (design: docs/06-box-v2-design.md).\n\n     (box   sender-kp recipient-pub plaintext)        → boxed (an EDN map)\n     (box   sender-kp recipient-pub plaintext opts)\n     (unbox recipient-kp-or-kps boxed)                → {:valid? … :plaintext …}\n     (unbox recipient-kp-or-kps boxed opts)\n\n   The box carries what the receiver needs: a 24-byte nonce (always) and,\n   by default, the sender's and recipient's kids. The caller never sees\n   or supplies a nonce. Kids may be Ed25519 or X25519 (Ed25519 identities\n   are converted internally).\n\n     {:type :signet/box :v 2\n      :from \"urn:signet:pk:…\"  :to \"urn:signet:pk:…\"   ; optional, default on\n      :aad  <any EDN>                                    ; optional caller context\n      :nonce #bytes \"…\" :ct #bytes \"…\"}\n\n   Keys are directional and unique per message:\n     k = HKDF-SHA-256(X25519(sender, recipient), salt = nonce,\n                      info = \"signet/box/v2\" ‖ sender_x25519 ‖ recipient_x25519)\n   and the whole header (every field but :ct, cedn-canonical) is the AEAD's\n   associated data. So a box cannot be reflected back to its sender, and no\n   slot can be swapped, added or removed. Omitted kids are still bound\n   through info.\n\n   Slots are hints, not credentials. unbox reports :valid? (decrypts and\n   authenticates). With {:from expected-kid-or-set} it also reports\n   :verified? (the sender is who you expected), and :valid? then requires\n   it. Whether that sender may do anything is policy: not box's job.\n   unbox never throws on malformed input.",
+  :row 1}]

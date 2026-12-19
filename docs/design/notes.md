@@ -92,6 +92,75 @@ _Superseded 2026-12-19: this recommendation assumed a local tool with few client
 
 The data doesn't force the JVM. **Option (1), bb + pod, meets G1 and S2 on these numbers.** The JVM is 2–5× faster on bulk operations and scales with parallel clients, but costs about 2.4× the memory, about 3 s of startup and a non-bb daemon. The pod's real liabilities are API ones (macro hygiene bugs, no transaction functions, no remote `with-transaction`), and the design can avoid all of them. Suggestion: start with (1) and keep the query layer in `.cljc` as this spike does, so moving to (3) later is a deployment change rather than a rewrite. Revisit if parallel agent load or bulk propagation becomes the bottleneck.
 
+## S0.2 clj-kondo analysis inventory
+
+Scripts in `spikes/s0_2/` (`inventory.clj`, `probe*.clj`, `timing.clj`, `realstats.clj`, `jvm/`), a fixture project with one case per question in `spikes/s0_2/fixtures/`, and trimmed samples per key in `docs/design/samples/` (from signet, paths shown as `<repo>`). clj-kondo v2026.12.07 (binary, JVM library and pod are all the same version).
+
+### Keys and sizes
+
+All analysis options on (`:locals :keywords :arglists :protocol-impls :java-class-* :java-member-definitions :instance-invocations :symbols :context`, `:var-definitions {:shallow false :meta true}`, `:namespace-definitions {:meta true}`).
+
+| Key                        | stroopwafel | signet | bb-mcp-server |
+| -------------------------- | ----------- | ------ | ------------- |
+| `:var-definitions`         | 62          | 880    | 870           |
+| `:var-usages`              | 898         | 12389  | 12286         |
+| `:namespace-definitions`   | 3           | 40     | 67            |
+| `:namespace-usages`        | 4           | 191    | 267           |
+| `:locals`                  | 445         | 3541   | 2816          |
+| `:local-usages`            | 798         | 6772   | 5594          |
+| `:keywords`                | 587         | 4423   | 6770          |
+| `:protocol-impls`          | 0           | 61     | 29            |
+| `:java-class-usages`       | 2           | 505    | 529           |
+| `:instance-invocations`    | 1           | 222    | 233           |
+| `:symbols`                 | 5           | 27     | 6             |
+| `:java-class-definitions`  | 0           | 0      | 0             |
+| `:java-member-definitions` | 0           | 0      | 0             |
+
+Fields worth knowing (full field lists in the samples):
+- `:var-usages`: `:from` (ns), `:from-var`, `:to` (resolved target ns), `:name`, `:arity`, `:row :col :end-row :end-col` (whole form) and `:name-row :name-col …` (the symbol), `:lang` (only in `.cljc`), `:macro`, `:private`, `:deprecated`, `:fixed-arities`, `:varargs-min-arity`, `:alias`, `:refer`, `:defmethod`, `:dispatch-val-str`, `:context` (only `clojure.test` `testing` strings).
+- `:var-definitions`: `:ns :name :defined-by :defined-by->lint-as`, spans, `:fixed-arities :varargs-min-arity :arglist-strs :doc :private :macro :test :deprecated :protocol-ns :protocol-name :meta :lang`.
+- `:protocol-impls`: `:protocol-ns :protocol-name :method-name :impl-ns :defined-by` and the impl's span.
+
+### Answers
+
+- **Call vs non-call reference.** A var-usage with `:arity` is a call; without `:arity` it's a reference (passed as a value, `(def f-alias helper)`, map values, `:refer` in the ns form). `:defmethod true` marks a `defmethod`. For arguments to higher-order core functions clj-kondo knows (`map`, `swap!`, …), it emits **both** a reference and a synthesized call with the arity it will be called with (`(map str/upper-case xs)` → ref + call arity 1). De-duplicate by position.
+- **Call position for locals: yes, indirectly.** For a local in call position, the local-usage's `:col/:end-col` span the whole call form while `:name-col/:name-end-col` span the symbol: `(g x)` gives col 29–34, name-col 30–31. In value position the two spans are equal. So `:unknown/param` detection needs no edamame walk for direct calls. It **misses** a local called via threading (`(-> x inc g)` looks like value position) and a local passed to a higher-order fn (`(map g xs)`, `(apply f xs)`), which also gets called. Rule for §7.3: a parameter in call position, **or** passed as an argument to a known higher-order fn or to any unresolved/unknown fn, adds `:unknown/param`. Real repos: 6 / 181 / 17 call-position local usages (stroopwafel / signet / bb-mcp-server).
+- **Usages inside unknown macros.** An unresolved or unknown macro call is analyzed as a function call. Calls in its body are recorded with the right `:from-var`. Its binding symbols show up as bogus usages with `:to :clj-kondo/unknown-namespace` (plus an unresolved-symbol finding). Filter those; 0 / 85 / 30 in the repos. A project macro (`defmacro` in the same code) is flagged `:macro true` and its arguments are analyzed the same way.
+- **`comment` forms** are invisible as such: their contents are reported exactly like real top-level calls (no `:from-var`, no marker). Separating load-time effects from `comment` needs top-level form spans from edamame (keep edamame for that and for `:var/source`).
+- **`.cljc` reader conditionals.** Every var and usage gets one entry per `:lang`; a branch-only usage appears under its `:lang` only (`slurp` `:clj`, `js/Date.now` `:cljs` with no `:to`). Per-lang effects are directly feasible.
+- **Attribution gaps: no `:from-var`** on usages in `defmethod` bodies, `defrecord`/`deftype`/`extend-protocol`/`reify` impl bodies, `comment` and other top-level forms; 62 / 1,355 / 1,952 usages in the repos. Interop entries (`:instance-invocations`, `:java-class-usages`) never have `:from-var`, and `:instance-invocations` has no class. **Attribute by span containment:** `protocol-impls` and `var-definitions` carry spans; for `defmethod` bodies take the form span from edamame. Not a second resolver, just a position join.
+- **82 usages in signet have no position** (`:row` missing): code clj-kondo generates when expanding built-in macros (e.g. `some->` in tests). They keep `:from-var`, so they count for effects.
+
+### Which facts depend on other files (§6.1 caveat)
+
+- File-local: `:to` resolution through explicit aliases and `:refer [..]`, `:arity`, `:from-var`, spans, locals.
+- From other namespaces: `:fixed-arities`, `:varargs-min-arity`, `:macro`, `:private`, `:deprecated` on usages are copied from the target's definition, so they're absent when the target file isn't in the same run or the cache. Don't store them on usages; join them from the target `var-definition` at query time.
+- `:refer :all` is resolved only when the referred namespace is in the same run (`:to fx.util` with both files, no usage at all when the file was analyzed alone with an empty cache). Rare in practice, but it makes such usages snapshot-level.
+
+### Timing (macOS arm64)
+
+| Run                                  | stroopwafel | signet  | bb-mcp-server |
+| ------------------------------------ | ----------- | ------- | ------------- |
+| Binary, full repo, no cache          | 64 ms       | 477 ms  | 477 ms        |
+| Binary, full repo, warm cache        | 65 ms       | 471 ms  | 487 ms        |
+| Binary, one file (~700–900 lines)    | 55 ms       | 40 ms   | 41 ms         |
+| JVM library, full repo, cold JIT     | n/a         | 661 ms  | 598 ms        |
+| JVM library, full repo, warm (p50)   | n/a         | 175 ms  | 165 ms        |
+| JVM library, one file, warm (p50)    | n/a         | 13 ms   | 13 ms         |
+
+- The cache doesn't speed anything up. It carries cross-namespace knowledge (target arities etc.), not skipped work.
+- Per-file re-analysis (13 ms in-process) plus a re-index transaction (15–25 ms, S0.1) is well inside S2's 1 s. A full cold index of these repos takes well under a second, so S3 (≤ 15 s) has plenty of room.
+
+### O3 answer
+
+**clj-kondo as an in-process library in the JVM daemon** (`clj-kondo.core/run!`). It's about 3× faster than the binary once warm, avoids a process per file, and returns the analysis as data with no EDN round trip. The pod wasn't measured: with a JVM daemon it would only add a hop. The binary stays useful for bb-side scripts.
+
+### clj-kondo surprises
+
+- **`--cache-dir` crashes** (`NullPointerException` in `clj-kondo.impl.cache/skip-write?`) when no config dir is found. Passing an explicit `--config-dir` (the project's `.clj-kondo` or an empty one) avoids it. Worth reporting upstream. The JVM library behaves the same (`k/run!` with `:cache-dir` and no `:config-dir`: "Cannot invoke java.io.File.toPath() because config_dir is null"); with any `:config-dir`, or `:cache false`, it works. **Not a blocker:** the indexer always passes a config dir (project config plus our overrides), and it may not need the cache at all, since target attributes are joined from the database at query time.
+- **A project's own config changes the analysis.** signet sets `:cljc {:features #{:clj}}`; with it, its 231 `:cljs` var definitions disappear. The indexer must load the project config (it needs `:lint-as` and hooks to understand the project's macros) but override `:cljc :features` and the analysis options itself.
+- **Don't let clj-kondo write into indexed repos.** By default it writes its cache into the repo's `.clj-kondo/.cache`. Always pass `--cache false` or a cache dir outside the repo.
+
 ## Open questions
 
 - Does Datalevin 1.2's tx log give as-of / history queries usable for snapshots (§6.1)? Worth a short check before M1.
@@ -101,3 +170,4 @@ The data doesn't force the JVM. **Option (1), bb + pod, meets G1 and S2 on these
 - 2026-12-19: daemon is JVM Clojure with Datalevin in-process (O2 → option 3). Why: the target is a reliable 24×7 service with many concurrent clients and ingestion workers, where the pod's request serialization, bulk slowness, API gaps and crash-on-OOM matter; agent query latency was fine either way.
 - 2026-12-19: bb stays for CLI, MCP shim and workers; workers submit jobs and only the daemon opens the database. Why: fast client start, and a crashed worker can't damage the database.
 - 2026-12-19: concurrent agent writes are a requirement; one write model for all writers (design §6.3): immutable content-addressed objects (put-if-absent), CAS-updated refs, daemon-only derived facts; jobs de-duplicated by output key, parallel work, one committer. Why: makes ingestion jobs, indexers and agents the same case, and confines conflicts to refs.
+- 2026-12-19: `:unknown/param` uses the sound rule in design §7.3 (call position, threading, or passed to anything but a known non-calling fn); call-site resolution only if S0.3/S4 show it inflates the unknown share. Why: false "pure" is the dangerous error; measure before adding the most intricate part of propagation.

@@ -1,0 +1,19 @@
+;; clj-kondo symbols sample from signet (27 entries in full run), S0.2
+[{:end-row 84,
+  :symbol nacljc.core/secret?,
+  :name secret?,
+  :lang :clj,
+  :filename "<repo>/test/signet/password_test.clj",
+  :from signet.password-test,
+  :col 40,
+  :end-col 59,
+  :row 84}
+ {:end-row 110,
+  :symbol nacljc.core/secret-import!,
+  :name secret-import!,
+  :lang :clj,
+  :filename "<repo>/test/signet/password_test.clj",
+  :from signet.password-test,
+  :col 25,
+  :end-col 51,
+  :row 110}]
