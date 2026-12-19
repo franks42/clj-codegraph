@@ -52,6 +52,14 @@ Running log of findings, measurements and surprises. Feeds the next design itera
 - Transaction functions through the pod failed in every form tried: `:db.fn/call` with a `defpodfn` value ("Expected number or lookup ref"), with a plain fn ("Not supported: class sci.impl.fns…"), and stored as `:db/fn` ("expected … fn? value"). `defpodfn` has the same macro hygiene bug (needs `pod-fn` referred), and it returns a value rather than defining a var. Not needed by the design: `with-transaction` on an embedded db covers read-check-write.
 - Aggregates, `datoms` and `index-range` work through the pod. `entity` returns a plain map (no lazy navigation), as expected.
 
+### Transaction log check (2026-12-19)
+
+- Datalevin 1.2's "tx log" is its **write-ahead log** (`doc/wal.md`): records with `:lsn`, `:tx-time`, `:tx-kind`, `:ops`, read in order with `open-tx-log`; `create-snapshot!`/`list-snapshots` manage `current`/`previous` LMDB snapshots for crash recovery and retention; `gc-txlog-segments!` deletes segments once snapshots, replicas and backups no longer need them.
+- Checked through the pod with a WAL-enabled db: each record holds raw key-value operations with encoded byte-array keys (`[:put "datalevin/eav" 1 #bytes …]`), not datoms. Overwriting `:var/doc` from "v1" to "v2" deletes the old index entry (`:del-list`), so the database keeps no old values.
+- **No as-of or history queries.** Reconstructing a past state would mean replaying low-level operations into a fresh database, only while segments survive GC. The explicit snapshots of design §6.1 stay.
+- Useful for: replication (HA), monitoring (`txlog-watermarks`: committed vs durable LSN, commit wait times), and linking a daemon write record to its LSN.
+- Also found: WAL mode supports **multi-process writes** (`{:wal? true :multi-process-writes? true}`) and gives concurrent writer threads sub-linear throughput gains. Design §6.2 updated; we keep one daemon as the only writer anyway.
+
 ### Daemon comparison: pod vs JVM
 
 Setup (`spikes/s0_1/bench/`): the same `ops.cljc` (reader conditional `:bb` → pod, `:clj` → `datalevin.core`) and the same Unix-socket server (newline-delimited EDN, one thread per connection) run in a bb daemon and in a JVM daemon (`clojure -M:daemon`, `-Xmx8g`). The bb client measures round trips, so the numbers include socket + EDN + (for bb) the pod hop. Synthetic graph: 20k vars, 100k usages, **740k datoms**, fixed seed. Daemons ran one at a time. Each benchmark ran twice on a fresh db; run 2 is after JIT warm-up.
@@ -238,7 +246,6 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 
 ## Open questions
 
-- Does Datalevin 1.2's tx log give as-of / history queries usable for snapshots (§6.1)? Worth a short check before M1.
 - **Var identity vs versions.** Design §6 makes `:var/fqn` unique, but with multiple snapshots (§6.1) the same FQN exists in many file versions and library versions, so a unique FQN would merge them. Proposal: unique identity = file version (blob SHA) + FQN + `:lang` (tuple or encoded `:var/key`); `:var/fqn` stays a plain indexed attribute (agents' lookup key, and what `:usage/to` points at); every query is scoped to a snapshot by passing its set of file versions. The snapshot-scoped join's cost needs measuring in M1 (S0.1 used one snapshot). Change §6 accordingly?
 
 ## Decisions
@@ -248,3 +255,4 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 - 2026-12-19: concurrent agent writes are a requirement; one write model for all writers (design §6.3): immutable content-addressed objects (put-if-absent), CAS-updated refs, daemon-only derived facts; jobs de-duplicated by output key, parallel work, one committer. Why: makes ingestion jobs, indexers and agents the same case, and confines conflicts to refs.
 - 2026-12-19: `:unknown/param` uses the sound rule in design §7.3 (call position, threading, or passed to anything but a known non-calling fn); call-site resolution only if S0.3/S4 show it inflates the unknown share. Why: false "pure" is the dangerous error; measure before adding the most intricate part of propagation.
 - 2026-12-19: value-def init effects are load-time effects of the namespace, and ns-less scripts get a path-based pseudo-namespace (design §6 Var, §7.3). Why: S0.3 showed both as sources of wrong effect sets (32 leaking value defs, 5 FQN collisions).
+- 2026-12-19: snapshots stay explicit (design §6.1); Datalevin's WAL is not a history store. Why: its records are encoded key-value operations, old values aren't kept, and segments are garbage-collected.

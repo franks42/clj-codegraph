@@ -145,7 +145,7 @@ LMDB (and therefore Datalevin) serializes writes: one write transaction at a tim
   - **(4) `dtlv serv` on 127.0.0.1, with RBAC** (daemon as the only `alter` user, agents as `view`). Full API on the server side, but a network hop plus client-side caching. A fallback only.
   - ~~Current leaning: **(3) if S0.1 shows the pod's round-trip cost or missing API matters for the real query mix; otherwise (1).**~~ The 2025 slowness came largely from the hop chain (browser → WebSocket → nREPL eval of code strings → bb → pod). Even with the pod, our path is two hops (CLI → daemon → pod); with (3) it's one.
   - **Why (3):** S0.1 showed agent queries are fast either way (< 10 ms p95), so the deciding factors are the 24×7 multi-client goal. The pod serializes requests (latency doubled with 3 clients), is 2–5× slower on bulk loads and large transactions, lacks transaction functions and remote `with-transaction`, and died outright on one out-of-memory query. The JVM gives parallel readers, the full API, heap control and monitoring. Its costs (about 3 s startup, about 1.7 GB RSS untuned) don't matter for a long-running service.
-  - **Not:** several independent processes opening the same database files in embedded mode. LMDB itself allows multi-process access, but Datalevin keeps per-connection state in process memory (caches, entity-id counters), and two writing processes could step on each other. Until the Datalevin docs or a test say otherwise, treat this as unsafe.
+  - **Not:** several independent processes opening the same database files in embedded mode. LMDB itself allows multi-process access, but Datalevin keeps per-connection state in process memory (caches, entity-id counters), and two writing processes could step on each other. Until the Datalevin docs or a test say otherwise, treat this as unsafe. _Update 2026-12-19: Datalevin 1.2's WAL mode supports this explicitly (`{:wal? true :multi-process-writes? true}` in each JVM; see its `doc/wal.md`). We still keep one daemon as the only writer, because the write model (§6.3: job de-duplication, CAS checks, provenance) lives in the daemon, not in the database._
 - ~~**Stage 2 writes by agents**~~ **Writes to mutable state** (by agents or jobs: effect overrides, notes, worktree pointers, later form edits) use **optimistic concurrency**. Each write carries the content hash of the version it was based on. Inside `with-transaction`, the writer re-reads the current hash and aborts if it changed, and the agent then re-reads and retries. LMDB's single writer rules out corruption; this rules out lost updates. §6.3 generalizes this to every writer.
 
 ### 6.3 Write model: immutable objects, CAS-updated refs (git's model)
@@ -175,6 +175,47 @@ Every fact belongs to one of three classes:
 - **An ingestion job and an agent** touch different classes (objects vs refs), except when a job's final step moves a ref (such as "repo X latest release"). That step uses CAS like any other ref write.
 - **Files stay the source of truth for code.** Agents' graph writes are annotations and pointers, not code. Code changes go through files (stage 2: form edits written through to files, then re-indexed like any other save).
 - Simple to reason about: objects can be cached forever and shared between projects, all mutation sits in a small set of refs, and every ref write is checked.
+
+### 6.4 Logging: what happened when
+
+During the first testing period (and the S4–S6 evaluations) we need to reconstruct, after the fact, why a fact is in the graph, why a query returned what it did, why a var's effect label changed, and what each agent did. Datalevin's transaction log can't answer that: it's a write-ahead log of encoded key-value operations, garbage-collected once snapshots cover it (checked 2026-12-19, see `notes.md`). So the daemon keeps its own event log at the level of code facts.
+
+**Format**
+- One structured event per line, EDN maps, append-only.
+- Every event has `:ts` (wall clock, ms), `:level`, `:event` (namespaced keyword such as `:job/finished`), `:component`, and correlation ids where they apply: `:req-id` (one client request), `:job-id`, `:client` (agent or session id, process), `:snap`, and the subject (`:path`, `:blob`, `:fqn`).
+- Durations as `:ms`, sizes as counts; errors with `:error` message, class, and stack trace at debug.
+- Clients (CLI, MCP shim, workers) generate the `:req-id` and send it with each request, so client-side and daemon-side lines join on it.
+
+**What gets logged** (debug level unless noted)
+
+| Area             | Events                                                                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Daemon lifecycle | start/stop (info), config, versions (JVM, Datalevin, clj-kondo), db path, socket, heap limits                                                         |
+| Requests         | every query/command: op, args (truncated), client, result count and bytes, truncated?, latency; errors and timeouts (info)                            |
+| Writes           | every proposal: writer, base versions, outcome (committed, or CAS conflict with the current value), datoms, queue wait, commit latency, Datalevin LSN |
+| Jobs             | submitted, attached to an existing job (de-duplicated), started, phase timings (fetch, clj-kondo, normalize, transact), finished, failed (info)       |
+| File watching    | change seen (path, old → new blob), debounce batch, branch switch detected (many files at once)                                                       |
+| Indexing quality | per file: clj-kondo findings, usages that couldn't be attributed, `:clj-kondo/unknown-namespace` count, edamame parse failures (warn)                 |
+| Effects          | recompute trigger, vars recomputed, duration, and **every label change**: var, old → new effect set, new witness                                      |
+| Annotations      | annotations marked stale because their var version changed (info)                                                                                     |
+| Health           | slow queries over a threshold, cancelled queries, memory/GC pressure, queue depth (warn)                                                              |
+
+**Levels and volume**
+- **Verbose by default during testing:** debug everywhere. Info once things are stable.
+- Levels adjustable at runtime per component, without a restart (a CLI command), so a problem can be traced as it happens.
+- Logging is asynchronous so it doesn't distort latency measurements; its overhead is measured in M1.
+
+**Storage and access: three places, by kind of event**
+- **Provenance facts in the graph database.** Records the write model needs anyway and that answer "why is this here": job entities (key, status, writer, phase timings) and a write record per ref update (writer, base version, outcome). They're committed in the same transaction as the change they describe, so they can never disagree with it, and a single Datalog query can join them with the code facts ("who set this effect override, based on which version of the var?").
+- **High-volume events in a separate Datalevin log database**, owned by the same daemon: requests, timings, watcher events, effect label changes, indexing-quality counts. Queryable with Datalog by time, `:req-id`, `:fqn` or `:client` ("what happened to var X between t1 and t2"). A separate database has its own LMDB environment and write lock, so batched log writes (one transaction per N events or 100 ms) never queue behind graph commits. Retention is cheap: a new log database per day or week, and old ones are deleted whole. This is the pattern Frank already uses in `bb-mcp-server`'s telemetry DB and `logs-cli`.
+- **A plain EDN-lines file as the fallback**, at least for warn/error and daemon lifecycle. If the problem is the database itself (corruption, a full disk, a crash in a transaction), logs stored only in a database are lost exactly when they're needed. Rotated, in a daemon-owned directory outside every indexed repo, with size and age limits.
+- Never log secrets. Source text isn't logged at info; at debug it's truncated.
+- **Library: reuse `bb-mcp-server`'s proven setup.**
+  - `taoensso.trove` as the logging API in the daemon and the bb clients: `(log/log! {:level :debug :id ::job-finished :data {…}})`. Trove adds namespace and line/column per call site and runs on bb and the JVM.
+  - `taoensso.timbre` as the backend, wired once in a telemetry namespace (as `bb-mcp-server.telemetry` does): level from `LOG_LEVEL` or options, a stderr appender so stdout stays clean for the MCP stdio shim.
+  - A log-fn wrapper like `telemetry-db.core`'s that captures the structured event (level, ns, line/col, `:id`, `:data`, uuidv7, timestamp) before Timbre stringifies it, forwards it to Timbre, and here writes it in batches to the log database and the fallback file instead of an in-memory atom.
+  - Event ids are namespaced keywords, one per call site, so a catalog of every log point (like `bb-mcp-server`'s `telemetry:catalog`) can be generated. codegraph can produce that catalog itself: every `log!` call is a var usage of `taoensso.trove/log!` with an `:id` argument.
+- The MCP shim logs every tool call with the agent session id. That's the raw material for S6 (did the agent pick the tools unprompted?).
 
 Open question O1: should usages be entities, or only `:var/calls` / `:var/refs` edges? Entities cost more storage but answer "show me the call sites with line numbers", which agents want for edits.
 
