@@ -81,6 +81,7 @@ Entities are keyed by stable identities so files can be re-indexed one at a time
 
 **Var** (one per definition; a `.cljc` file may produce one per `:lang`)
 - `:var/fqn` (symbol, unique), `:var/ns`, `:var/name`, `:var/file`, `:var/span` (`[row col end-row end-col]`)
+- **Files without an `ns` form** (bb scripts) get a pseudo-namespace derived from their path, e.g. `script.<file-stem>` (with more path segments if stems collide), instead of the shared `user` namespace. Otherwise two scripts that both define `db` collide as `user/db` (S0.3 found 5 such collisions in `bb-mcp-server`).
 - `:var/defined-by` (`clojure.core/defn`, `defmacro`, `defmulti`, `defprotocol`, …), `:var/private?`, `:var/macro?`
 - `:var/arities` (fixed arities plus varargs minimum), `:var/doc`, `:var/source` (verbatim text, comments kept), `:var/hash`
 
@@ -220,6 +221,7 @@ For each var:
 - **Higher-order use of a parameter, local or expression adds `:unknown/param`** (rule below).
 - **Interop.** Instance and static calls not on the allow-list add `:unknown/java`.
 - **Top-level non-def forms** are not vars. They're reported separately as load-time effects of their namespace.
+- **Value defs:** the initializer of a `def`/`defonce` whose value isn't a function (`(def db (create-db …))`, `(def config (load-config))`) runs once, at load time. Its effects are load-time effects of the namespace, like a top-level form, and the var itself is pure to reference. Effects of *using* the value are caught where they happen (`@counter` adds `:state/read` at the use site). A `def` whose value is a function (`(def f (fn …))`, `(def f (partial …))`, `(def f other-fn)`) is treated like `defn`. Without this rule, every function that merely referenced such a var inherited its init effects (S0.3: 32 of 129 value defs in `bb-mcp-server` had effects).
 
 **The `:unknown/param` rule.** A function that calls a function it was handed has effects that depend on its caller: `(defn apply-twice [f x] (f (f x)))` is pure with `inc` and does I/O with `println`. Missing such a case gives a false "pure", the dangerous error. Where a handed-in function gets called (S0.2 tested rows 1–4 and 6):
 

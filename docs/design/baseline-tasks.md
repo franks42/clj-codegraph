@@ -1,0 +1,126 @@
+# S0.4 baseline task set (draft for Frank's review)
+
+**Status:** draft, 2026-12-19. No A/B runs until Frank approves this list (HANDOFF S0.4).
+**Used by:** S5 (agent benefit) and S6 (tool ergonomics), design §9.
+
+---
+
+## How the A/B runs
+
+- **Arms:** (A) Claude Code with native file tools plus a REPL, no codegraph; (B) the same plus the codegraph MCP tools and the CLAUDE.md snippet (M5). Same model, same prompt, fresh session per run.
+- **Repos pinned** to these commits, each run in a fresh clone or worktree so edit tasks can't leak between runs:
+
+| Repo          | Commit    | Note                                      |
+| ------------- | --------- | ----------------------------------------- |
+| stroopwafel   | `4d432fb` |                                           |
+| signet        | `ec08f9f` |                                           |
+| bb-mcp-server | `638abc0` | working tree has 2 untracked dirs; use the commit |
+
+- **Runs:** 3 per task per arm (S5).
+- **Measured per run:** total tokens (in + out), tool calls, wall time, success (the check below), and for B whether the agent used the tools when they applied (S6).
+- **Ground truth must not come from codegraph itself.** Each check names an independent source: clojure-lsp references, clj-kondo analysis run directly, the repo's test suite, `git grep`, or Frank's labels.
+- **Success** is binary per run. For list-type answers: recall ≥ 95% and no more than one wrong item, unless the task says otherwise.
+
+## Task list
+
+| #   | Repo          | Kind              | Task (short)                                                    |
+| --- | ------------- | ----------------- | --------------------------------------------------------------- |
+| T1  | stroopwafel   | navigation        | Trace how a policy is evaluated                                 |
+| T2  | stroopwafel   | edit + impact     | Rename `stroopwafel.datalog/unify` everywhere                   |
+| T3  | signet        | callers           | Who calls `signet.key/kid` (outside tests)?                     |
+| T4  | signet        | impact            | Change the signature of `signet.sign/verify-edn`                |
+| T5  | signet        | protocols         | List implementations of the `signet.key` protocols              |
+| T6  | signet        | effects           | Does `signet.sign/verify-edn` do I/O or touch global state?     |
+| T7  | signet        | ns structure      | Namespace dependencies of `signet.vault*`; any layering issue?  |
+| T8  | bb-mcp-server | effects           | Which `port-registry` functions are safe to call in a REPL?     |
+| T9  | bb-mcp-server | find + callers    | Where are env vars and system properties read, and by whom?     |
+| T10 | bb-mcp-server | impact            | What's affected if `create-error-response` changes shape?       |
+| T11 | bb-mcp-server | reachability      | Which entry points can reach `System/exit`?                     |
+| T12 | bb-mcp-server | edit              | Add a `:max-elapsed-ms` option to `retry-with-backoff`          |
+| T13 | bb-mcp-server | dead code         | Unused public vars in the `util`/`utils` namespaces             |
+
+### T1. Trace policy evaluation (stroopwafel, navigation)
+
+- **Prompt:** "In stroopwafel, explain how a policy is evaluated: starting from `stroopwafel.datalog/eval-policy`, list the functions it calls down to where facts are matched, with one line on what each does."
+- **Check:** the answer names the actual call path (from the clj-kondo call graph at the pinned commit: `eval-policy` → `match-evidence`, `query-matches` → …) with no invented functions. Frank confirms the one-line descriptions.
+- **Why:** pure navigation in a small repo; tests whether the tools help even where grep is cheap.
+
+### T2. Rename `unify` (stroopwafel, edit + impact)
+
+- **Prompt:** "Rename `stroopwafel.datalog/unify` to `unify-terms` everywhere, including tests. Don't rename `unify*`."
+- **Check:** the test suite passes; `git grep -w unify` finds nothing outside unrelated text; `unify*` untouched; `clj-kondo --lint src test` reports no new findings.
+- **Why:** a realistic edit where a wrong or missed reference breaks tests; the `unify` / `unify*` pair punishes naive text replacement.
+
+### T3. Callers of `signet.key/kid` (signet, callers)
+
+- **Prompt:** "List every function outside the test directory that calls `signet.key/kid`, grouped by namespace."
+- **Check:** compared with clojure-lsp references at the pinned commit, filtered to `src/` and mapped to the enclosing function.
+- **Why:** the core "who calls X" question; `kid` has about 120 references in total, so grep output is noisy.
+
+### T4. Signature change impact (signet, impact)
+
+- **Prompt:** "`signet.sign/verify-edn` will get a new required options-map argument. List every call site that must change (file:line), including tests, and say which public functions' behavior or signature this ripples into."
+- **Check:** call sites equal clj-kondo var-usages of `signet.sign/verify-edn` with an arity (about 40); the ripple list is checked by Frank.
+- **Why:** design §1's "what breaks if X changes its signature" example.
+
+### T5. Protocol implementations (signet, protocols)
+
+- **Prompt:** "List every implementation of the protocols defined in `signet.key`: for each protocol method, which types or records implement it and where."
+- **Check:** equals clj-kondo `:protocol-impls` for the `signet.key` protocols (run directly, not through codegraph).
+- **Why:** dispatch is hard to grep (`extend-protocol`, `extend-type`, `defrecord` bodies).
+
+### T6. Is `verify-edn` side-effect free? (signet, effects)
+
+- **Prompt:** "Does `signet.sign/verify-edn` perform any I/O, read or write global state, or use randomness, directly or through what it calls? Answer yes or no for each, with the call chain that justifies each yes."
+- **Check:** against Frank's label for `verify-edn` (part of the S4 labeling set).
+- **Why:** tests G2 from the agent's side: are effect answers with why-chains useful and right?
+
+### T7. Namespace layering (signet, ns structure)
+
+- **Prompt:** "Describe the namespace dependencies among `signet.vault`, `signet.vault.file`, `signet.vault.sodium` and the `signet.impl*` namespaces. Is there a cycle, or an impl namespace that depends on a higher-level one?"
+- **Check:** the dependency edges equal clj-kondo `:namespace-usages` among those namespaces; the cycle/layering verdict follows from them.
+- **Why:** structural question that otherwise needs reading every `ns` form.
+
+### T8. REPL-safe functions (bb-mcp-server, effects)
+
+- **Prompt:** "Which public functions in `bb-mcp-server.port-registry` are safe to call in a REPL without touching files, processes, the network or shared state? For each unsafe one, say why."
+- **Check:** against Frank's labels for that namespace's public functions (16 functions).
+- **Why:** design §7.1's main use case; mixes direct effects with transitive ones (`check-nickname-available!` → `process-alive?`).
+
+### T9. Environment and properties (bb-mcp-server, find + callers)
+
+- **Prompt:** "Find every place that reads an environment variable or a Java system property, and list the functions (and entry points) that depend on each."
+- **Check:** the read sites equal clj-kondo `:java-class-usages` of `System/getenv` and `System/getProperty` (11 sites) plus any `babashka`/library equivalents found by `git grep`; the caller lists are checked against clojure-lsp references.
+- **Why:** HANDOFF's "find where config is loaded and every function that reads it" example.
+
+### T10. Impact of a response-shape change (bb-mcp-server, impact)
+
+- **Prompt:** "If the map returned by `bb-mcp-server.protocol.message/create-error-response` changes shape, which handlers, transports and tests are affected?"
+- **Check:** transitive callers of `create-error-response` from clojure-lsp references, plus tests that reach them; recall ≥ 90% (transitive lists are long).
+- **Why:** transitive impact across namespaces, including tests.
+
+### T11. Reachability of `System/exit` (bb-mcp-server, reachability)
+
+- **Prompt:** "Which `-main` functions and scripts can end up calling `System/exit`, and through which functions? Ignore direct calls in the scripts' own top level."
+- **Check:** for each entry point, a yes/no that matches the clj-kondo call graph (computed directly); spot-checked chains.
+- **Why:** reachability is many hops of "who calls X" and should show the biggest token gap.
+
+### T12. Add an option to the retry helper (bb-mcp-server, edit)
+
+- **Prompt:** "Add a `:max-elapsed-ms` option to `bb-mcp-server.utils.retry/retry-with-backoff` that stops retrying once that much time has passed. Keep existing callers working, add a test."
+- **Check:** the repo's unit tests pass, including a new test for the option; all existing callers unchanged or still compiling; `clj-kondo` clean.
+- **Why:** a typical small feature where the agent must find the callers (about 40 references) to avoid breaking them.
+
+### T13. Unused public vars (bb-mcp-server, dead code)
+
+- **Prompt:** "List public vars in `bb-mcp-server.util.*` and `bb-mcp-server.utils.*` that nothing uses (ignore tests as users only if the var exists just for tests)."
+- **Check:** against clj-kondo var-usages run directly (no usages from `src`, `scripts` or `test`), with Frank deciding the "exists just for tests" cases.
+- **Why:** design §8's `unused` tool; dead-code questions are expensive with grep.
+
+## Open questions
+
+- Is the mix right? Currently 3 effects-related tasks (T6, T8, T11), 4 impact/callers (T3, T4, T9, T10), 2 edits (T2, T12), and 4 structure/navigation (T1, T5, T7, T13). Should edits get more weight, since that's what agents spend most time on?
+- T6 and T8 need your labels. Fold them into the S4 labeling set (about 100 vars), or label separately?
+- bb-mcp-server's worktree has 2 untracked directories at `638abc0`. Pin to the commit (current plan), or do those directories matter?
+- Should one task cover a repo the tools haven't been tuned on, to guard against the seed table and tasks being fitted to the same three repos?
+- Success threshold for lists (recall ≥ 95%, at most one wrong item): too strict, too loose?

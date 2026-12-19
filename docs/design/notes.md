@@ -4,6 +4,18 @@ Running log of findings, measurements and surprises. Feeds the next design itera
 
 ---
 
+## Stage 0 summary (report back, 2026-12-19)
+
+- **O2 (how the daemon reaches Datalevin):** JVM daemon with Datalevin in-process (decided; see Decisions). Agent queries are fast either way; the 24×7 multi-client goal decided it.
+- **O3 (clj-kondo invocation):** clj-kondo as an in-process library in the JVM daemon: about 13 ms per file and 165 ms per repo warm, 3× faster than the binary. Always pass a config dir (cache-dir bug) and override `:cljc :features`.
+- **S2 feasibility (≤ 1 s freshness):** yes. Per-file analysis (13 ms) plus a re-index transaction (15–25 ms) plus effect propagation over a whole repo (well under 1 s in bb, milliseconds in the JVM once the graph is in memory).
+- **G2 feasibility (effects):** yes on `bb-mcp-server`: no false pure in 35 checked vars, 2% unknown-only. Remaining errors are over-approximations (S0.3).
+- **O7 (recursive queries):** BFS in Clojure; Datalevin recursive rules blew up (S0.1).
+- **Design updates made during stage 0:** JVM daemon (§5, §6.2), write model for concurrent writers (§6.3), `:unknown/param` rule (§7.3), value-def and script-namespace rules (§6, §7.3).
+- **Needs Frank:** the var-identity question and the tx-log question under Open questions; review of the S0.4 task list in `baseline-tasks.md` (its own Open questions).
+
+---
+
 ## Environment (2026-12-19)
 
 - macOS arm64, bb v1.13.232, clj-kondo v2026.12.07, Clojure CLI 1.12.8.1686, OpenJDK 25.0.3.
@@ -227,7 +239,7 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 ## Open questions
 
 - Does Datalevin 1.2's tx log give as-of / history queries usable for snapshots (§6.1)? Worth a short check before M1.
-- S0.3 suggests two design rules: value-def init effects are load-time effects (not effects of referencing the var), and ns-less scripts get a path-based pseudo-namespace. Add both to the design (§6, §7.3/§7.4)?
+- **Var identity vs versions.** Design §6 makes `:var/fqn` unique, but with multiple snapshots (§6.1) the same FQN exists in many file versions and library versions, so a unique FQN would merge them. Proposal: unique identity = file version (blob SHA) + FQN + `:lang` (tuple or encoded `:var/key`); `:var/fqn` stays a plain indexed attribute (agents' lookup key, and what `:usage/to` points at); every query is scoped to a snapshot by passing its set of file versions. The snapshot-scoped join's cost needs measuring in M1 (S0.1 used one snapshot). Change §6 accordingly?
 
 ## Decisions
 
@@ -235,3 +247,4 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 - 2026-12-19: bb stays for CLI, MCP shim and workers; workers submit jobs and only the daemon opens the database. Why: fast client start, and a crashed worker can't damage the database.
 - 2026-12-19: concurrent agent writes are a requirement; one write model for all writers (design §6.3): immutable content-addressed objects (put-if-absent), CAS-updated refs, daemon-only derived facts; jobs de-duplicated by output key, parallel work, one committer. Why: makes ingestion jobs, indexers and agents the same case, and confines conflicts to refs.
 - 2026-12-19: `:unknown/param` uses the sound rule in design §7.3 (call position, threading, or passed to anything but a known non-calling fn); call-site resolution only if S0.3/S4 show it inflates the unknown share. Why: false "pure" is the dangerous error; measure before adding the most intricate part of propagation.
+- 2026-12-19: value-def init effects are load-time effects of the namespace, and ns-less scripts get a path-based pseudo-namespace (design §6 Var, §7.3). Why: S0.3 showed both as sources of wrong effect sets (32 leaking value defs, 5 FQN collisions).
