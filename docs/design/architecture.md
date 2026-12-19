@@ -346,6 +346,25 @@ All outputs are compact EDN or JSON with hard size limits. They report counts ("
 
 Name resolution must accept what agents actually type: an unqualified name inside a namespace context, an alias-qualified name (`str/join`), or a full FQN.
 
+### 8.1 One set of operations, three front doors
+
+**The query logic lives in the daemon as named operations** (the table above), next to the schema and the snapshot scoping (§6.5). Agents and clients don't build Datalog for routine questions, for three reasons:
+- every query must be scoped to the caller's snapshot, and a hand-written query that forgets the join silently mixes versions;
+- the schema will change (var keys, per-snapshot effect entities); named operations absorb that, prompts and agent habits don't;
+- writing ad-hoc Datalog costs tokens: the schema must be in context, and the first attempt is often wrong.
+
+`q` stays as the escape hatch for questions no operation covers. The daemon provides ready-made Datalog rules (for example "this file version is in my snapshot") so ad-hoc queries can't forget the scoping either.
+
+The same operations are reachable through three front doors, all thin:
+
+| Front door      | How the agent uses it                                                                      | Context cost                                          | Notes                                                       |
+| --------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- | ----------------------------------------------------------- |
+| bb CLI          | `cg callers signet.key/kid --limit 20` through Bash; EDN out                               | none until used                                       | M2; also what humans use; output can be piped              |
+| Claude Code skill | a short `SKILL.md`: when to use which command, with examples; runs the CLI               | the skill's one-line description until it's loaded   | Claude Code only; Bash permission prompts possible          |
+| MCP adapter     | the operations as MCP tools (M5)                                                           | every tool definition, on every turn                  | works in any MCP client; structured arguments               |
+
+**Which door works best is an empirical question, and part of the A/B** (S5, S6): token savings depend on the fixed per-turn cost of tool definitions, and whether agents pick the tools unprompted depends on how the skill text or tool descriptions are written. See O9.
+
 ## 9. Success criteria (stage 1)
 
 Proposed targets. **These are exactly what should be revisited in review.**
@@ -377,6 +396,7 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
 - **O5. `.cljc` and ClojureScript.** Per-`:lang` var entities, or one entity with per-lang attributes?
 - **O6. Pure-function auto-eval.** Should agents be allowed to evaluate `:pure` functions without approval? That depends on S4 results and on the effect lattice being right.
 - **O8. Datalog vs SQL.** bb FFI makes SQLite/DuckDB usable in-process from a bb daemon. Is Datalog (rules, recursive queries, schema-free facts) worth the pod or JVM cost compared with recursive SQL CTEs? The current answer is yes (Datalog fits the fact model and the author's stack), but a reviewer could argue otherwise.
+- **O9. Front door: skill + CLI vs MCP** (§8.1). Proposal: test both in the A/B on a subset of tasks first (arm B1: skill + CLI, arm B2: MCP), then run the better one on the full task set. Optional arm B3: `q` plus a schema document only, to measure how much the named operations themselves are worth.
 - **O7. Recursive queries.** Use Datalog recursive rules for transitive callers, or precompute closures in Clojure? Datalog rules are more elegant; Clojure is more predictable for performance.
 
 ## 12. Instructions for reviewers (other LLMs)
