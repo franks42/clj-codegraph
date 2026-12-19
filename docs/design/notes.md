@@ -246,7 +246,7 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 
 ## Open questions
 
-- **Var identity vs versions.** Design §6 makes `:var/fqn` unique, but with multiple snapshots (§6.1) the same FQN exists in many file versions and library versions, so a unique FQN would merge them. Proposal: unique identity = file version (blob SHA) + FQN + `:lang` (tuple or encoded `:var/key`); `:var/fqn` stays a plain indexed attribute (agents' lookup key, and what `:usage/to` points at); every query is scoped to a snapshot by passing its set of file versions. The snapshot-scoped join's cost needs measuring in M1 (S0.1 used one snapshot). Change §6 accordingly?
+- None open here; the S0.4 task list has its own in `baseline-tasks.md`.
 
 ## Decisions
 
@@ -256,3 +256,4 @@ Feasible. On a real bb codebase, propagation gives plausible effect sets with re
 - 2026-12-19: `:unknown/param` uses the sound rule in design §7.3 (call position, threading, or passed to anything but a known non-calling fn); call-site resolution only if S0.3/S4 show it inflates the unknown share. Why: false "pure" is the dangerous error; measure before adding the most intricate part of propagation.
 - 2026-12-19: value-def init effects are load-time effects of the namespace, and ns-less scripts get a path-based pseudo-namespace (design §6 Var, §7.3). Why: S0.3 showed both as sources of wrong effect sets (32 leaking value defs, 5 FQN collisions).
 - 2026-12-19: snapshots stay explicit (design §6.1); Datalevin's WAL is not a history store. Why: its records are encoded key-value operations, old values aren't kept, and segments are garbage-collected.
+- 2026-12-19: a FQN is a name, not an identity. Var versions are keyed by file version + FQN + `:lang`; `:var/fqn` is indexed, not unique; queries are snapshot-scoped; transitive effects are per snapshot entities; renames detected by source hash for diffs; annotations pinned to `:var/hash` and marked stale when it changes (design §6, §6.3, §6.5, §7.4). Why: a refactoring can change everything about the var behind a FQN, and multiple snapshots coexist.

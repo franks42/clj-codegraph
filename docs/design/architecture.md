@@ -1,6 +1,6 @@
 # clj-codegraph: a queryable code graph for Clojure, with effect (purity) propagation
 
-**Status:** Draft for review, v0.5 (2026-12-19). Successor to `franks42/code-expert` (v1); moved to its own repo `franks42/clj-codegraph`. v0.5: the daemon is JVM Clojure with Datalevin in-process (decided after spike S0.1); target is a reliable 24×7 service with many concurrent clients and background ingestion workers. v0.4: uncommitted work as live worktree snapshots and tree-SHA checkpoints; database-access options compared (pod, bb FFI, JVM daemon). v0.3: dependencies as immutable library snapshots indexed on demand; one bb daemon owns the database (the 2025 architecture). v0.2: Datalevin only (DataScript isn't available in stock bb), multi-version snapshots, concurrency model.
+**Status:** Draft for review, v0.6 (2026-12-19). v0.6: a FQN is a name, not an identity: var versions keyed by file version, snapshot-scoped queries, per-snapshot transitive effects, rename detection, annotations pinned to the var's source hash (§6, §6.5); logging requirements (§6.4). Successor to `franks42/code-expert` (v1); moved to its own repo `franks42/clj-codegraph`. v0.5: the daemon is JVM Clojure with Datalevin in-process (decided after spike S0.1); target is a reliable 24×7 service with many concurrent clients and background ingestion workers. v0.4: uncommitted work as live worktree snapshots and tree-SHA checkpoints; database-access options compared (pod, bb FFI, JVM daemon). v0.3: dependencies as immutable library snapshots indexed on demand; one bb daemon owns the database (the 2025 architecture). v0.2: Datalevin only (DataScript isn't available in stock bb), multi-version snapshots, concurrency model.
 **Author:** Frank Siebenlist, drafted with Claude
 **Audience:** the author, Claude Code (the implementer), and other LLMs asked for a second opinion. This document is meant to stand on its own. Reviewers: see §12 for what kind of feedback is wanted.
 
@@ -74,31 +74,36 @@ A **long-running JVM daemon** holds the database, with Datalevin and clj-kondo a
 
 ## 6. Data model (sketch, to be refined)
 
-Entities are keyed by stable identities so files can be re-indexed one at a time.
+~~Entities are keyed by stable identities so files can be re-indexed one at a time.~~
 
-**Namespace**
-- `:ns/name` (symbol, unique), `:ns/file`, `:ns/lang` (`:clj` / `:cljs` / `:cljc`), `:ns/doc`
+**A FQN is a name, not an identity.** Like a file path in git, a FQN only means something within one version of the code. A refactoring can change everything about the var behind it: signature, body, dependencies, dependents, effects. So code facts attach to a **var version** (a FQN within one file version), never to a bare FQN, and every query is asked within a snapshot (§6.1). The FQN stays an indexed attribute: it's what agents type, and what usages point at.
 
-**Var** (one per definition; a `.cljc` file may produce one per `:lang`)
-- `:var/fqn` (symbol, unique), `:var/ns`, `:var/name`, `:var/file`, `:var/span` (`[row col end-row end-col]`)
+**Namespace** (one per file version and `:lang`)
+- `:ns/key` (unique: file version + ns name + `:lang`), `:ns/name` (symbol, indexed, not unique), `:ns/fv` (ref to the file version), `:ns/lang` (`:clj` / `:cljs` / `:cljc`), `:ns/doc`
+
+**Var** (one var version per definition per file version; a `.cljc` file may produce one per `:lang`)
+- `:var/key` (unique: file version blob SHA + FQN + `:lang`; a tuple or an encoded string, whichever Datalevin handles better, decided in M1)
+- `:var/fqn` (symbol, indexed, ~~unique~~ not unique: the same FQN exists in many file versions), `:var/ns`, `:var/name`, `:var/fv` (ref to the file version), `:var/span` (`[row col end-row end-col]`)
 - **Files without an `ns` form** (bb scripts) get a pseudo-namespace derived from their path, e.g. `script.<file-stem>` (with more path segments if stems collide), instead of the shared `user` namespace. Otherwise two scripts that both define `db` collide as `user/db` (S0.3 found 5 such collisions in `bb-mcp-server`).
 - `:var/defined-by` (`clojure.core/defn`, `defmacro`, `defmulti`, `defprotocol`, …), `:var/private?`, `:var/macro?`
-- `:var/arities` (fixed arities plus varargs minimum), `:var/doc`, `:var/source` (verbatim text, comments kept), `:var/hash`
+- `:var/arities` (fixed arities plus varargs minimum), `:var/doc`, `:var/source` (verbatim text, comments kept)
+- `:var/hash`: hash of the normalized source (whitespace and comments stripped). Identical across file versions when the var itself didn't change, even if the rest of the file did. Used to link var versions across snapshots (§6.5) and to pin annotations (§6.3).
 
-**Usage** (one per reference site)
-- `:usage/from-var` (ref, may be absent for top-level forms), `:usage/from-ns`, `:usage/to` (target FQN)
+**Usage** (one per reference site, inside one file version)
+- `:usage/from-var` (ref to the var version, may be absent for top-level forms), `:usage/from-ns`, `:usage/to` (target **FQN**, a symbol: resolved to a var version only within a snapshot)
 - `:usage/kind`: `:call` | `:ref` (passed as a value) | `:defmethod` | `:protocol-impl`
-- `:usage/arity`, `:usage/file`, `:usage/span`
+- `:usage/arity`, `:usage/fv` (ref to the file version), `:usage/span`
 
 **Top-level form** (non-def forms at file root: `(comment …)`, `(do …)`, side-effecting calls)
 - `:form/ns`, `:form/index` (order in the file), `:form/span`, `:form/source`, `:form/kind`
 
-**Effects** (derived per snapshot, see §7)
-- `:var/effects-local` (set of effect keywords), `:var/effects` (transitive set)
-- `:var/effect-why` (for each effect, a witness: a primitive symbol or a callee FQN), `:var/effect-source` (`:inferred` | `:declared`)
+**Effects** (see §7)
+- `:var/effects-local` (set of effect keywords) on the var version: it depends only on the file's content.
+- **Transitive effects can't live on the var version**, because one var version is shared by every snapshot containing that file version, and its callees differ between snapshots. They're separate entities: `:eff/scope` (a snapshot, or a dependency-closure hash for library vars, §6.1), `:eff/var` (ref to the var version), `:eff/effects`, `:eff/why` (for each effect, a witness: a primitive symbol or a callee FQN), `:eff/source` (`:inferred` | `:declared`).
 
-**File**
-- `:file/path`, `:file/hash`, `:file/indexed-at`. Re-indexing a file retracts every fact that came from it and asserts the new ones.
+**File version** (see §6.1)
+- `:fv/blob` (unique: git blob SHA), `:fv/indexed-at`; the path lives in snapshot entries (path → file version), because the same content can sit at several paths.
+- ~~Re-indexing a file retracts every fact that came from it and asserts the new ones.~~ File versions are immutable: a changed file is a new blob and a new file version, and the worktree snapshot's entry for that path moves to it (a CAS ref update, §6.3). The old file version stays until no snapshot references it, then GC removes it.
 
 ### 6.1 Versions: snapshots over content-addressed file versions
 
@@ -172,6 +177,7 @@ Every fact belongs to one of three classes:
 
 - **Concurrent ingestion jobs** (two projects needing the same library, a release monitor and an agent both asking for `lib@1.2`) never conflict. The job registry de-duplicates the work and put-if-absent makes duplicate commits harmless. They only compete for worker-pool slots.
 - **Concurrent agents** conflict only when they update the same ref from the same base. That's the case to surface to the agent ("someone changed this since you read it"), not to merge silently.
+- **Annotations carry two bases.** The ref's own version (for the CAS check against other writers) and the `:var/hash` of the code they describe (so they go stale when the code changes, §6.5). The first protects against lost updates, the second against annotations outliving the code they were about.
 - **An ingestion job and an agent** touch different classes (objects vs refs), except when a job's final step moves a ref (such as "repo X latest release"). That step uses CAS like any other ref write.
 - **Files stay the source of truth for code.** Agents' graph writes are annotations and pointers, not code. Code changes go through files (stage 2: form edits written through to files, then re-indexed like any other save).
 - Simple to reason about: objects can be cached forever and shared between projects, all mutation sits in a small set of refs, and every ref write is checked.
@@ -216,6 +222,21 @@ During the first testing period (and the S4–S6 evaluations) we need to reconst
   - A log-fn wrapper like `telemetry-db.core`'s that captures the structured event (level, ns, line/col, `:id`, `:data`, uuidv7, timestamp) before Timbre stringifies it, forwards it to Timbre, and here writes it in batches to the log database and the fallback file instead of an in-memory atom.
   - Event ids are namespaced keywords, one per call site, so a catalog of every log point (like `bb-mcp-server`'s `telemetry:catalog`) can be generated. codegraph can produce that catalog itself: every `log!` call is a var usage of `taoensso.trove/log!` with an `:id` argument.
 - The MCP shim logs every tool call with the agent session id. That's the raw material for S6 (did the agent pick the tools unprompted?).
+
+### 6.5 Var versions across snapshots
+
+**Queries are scoped to a snapshot.** A snapshot is a set of file versions (plus, for a project, its library snapshots). Resolving a FQN means finding the var version with that `:var/fqn` whose file version is in the snapshot's set. "Callers of X in snapshot S" means usages with `:usage/to X` whose `:usage/fv` is in S's set. The set is passed as a query input (or held by the daemon per snapshot). The default snapshot for a client is its worktree's live snapshot, so agents rarely name one. The cost of this join with many snapshots in the database is unmeasured (S0.1 used one snapshot); M1 measures it.
+
+**Version dependence is a feature: diffs (G5).** "What changed about `signet.key/kid` between v1.2 and HEAD?" compares two var versions of one FQN: `:var/hash` (did it change at all?), arities, callees, callers, effects. A `diff` between two snapshots lists vars added, removed, changed (hash differs) and unchanged, and for changed ones which of signature, dependencies, dependents and effects moved.
+
+**Renames and moves need their own signal.** After a refactoring the same function may live under a new FQN, and an old FQN may name something unrelated. Matching by name alone would claim "same function" where it isn't. Like git's rename detection:
+- equal `:var/hash` under a different FQN → moved or renamed, unchanged;
+- a FQN that disappeared and a new one with similar source (a similarity threshold over normalized tokens) → renamed and edited, reported as a candidate, not a fact;
+- same FQN with a different hash → same name, changed function. Nothing about its old facts carries over.
+
+Rename detection is computed on demand for diff queries, not stored, until a use case needs it stored.
+
+**Annotations are pinned to the var version they were made against** (§6.3). An effect override, note or label records the `:var/hash` it was based on. When the FQN's var version changes (different hash), the annotation is marked **stale, needs review** and is not applied. It's shown alongside the var with its stale status until someone confirms it (re-pins to the new hash) or drops it. A stale "pure" override applied to rewritten code would be exactly the false-pure error §7.5 calls dangerous.
 
 Open question O1: should usages be entities, or only `:var/calls` / `:var/refs` edges? Entities cost more storage but answer "show me the call sites with line numbers", which agents want for edits.
 
@@ -294,7 +315,7 @@ Some cases can only be settled at runtime (which function actually flows in). Ob
 4. For each var and effect, record one **witness**: either the primitive that introduced it, or the callee it came through. Following witnesses gives a "why" chain, such as `my.app/save-user → my.app.db/insert! → next.jdbc/execute!` (`:io/net`).
 5. **Multimethods and protocols:** a call site joins the effects of every known implementation. If implementations could exist outside the analyzed code, add `:unknown/dispatch`.
 6. **External libraries:** use the seed table entry if there is one. Otherwise use clj-kondo analysis of dependency jars if enabled (O4). Otherwise add `:unknown/external`.
-7. **Declared effects win.** `^{:effects #{}}` metadata on a var, or an `effects.edn` override file, replaces the inferred local set and is marked `:declared`. This lets a human say "observationally pure" (for example, local transients or a memo cache) and handles library macros.
+7. **Declared effects win.** `^{:effects #{}}` metadata on a var, or an `effects.edn` override file, replaces the inferred local set and is marked `:declared`. This lets a human say "observationally pure" (for example, local transients or a memo cache) and handles library macros. Metadata lives in the source, so it's versioned with the var automatically. An `effects.edn` entry (or an agent's override) names a FQN and records the `:var/hash` it was made against; if the var's hash has changed, the declaration is stale and not applied (§6.5).
 
 Recomputing the whole fixpoint after every file change is fine. A few thousand vars take milliseconds, and full recompute is simpler and less bug-prone than incremental updates.
 
@@ -345,7 +366,7 @@ Proposed targets. **These are exactly what should be revisited in review.**
 - **Stage 2: form-level edits, written through to files.** Agents replace or insert whole top-level forms by FQN. The proposed namespace is loaded in a fresh SCI context (and optionally tests are run). On success, the form is written back into the file with rewrite-clj (formatting and comments kept) and the change is recorded with per-form history. Files stay the source of truth.
 - **Stage 3: database as source of truth, files exported.** This happens only if stage 2 shows a clear, measured win that is blocked by the file round-trip. The most likely case is small local models, where checked, atomic form transactions make up for a sloppier editor.
 
-Stage 1's schema choices that keep these doors open: stable var identity, verbatim `:var/source` with spans, ordered top-level forms, and per-file provenance.
+Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var versions keyed by file version + FQN + `:lang` with a source hash (§6, §6.5), verbatim `:var/source` with spans, ordered top-level forms, and per-file provenance.
 
 ## 11. Open questions
 
