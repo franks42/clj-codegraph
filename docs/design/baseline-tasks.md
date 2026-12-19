@@ -1,6 +1,6 @@
 # S0.4 baseline task set (draft for Frank's review)
 
-**Status:** draft, 2026-12-19. No A/B runs until Frank approves this list (HANDOFF S0.4).
+**Status:** approved by Frank, 2026-12-19 (defaults accepted; see Decisions). A/B runs need the stage 1 tools (M2, M5) first.
 **Used by:** S5 (agent benefit) and S6 (tool ergonomics), design §9.
 
 ---
@@ -133,8 +133,12 @@
 
 ## Open questions
 
-- Is the mix right? Currently 3 effects-related tasks (T6, T8, T11), 4 impact/callers (T3, T4, T9, T10), 2 edits (T2, T12), and 4 structure/navigation (T1, T5, T7, T13). Should edits get more weight, since that's what agents spend most time on?
-- T6 and T8 need your labels. Fold them into the S4 labeling set (about 100 vars), or label separately?
-- bb-mcp-server's worktree has 2 untracked directories at `638abc0`. Pin to the commit (current plan), or do those directories matter?
-- Should one task cover a repo the tools haven't been tuned on, to guard against the seed table and tasks being fitted to the same three repos?
-- Success threshold for lists (recall ≥ 95%, at most one wrong item): too strict, too loose?
+- None open. Resolved 2026-12-19; see Decisions.
+
+## Decisions
+
+- 2026-12-19: keep the current task mix (3 effects, 4 impact/callers, 2 edits, 4 structure/navigation). Why: covers every kind of question the tools target; revisit after phase 1 if edits dominate real usage.
+- 2026-12-19: T6 and T8 labels are part of the S4 labeling set (about 100 vars). Why: one labeling pass, and the labels serve both S4 and the A/B.
+- 2026-12-19: bb-mcp-server pinned to commit `638abc0`; its 2 untracked directories are ignored. Why: they're local clj-kondo imports from Nov 29, not source.
+- 2026-12-19: no extra, untuned repo in the task set for now. Why: keeps the set at 13 tasks; the over-fitting risk is noted for a follow-up once the seed table stabilizes.
+- 2026-12-19: list-answer threshold stays at recall ≥ 95% with at most one wrong item (T10: recall ≥ 90%). Why: strict enough to catch missed callers, which is the failure that matters for impact questions.
