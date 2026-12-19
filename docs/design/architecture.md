@@ -1,6 +1,6 @@
 # clj-codegraph: a queryable code graph for Clojure, with effect (purity) propagation
 
-**Status:** Draft for review, v0.4 (2026-12-19). Successor to `franks42/code-expert` (v1); moved to its own repo `franks42/clj-codegraph`. v0.4: uncommitted work as live worktree snapshots and tree-SHA checkpoints; database-access options compared (pod, bb FFI, JVM daemon). v0.3: dependencies as immutable library snapshots indexed on demand; one bb daemon owns the database (the 2025 architecture). v0.2: Datalevin only (DataScript isn't available in stock bb), multi-version snapshots, concurrency model.
+**Status:** Draft for review, v0.5 (2026-12-19). Successor to `franks42/code-expert` (v1); moved to its own repo `franks42/clj-codegraph`. v0.5: the daemon is JVM Clojure with Datalevin in-process (decided after spike S0.1); target is a reliable 24×7 service with many concurrent clients and background ingestion workers. v0.4: uncommitted work as live worktree snapshots and tree-SHA checkpoints; database-access options compared (pod, bb FFI, JVM daemon). v0.3: dependencies as immutable library snapshots indexed on demand; one bb daemon owns the database (the 2025 architecture). v0.2: Datalevin only (DataScript isn't available in stock bb), multi-version snapshots, concurrency model.
 **Author:** Frank Siebenlist, drafted with Claude
 **Audience:** the author, Claude Code (the implementer), and other LLMs asked for a second opinion. This document is meant to stand on its own. Reviewers: see §12 for what kind of feedback is wanted.
 
@@ -33,7 +33,7 @@ Clojure has an unusually good foundation for building this ourselves:
 - No UI work beyond what's needed for debugging. The earlier Mermaid viewer stays in `code-expert` (v1).
 - No runtime tracing, REPL-state capture or "staleness of the live image" tracking. That was clj-surveyor's scope; see §4.
 - No macroexpansion engine. Macros are handled through clj-kondo configuration (`:lint-as`, hooks) and declared effect annotations.
-- No multi-user, server or cloud deployment. Everything is local: the service binds to 127.0.0.1 or uses stdio.
+- No cloud deployment. In stage 1 the daemon serves local clients only: it binds to a Unix domain socket or 127.0.0.1, and the MCP adapter uses stdio. The daemon is built as a long-running multi-client service so that network access (opt-in, authenticated) can be added later without a redesign (§6.2).
 
 ## 4. Lessons from earlier attempts (same author, 2025)
 
@@ -65,10 +65,12 @@ Clojure has an unusually good foundation for building this ourselves:
                 │ one writer          │────▶│  Clojure; derived)    │
                 └─────────┬───────────┘     └───────────────────────┘
                           ▼
-         bb daemon (127.0.0.1 / stdio) ── CLI (EDN out) ── MCP adapter
+   JVM daemon (Unix socket / 127.0.0.1) ── bb CLI (EDN out) ── MCP adapter (stdio)
+        ▲
+        └── bb workers: file watchers, release monitor (submit jobs; never open the db)
 ```
 
-A **long-running bb daemon** holds the database and watches files. A **thin bb-script CLI** returns EDN, and an **MCP adapter** exposes the same operations to agents. This copies a pattern the author already uses in `bb-nrepl-cli` and `bb-a2a-cli`.
+A **long-running JVM daemon** holds the database, with Datalevin and clj-kondo as in-process libraries (decided after spike S0.1, §6.2). It runs 24×7 and is the only process that opens the database. **bb workers** (file watchers, a monitor that picks up new releases of GitHub repos and dependencies) submit indexing jobs to it. A **thin bb-script CLI** returns EDN, and an **MCP adapter** exposes the same operations to agents. This copies a pattern the author already uses in `bb-nrepl-cli` and `bb-a2a-cli`.
 
 ## 6. Data model (sketch, to be refined)
 
@@ -131,12 +133,16 @@ LMDB (and therefore Datalevin) serializes writes: one write transaction at a tim
 - **Writers:** one indexer process per repo owns all writes. It updates the worktree snapshot(s) it watches and adds commit snapshots.
 - **Readers:** any number of agents, through the CLI/MCP (and the read-only `q` escape hatch).
 - **Deployment: one daemon owns the database; every client goes through it.** This was the 2025 architecture (`scittle-nrepl-bb-dl-db`). The daemon serializes writes in one queue, runs on-demand dependency indexing jobs (de-duplicated: two agents asking for the same library trigger one analysis), enforces read-only for agents in its API, and listens on a **Unix domain socket** (file-permission access control, no port) and/or 127.0.0.1. The CLI is a thin bb client; the MCP adapter is a thin stdio shim.
-- **How the daemon reaches Datalevin. Spike S0.1 measures this rather than guessing:**
+- **Writers submit jobs, the daemon writes.** File watchers, the release monitor and (in stage 2) agents never open the database. They send jobs or write requests to the daemon, which de-duplicates them, runs the analysis, and commits through its single write queue with the optimistic-concurrency check below. A crashed worker can't damage the database.
+- **Reliability (24×7).** Run the daemon under a supervisor (launchd on macOS) with a capped heap. Give every query a timeout and cancel queries that exceed it. Spike S0.1 had one unbounded recursive query exhaust memory, so a single bad query must not take the service down.
+- **Network access later.** Off by default. When added, it's an explicit opt-in listener with authentication (and TLS beyond localhost), enforcing the same read-only/write roles as the socket API. Datalevin 1.2's client API also offers replication (`replica-status`, `ha-update-membership!`) if a second machine is ever needed.
+- **How the daemon reaches Datalevin. Decided 2026-12-19 after spike S0.1: option (3), JVM in-process.** The options as compared (numbers in `notes.md`):
   - **(1) bb daemon + Datalevin pod.** Proven in 2025. Costs: every call is serialized over the pod's stdin/stdout, so chatty access patterns (many small queries, entity navigation) pay per round trip; the pod exposes only a subset of the API; transaction and query functions must be `inter-fn`/`defpodfn`; entities come back as copies, not lazy entities. Mitigation: push work into single Datalog queries and `pull` patterns, and do graph work (effect propagation) in the daemon on bulk-loaded edges.
   - **(2) bb FFI.** bb's FFI was merged in Aug 2026 and wasn't available in 2025. But Datalevin's Datalog engine and its storage encoding are Clojure/JVM code. Only the storage layer is native (`dlmdb`, an LMDB fork, plus `usearch`, used through JavaCPP/JNI). The Python binding goes through a JVM bridge for the same reason. So FFI from bb would only reach raw key-value storage, and we'd have to reimplement Datalevin's encoding and query engine. **Not viable for Datalevin.** FFI does make SQLite or DuckDB (both have bb FFI libraries) usable in-process, with recursive SQL for graph queries, but that gives up Datalog. That's a separate decision, listed as O8.
   - **(3) JVM daemon with Datalevin as a library (in-process).** Full API, no pod subset, no serialization hop, lazy entities, and clj-kondo can run in-process as a library too. JVM startup doesn't matter for a long-running daemon. Clients stay bb (fast start) over the Unix socket. Costs: JVM memory footprint, Java 21 `--add-opens` flags, and the daemon is no longer bb.
   - **(4) `dtlv serv` on 127.0.0.1, with RBAC** (daemon as the only `alter` user, agents as `view`). Full API on the server side, but a network hop plus client-side caching. A fallback only.
-  - Current leaning: **(3) if S0.1 shows the pod's round-trip cost or missing API matters for the real query mix; otherwise (1).** The 2025 slowness came largely from the hop chain (browser → WebSocket → nREPL eval of code strings → bb → pod). Even with the pod, our path is two hops (CLI → daemon → pod); with (3) it's one.
+  - ~~Current leaning: **(3) if S0.1 shows the pod's round-trip cost or missing API matters for the real query mix; otherwise (1).**~~ The 2025 slowness came largely from the hop chain (browser → WebSocket → nREPL eval of code strings → bb → pod). Even with the pod, our path is two hops (CLI → daemon → pod); with (3) it's one.
+  - **Why (3):** S0.1 showed agent queries are fast either way (< 10 ms p95), so the deciding factors are the 24×7 multi-client goal. The pod serializes requests (latency doubled with 3 clients), is 2–5× slower on bulk loads and large transactions, lacks transaction functions and remote `with-transaction`, and died outright on one out-of-memory query. The JVM gives parallel readers, the full API, heap control and monitoring. Its costs (about 3 s startup, about 1.7 GB RSS untuned) don't matter for a long-running service.
   - **Not:** several independent processes opening the same database files in embedded mode. LMDB itself allows multi-process access, but Datalevin keeps per-connection state in process memory (caches, entity-id counters), and two writing processes could step on each other. Until the Datalevin docs or a test say otherwise, treat this as unsafe.
 - **Stage 2 writes by agents** (form edits, effect overrides, notes) use **optimistic concurrency**. Each write carries the content hash of the version it was based on. Inside `with-transaction`, the writer re-reads the current hash and aborts if it changed, and the agent then re-reads and retries. LMDB's single writer rules out corruption; this rules out lost updates.
 
@@ -249,7 +255,7 @@ Stage 1's schema choices that keep these doors open: stable var identity, verbat
 ## 11. Open questions
 
 - **O1.** Usages as entities versus plain edges (see §6).
-- **O2. How the daemon reaches Datalevin:** pod (1) vs JVM in-process (3), decided by S0.1 measurements (§6.2). Datalevin doesn't keep transaction history or as-of views as far as we know, which is why versions are modeled explicitly in §6.1 (verify this).
+- **O2. How the daemon reaches Datalevin:** pod (1) vs JVM in-process (3), decided by S0.1 measurements (§6.2). **Decided 2026-12-19: (3), JVM in-process.** Datalevin doesn't keep transaction history or as-of views as far as we know, which is why versions are modeled explicitly in §6.1 (verify this).
 - **O3. clj-kondo invocation.** Use the pod (`pod.borkdude.clj-kondo`) or shell out to the binary with EDN output? This affects incremental speed and the use of the cache.
 - **O4. Dependencies.** Analyze dependency jars (clj-kondo `--dependencies` with cache) to cut `:unknown/external`, or keep a curated seed table? Possibly both.
 - **O5. `.cljc` and ClojureScript.** Per-`:lang` var entities, or one entity with per-lang attributes?

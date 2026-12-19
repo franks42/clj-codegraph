@@ -1,0 +1,102 @@
+# clj-codegraph: spike notes
+
+Running log of findings, measurements and surprises. Feeds the next design iteration.
+
+---
+
+## Environment (2026-12-19)
+
+- macOS arm64, bb v1.13.232, clj-kondo v2026.12.07, Clojure CLI 1.12.8.1686, OpenJDK 25.0.3.
+- Test repos present under `~/Development/`: `bb-mcp-server`, `signet`, `stroopwafel`.
+- Spike scripts live in `spikes/` (throwaway, not part of `src/`).
+
+## S0.1 Datalevin setup and concurrency
+
+### Versions
+
+- Latest Datalevin release: **1.2.13** (2026-12-16). The pod registry has manifests up to 1.2.13, including `macos-aarch64`. The pod no longer lags releases.
+- `(pods/load-pod 'huahaiy/datalevin "1.2.13")` works; load takes about 11 ms once cached.
+- The registry download also provides the `dtlv` binary (`~/.babashka/pods/repository/huahaiy/datalevin/1.2.13/mac_os_x/aarch64/dtlv`).
+
+### Pod basics (embedded)
+
+- transact, `q`, `pull` with nested refs and full-text search (`:db/fulltext true` + `fulltext` fn in `q`) all work through the pod.
+- The pod exports `create-snapshot!`, `list-snapshots`, `open-tx-log`, `txlog-watermarks` and `gc-txlog-segments!`. **Surprise:** Datalevin 1.2 seems to have a transaction log and snapshots. That contradicts the O2 note ("doesn't keep transaction history"). Not yet checked whether it gives as-of queries; it may simplify §6.1.
+
+### `dtlv serv`
+
+- `--host` defaults to **127.0.0.1**. Verified with `lsof`: `TCP 127.0.0.1:18898 (LISTEN)`.
+- RBAC is not in the pod. It's done with `dtlv exec` and `datalevin.client` (`create-user`, `create-role`, `grant-permission`, `assign-role`).
+- Pod `get-conn` on `dtlv://user:pass@127.0.0.1:port/db` works for query and transact.
+- A view-only user (`:datalevin.server/view` on the database) can query; transact fails with "Don't have permission to alter the database"; a wrong password fails to authenticate. Errors arrive as normal exceptions in bb.
+
+### Pod problems found
+
+- **`with-transaction` macro hygiene bug:** it expands to an unqualified `open-transact`, so it fails with "Unable to resolve symbol" unless `open-transact close-transact abort-transact` are referred into the calling ns.
+- **`with-transaction` against a server fails through the pod:** `ClassCastException: datalevin.remote.DatalogStore cannot be cast to datalevin.storage.Store`, and the bb process then hung until killed. So option (4) (`dtlv serv` through the pod) can't do the §6.2 optimistic-concurrency check.
+- **`with-transaction` on an embedded pod db works** (with the refer workaround): a compare-and-set write succeeds, and a stale one sees the conflict and aborts.
+- The transact report through the pod (remote) has empty `:tx-data`; `:tempids` is populated.
+
+- Transaction functions through the pod failed in every form tried: `:db.fn/call` with a `defpodfn` value ("Expected number or lookup ref"), with a plain fn ("Not supported: class sci.impl.fns…"), and stored as `:db/fn` ("expected … fn? value"). `defpodfn` has the same macro hygiene bug (needs `pod-fn` referred), and it returns a value rather than defining a var. Not needed by the design: `with-transaction` on an embedded db covers read-check-write.
+- Aggregates, `datoms` and `index-range` work through the pod. `entity` returns a plain map (no lazy navigation), as expected.
+
+### Daemon comparison: pod vs JVM
+
+Setup (`spikes/s0_1/bench/`): the same `ops.cljc` (reader conditional `:bb` → pod, `:clj` → `datalevin.core`) and the same Unix-socket server (newline-delimited EDN, one thread per connection) run in a bb daemon and in a JVM daemon (`clojure -M:daemon`, `-Xmx8g`). The bb client measures round trips, so the numbers include socket + EDN + (for bb) the pod hop. Synthetic graph: 20k vars, 100k usages, **740k datoms**, fixed seed. Daemons ran one at a time. Each benchmark ran twice on a fresh db; run 2 is after JIT warm-up.
+
+Latency in ms, p50 / p95, single client:
+
+| Op                               | bb + pod, run 1 | bb + pod, run 2 | JVM, run 1  | JVM, run 2  |
+| -------------------------------- | --------------- | --------------- | ----------- | ----------- |
+| `callers` depth 1                | 0.24 / 0.50     | 0.38 / 0.48     | 1.13 / 2.18 | 0.38 / 0.74 |
+| `callers` depth 3 (BFS)          | 0.67 / 3.02     | 0.95 / 3.34     | 2.43 / 7.54 | 0.96 / 2.63 |
+| `def` with source (`pull '[*]`)  | 0.14 / 0.16     | 0.13 / 0.16     | 0.09 / 0.37 | 0.05 / 0.11 |
+| `pull-many` 50 vars              | 0.36 / 0.39     | 0.34 / 0.38     | 0.17 / 0.33 | 0.11 / 0.15 |
+| full-text (uncached, run 1 only) | 2.16 / 2.36     | n/a             | 2.05 / 3.98 | n/a         |
+| impact, unbounded BFS            | 239 / 250       | 250 / 291       | 174 / 195   | 152 / 157   |
+| bulk-load all 100k edges         | 355 / 454       | 397 / 491       | 83 / 183    | 83 / 93     |
+| re-index one file (~200 usages)  | 20.5 / 24.6     | 14.8 / 16.0     | 22.9 / 101  | 12.6 / 15.4 |
+| 10k-datom transaction            | 23.3 / 25.3     | 25.7 / 30.0     | 11.8 / 13.1 | 11.2 / 11.9 |
+
+3 parallel clients (run 2, read mix, p50 / p95):
+
+| Op                | bb + pod    | JVM         |
+| ----------------- | ----------- | ----------- |
+| `callers` depth 1 | 0.65 / 1.19 | 0.47 / 1.01 |
+| `callers` depth 3 | 2.27 / 9.36 | 1.12 / 3.84 |
+| `def`             | 0.16 / 0.49 | 0.06 / 0.15 |
+| `pull-many` 50    | 0.69 / 0.94 | 0.12 / 0.20 |
+
+Other numbers:
+
+| Measure                            | bb + pod                  | JVM                    |
+| ---------------------------------- | ------------------------- | ---------------------- |
+| Bulk load 52.5k datoms             | 95 ms                     | 63 ms                  |
+| Bulk load 740k datoms              | 1.5 s                     | 0.74 s                 |
+| Daemon startup                     | pod load ~11 ms           | ~3 s (deps cached)     |
+| RSS after benchmark                | 82 MB (bb) + 612 MB (pod) | 1.66 GB (untuned heap) |
+| One-shot CLI call (bb, end to end) | ~20 ms                    | ~20 ms                 |
+
+Reading the numbers:
+
+- **Interactive queries are fast on both.** Every agent-facing query is under 10 ms at p95, and a full CLI call costs about 20 ms, dominated by bb startup. The pod hop doesn't matter for G1.
+- **The pod costs show up in bulk transfer and under parallel load.** Loading all edges is 4–5× slower (≈400 vs ≈85 ms), because 100k tuples cross the pod's stdin/stdout. Even a cached query result pays that, since the cache is inside the pod. 10k-datom transactions are about 2× slower. With 3 clients the pod's latency roughly doubles (it serializes requests); the JVM's doesn't.
+- **S2 (≤ 1 s freshness) is feasible on both**, judging by the parts measured: re-index one file ≈ 15–25 ms, plus an edge reload (≈ 0.4 s pod, ≈ 0.09 s JVM), plus the fixpoint. The pod leaves less headroom. Better on either runtime: keep the edge graph in daemon memory and patch it per file instead of reloading it.
+- **O7, recursive rules: don't use them for transitive callers.** On the 740k-datom graph, the recursive `caller` rule ran for about 4¾ minutes and then the pod died (`OutOfMemoryError: heap address space is exhausted`). On the 52.5k graph it took 3.5 s through the pod and 5.9 s on the JVM, against 15–20 ms for BFS, with the same results. So the cost is in Datalevin's rule engine, not the pod: it appears to evaluate the whole recursive relation even when `?t` is bound. Use per-level BFS in Clojure.
+- Caveat: the synthetic graph is unrealistically connected (1,484 of 1,500 vars reach a hub, so there's one giant SCC). Impact and BFS numbers are a worst case; real repos should do better.
+- Benchmark pitfall: Datalevin has a query result cache. The first pass cycled 50 inputs and showed inflated numbers. Every measured call now uses distinct inputs, and the edge query takes a dummy varying input.
+
+### O2 recommendation (for Frank to decide)
+
+_Superseded 2026-12-19: this recommendation assumed a local tool with few clients. With the 24×7 multi-client goal, the decision is the JVM daemon; see Decisions._
+
+The data doesn't force the JVM. **Option (1), bb + pod, meets G1 and S2 on these numbers.** The JVM is 2–5× faster on bulk operations and scales with parallel clients, but costs about 2.4× the memory, about 3 s of startup and a non-bb daemon. The pod's real liabilities are API ones (macro hygiene bugs, no transaction functions, no remote `with-transaction`), and the design can avoid all of them. Suggestion: start with (1) and keep the query layer in `.cljc` as this spike does, so moving to (3) later is a deployment change rather than a rewrite. Revisit if parallel agent load or bulk propagation becomes the bottleneck.
+
+## Open questions
+
+- Does Datalevin 1.2's tx log give as-of / history queries usable for snapshots (§6.1)? Worth a short check before M1.
+
+## Decisions
+
+- 2026-12-19: daemon is JVM Clojure with Datalevin in-process (O2 → option 3). Why: the target is a reliable 24×7 service with many concurrent clients and ingestion workers, where the pod's request serialization, bulk slowness, API gaps and crash-on-OOM matter; agent query latency was fine either way.
+- 2026-12-19: bb stays for CLI, MCP shim and workers; workers submit jobs and only the daemon opens the database. Why: fast client start, and a crashed worker can't damage the database.

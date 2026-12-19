@@ -9,7 +9,7 @@
 
 ## Ground rules
 
-- Babashka first. Everything runs with `bb`. No JVM unless a spike proves it's needed (if so, report it and don't switch silently).
+- Babashka for everything except the daemon: CLI, MCP shim, file watchers and other workers run with `bb`. **The daemon is JVM Clojure with Datalevin (and clj-kondo) as in-process libraries**, decided 2026-12-19 after S0.1 (see `docs/design/notes.md`, Decisions). No other JVM processes without asking.
 - Servers bind to **127.0.0.1** by default (never 0.0.0.0). The MCP adapter uses stdio.
 - Files and git are the source of truth. Nothing in stage 1 writes to source files.
 - CLI output is EDN, following the style of `bb-nrepl-cli` / `bb-a2a-cli` (Frank's repos). Look at one of them for the daemon + thin-client pattern before writing your own.
@@ -21,7 +21,7 @@
 
 ## Stage 0: spikes (each ≤ ½ day; report results, don't polish)
 
-**S0.1 Datalevin setup and concurrency.** v1 pinned pod 0.9.27 (the 2025 server used 0.9.22). Current Datalevin version is unclear (PyPI shows 0.10.18; a Nov 2026 digest mentioned 1.2.2): check, and note which version the pod supports. Pod releases have lagged. Find out:
+**S0.1 Datalevin setup and concurrency.** _Done 2026-12-19; result: JVM daemon (option 3). Details in `notes.md`._ v1 pinned pod 0.9.27 (the 2025 server used 0.9.22). Current Datalevin version is unclear (PyPI shows 0.10.18; a Nov 2026 digest mentioned 1.2.2): check, and note which version the pod supports. Pod releases have lagged. Find out:
 - the newest version that loads as a bb pod (registry `'huahaiy/datalevin "<ver>"`, or a local `dtlv` binary with `(pods/load-pod "dtlv")`), and whether full-text search works through it
 - whether `dtlv serv` can bind to **127.0.0.1 only** (if it can't, report it; don't expose it on 0.0.0.0)
 - whether the pod can `get-conn` a `dtlv://user:pass@localhost/db` URI against a local server, and whether RBAC view-only users can query but not transact
@@ -60,7 +60,7 @@ Save one trimmed sample of the EDN output per key in `docs/design/samples/`.
 | M1 | Indexer: clj-kondo + edamame → normalized facts → store (Datalevin; content-addressed file versions keyed by git blob SHA + snapshots, per design §6.1) | full index of the 3 repos without errors; spot-check 10 vars |
 | M2 | Query core + CLI: `def`, `source`, `callers`, `callees`, `ns`, `ns-deps`, `find`, `q` | S1 accuracy check against clojure-lsp references on 50 random vars |
 | M3 | Effects: local effects, propagation, witnesses, `effects.edn` overrides, `effects` + `impact` commands | S4 labeled set (Frank labels about 100 vars; build a small labeling helper that prints var + source + inferred effects) |
-| M4 | Daemon + file watching (worktree snapshot) + `index-commit <sha>` for commit snapshots + `diff <snap-a> <snap-b>` query + per-file re-index (retract by file, re-assert, recompute effects) | S2 ≤ 1 s; survives branch switches (many files changing at once) |
+| M4 | JVM daemon (supervised, capped heap, query timeouts) + bb file watchers submitting jobs (worktree snapshot) + `index-commit <sha>` for commit snapshots + `diff <snap-a> <snap-b>` query + per-file re-index (retract by file, re-assert, recompute effects) | S2 ≤ 1 s; survives branch switches (many files changing at once) |
 | M4b | Dependency library snapshots: resolve classpath, link already-indexed libs, queue and de-duplicate missing ones, `:pending` status (design §6.1) | a second project sharing deps indexes in a fraction of the first one's time |
 | M5 | MCP adapter (stdio) + CLAUDE.md snippet telling agents when to use the tools | the tools work from Claude Code; output size limits respected |
 | M6 | A/B evaluation (S5, S6) on the approved task set | a results table in `notes.md`; go/kill recommendation against design §9 |
@@ -75,7 +75,7 @@ Notes:
 
 ## Things to flag to Frank instead of deciding alone
 
-- Any need for the JVM, or for a dependency that won't run in bb.
+- Any JVM use beyond the daemon, or a client-side dependency that won't run in bb.
 - A clj-kondo limitation that forces a second resolver.
 - Datalevin pod problems that would push the store choice one way or the other.
 - Any spike result that makes a success criterion in design §9 look wrong. Propose a corrected target with the data.

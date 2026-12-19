@@ -1,0 +1,7 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.4"}
+        datalevin/datalevin {:mvn/version "1.2.13"}}
+ :aliases {:daemon {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
+                               "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+                               "--enable-native-access=ALL-UNNAMED" "-Xmx8g"]
+                    :main-opts ["-m" "bench.jvm-daemon"]}}}
