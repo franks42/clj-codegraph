@@ -161,9 +161,73 @@ Fields worth knowing (full field lists in the samples):
 - **A project's own config changes the analysis.** signet sets `:cljc {:features #{:clj}}`; with it, its 231 `:cljs` var definitions disappear. The indexer must load the project config (it needs `:lint-as` and hooks to understand the project's macros) but override `:cljc :features` and the analysis options itself.
 - **Don't let clj-kondo write into indexed repos.** By default it writes its cache into the repo's `.clj-kondo/.cache`. Always pass `--cache false` or a cache dir outside the repo.
 
+## S0.3 Effect propagation prototype
+
+Scripts in `spikes/s0_3/`: `effects.clj` (pipeline), `effects-seed.edn` (seed table), `handcheck.clj` (20-var sample with source and why-chains), `audit.clj` (false-pure audit). Target: `bb-mcp-server` (`src scripts test`), 815 vars, 598 outside test namespaces.
+
+### What the prototype does
+
+1. clj-kondo analysis (S0.2 config, project config dir, `:clj` only) plus edamame top-level forms per file.
+2. **Attribution** of every usage, interop call and local usage to a node: `:from-var` when present, otherwise by span containment: protocol impl span → protocol method var; var-definition span → var; edamame top-level form → `defmethod` (to the multimethod var), `comment` (dropped), anything else → the namespace's load node.
+3. **Local effects** from the seed table (FQN entries, namespace-wide entries with pure exceptions, pure namespaces, static interop, instance methods by name), edges for `:call` and `:ref` usages of project vars (macros skipped), and `:unknown/param` per design §7.3 (rules 1/6 from clj-kondo spans, 2/3a/7 from an edamame walk).
+4. **Propagation:** Tarjan SCCs, reverse topological union, one witness per effect; why-chains follow witnesses.
+
+The whole pipeline (clj-kondo binary, edamame, propagation) runs in **0.9 s** in bb for the repo. Largest SCC: 2 vars.
+
+### Results (non-test vars, after the fixes below)
+
+| View                              | Vars | Share |
+| --------------------------------- | ---- | ----- |
+| `:pure`                           | 231  | 39%   |
+| `:pure-modulo-logging`            | 49   | 8%    |
+| `:impure`                         | 306  | 51%   |
+| `:unknown` (only unknown effects) | 12   | 2%    |
+
+Effect counts: `:state/read` 168, `:io/fs` 150, `:io/console` 149, `:state/write` 115, `:io/log` 103, `:io/process` 101, `:unknown/external` 81, `:io/net` 78, `:nondet` 71, `:unknown/param` 66, `:unknown/java` 50, `:eval` 44, `:concurrency` 21, `:state/define` 15.
+
+### Hand-check (20 random vars) and false-pure audit
+
+- **No false "pure" found.** The 20-var sample had none, and an audit of all 235 pure vars for effect-suggesting tokens (`@`, `!` calls, interop, `System/`, `binding`, `future`, `slurp`, `println`, …) flagged 15, all genuinely pure (tokens in strings or docstrings, pure Base64 interop, local builder mutation inside a returned `reify`, value defs).
+- First pass: 15 of 20 effect sets exactly right. After fixing the first three causes below: 18 of 20, with the remaining two over-approximations (safe direction).
+
+Mistakes by cause:
+
+| # | Cause                                                                          | Scope in repo                                        | Direction                   | Status                    |
+| - | ------------------------------------------------------------------------------ | ---------------------------------------------------- | --------------------------- | ------------------------- |
+| 1 | **Value `def` init effects leak to every referencing var** (`(def db (create-db …))` runs once at load) | 32 of 129 value defs had effects       | over-approximation          | fixed: init → ns load node |
+| 2 | **ns-less scripts collide as `user/x`**                                         | 5 FQNs defined in more than one file                 | wrong witnesses, merged sets | fixed: `script.<file>` pseudo-ns |
+| 3 | Threading rule flagged `cond->` *tests* (prototype bug)                          | 18 vars locally, 36 more by inheritance              | over-approximation          | fixed                     |
+| 4 | **Latent effects of returned or stored inline fns** attributed to the enclosing var (`(defn make-ctx [] {:send! (fn [m] (println m))})`) | e.g. `stderr-appender`, `make-stdio-ctx` | over-approximation | open |
+| 5 | **Instance methods have no class** in clj-kondo (`.get` on `Optional` vs `Future`) | 50 vars with `:unknown/java`; `.get` the top witness | over-approximation (unknown) | open                 |
+| 6 | A set or keyword used as a predicate counts as a called local (`(remove loaded xs)`) | 2 vars                                          | over-approximation          | open (easy: track set/keyword-bound locals) |
+
+Not observed in this repo: missed interop, macro blindness (the project defines 2 macros), `binding`-based effects.
+
+### Where `:unknown/param` comes from (66 vars)
+
+| Origin                                                                                     | Vars | Verdict                                                     |
+| ------------------------------------------------------------------------------------------ | ---- | ----------------------------------------------------------- |
+| Runtime dispatch: handler registry (`route-request`), module lifecycle `((:stop module))`, callbacks, option fns, `requiring-resolve` | ~47 | correct: only knowable at runtime |
+| User higher-order fns called with inline fns (`with-connection`, `retry-with-backoff`)      | 15   | correct; the deferred call-site refinement (§7.3) would clear these |
+| Set used as predicate (cause 6)                                                             | 2    | over-approximation                                          |
+
+Only 13 vars have a local `:unknown/param`; 53 inherit it. **No var has `:unknown/param` as its only unknown and no known effect**, so for this repo the refinement wouldn't change any var's view, just tidy the effect sets. That supports deferring it. The runtime-dispatch cases are where `effects.edn` declarations (or, later, REPL-observed effects) would help.
+
+### G2 feasibility
+
+Feasible. On a real bb codebase, propagation gives plausible effect sets with readable why-chains in under a second, no false pure in the checked set, and an unknown-only share of 2% (S4 target ≤ 20%). The real risks are over-approximations (causes 4–6), which make code look less pure than it is, not more. Caveats: one repo, a hand-written seed table tuned to that repo's dependencies, and 20 + 15 hand-checked vars; S4's ~100 labeled vars are the real test.
+
+### Design changes suggested by S0.3
+
+- **Value defs:** effects of a non-fn `def`/`defonce` init are load-time effects of the namespace; referencing the var is pure (design §7.3 / §7.4).
+- **Script identity:** files without an `ns` form get a pseudo-namespace from their path (design §6, Var identity).
+- **Latent fn effects (cause 4):** options are (a) keep the over-approximation, (b) attribute inline fns that escape (returned, stored in a map) to a latent pseudo-node that only callers who invoke the result inherit. (a) for stage 1.
+- **Instance-method classes (cause 5):** in the JVM daemon, type hints and simple local inference could supply classes; otherwise keep the name-based allow-list.
+
 ## Open questions
 
 - Does Datalevin 1.2's tx log give as-of / history queries usable for snapshots (§6.1)? Worth a short check before M1.
+- S0.3 suggests two design rules: value-def init effects are load-time effects (not effects of referencing the var), and ns-less scripts get a path-based pseudo-namespace. Add both to the design (§6, §7.3/§7.4)?
 
 ## Decisions
 
