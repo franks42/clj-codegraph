@@ -405,6 +405,30 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
   - The cost: keeping functions as pure as possible means giving up convenience (defaults like "use the system clock when `:now` is absent"); callers must pass in values that preserve purity. Also, the analysis can't express "`:nondet` unless `:now` is given" (it doesn't follow branches), so a convenience default makes the whole function look non-deterministic.
   - Known ways to soften the trade-off, none clearly better: (a) a **pure core plus a thin convenience wrapper** (`verify-edn*` takes the time, `verify-edn` supplies the clock), which keeps the API convenient and lets the analysis report each part accurately; (b) **conditional declared effects** (e.g. `{:effects #{:nondet} :unless-arg :now}`), more precise but more machinery and a new way to be wrong; (c) treating **monotonic reads** (append-only stores, where a hit never changes) as a milder kind of `:state/read`. Open: whether to add the `:read-only` view in stage 1, whether to split reads and writes in the vocabulary, and whether any of (a)–(c) belongs in the design or only in guidance for code authors.
   - _Update 2026-12-19:_ `:read-only` is implemented as a derived view (M3; a query over the effect set, cheap to drop). The S4 survey shows each var's shade (pure, pure modulo logging, read-only, impure, unknown), asks per non-pure var whether a different signature would keep it purer (with the analysis naming the reader var that does the read), and summarizes per repo how many vars are read-only and which readers account for them. The vocabulary split stays open.
+- **O11. Type signatures per var version (raised 2026-12-19).** Should the graph store a signature per arity (argument and return types), derived heuristically where nobody declared one?
+  - **Prior art:**
+    - clj-kondo's type system: built-in types for 268 `clojure.core` vars plus `clojure.set` and `clojure.test`; it also infers types for user functions to drive its `:type-mismatch` linter.
+    - Typed Clojure: full annotations for `clojure.core`, plus an annotator that infers types from runtime traces.
+    - speculative: `clojure.spec` specs for much of `clojure.core`.
+    - Malli function schemas: `:malli/schema` or `m/=>`, which Malli can export as clj-kondo type config.
+    - `core.specs.alpha` covers macro syntax only.
+  - **Measured:** clj-kondo's analysis output has no types (it even drops `^String` hints from arglists). Its cache files do store inferred types per arity: `(defn f [^String s n] (inc n))` gives `{:args [#{:string :nil} :number] :ret :number}`.
+    - signet: 123 typed arities across 281 functions, 81 with a return type.
+    - bb-mcp-server: 862 typed arities across 1848 functions, 719 with a return type.
+    - Types are coarse (`:vector`, `:string`, `:number`, `:nil`, unions as sets), with no map shapes. No function schemas exist yet in the three test repos; they use Malli only for data.
+  - **Proposal:** a signature per arity on each var version, with its source, using the same layering and hash pinning as effects. A declared Malli schema or type hint wins over clj-kondo's inference, which wins over a seed table. Typed Clojure and speculative are references for that seed table, not dependencies. `def` shows the signature next to the arglists; `impact` flags callers whose expected type no longer matches after an edit changes a return type.
+  - **Uses beyond navigation (Frank):**
+    - Debugging.
+    - Generating type assertions that throw or log in detail when a value doesn't match.
+    - Guiding REPL debugging by checking vars, parameters and return values against their signatures automatically, e.g. Malli instrumentation driven from the graph.
+
+    This pairs with O10: a pure core with explicit value parameters is where a declared signature belongs.
+  - **Risks:**
+    - The clj-kondo cache format is internal and undocumented; it needs a version pin and a test.
+    - The indexer runs clj-kondo with `:cache false` today, so this would switch it to a scratch cache directory per run.
+    - Inference is shallow: map- and interop-heavy code stays untyped.
+    - Generated assertions write to source files, so they belong in stage 2 or later, or in a REPL session only. Stage 1 doesn't write to indexed sources.
+  - Open: whether signatures belong in stage 1 (M3/M4) or later, and whether assertion and REPL checking is a stage 2 feature.
 
 ## 12. Instructions for reviewers (other LLMs)
 
