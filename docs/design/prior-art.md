@@ -132,7 +132,7 @@ It also analyzes the project's dependencies from the classpath, so references in
 **Where tree-sitter could still help:**
 1. **Broken files.** tree-sitter parses incomplete code and marks the error nodes. edamame fails the whole file. M1 had 0 parse errors in the three repos, but a live worktree mid-edit will have them. Fallback today: the file version is stored with `:fv/status :parse-error`, and clj-kondo still reports what it could analyze.
 2. **Exact concrete syntax** (comments, whitespace, byte ranges) for structural edits in a later stage. For Clojure, rewrite-clj does this natively and is what clojure-lsp's refactorings use, so it's the better choice when edits come.
-3. **Mixed-language repos** (bb-mcp-server carries JS and HTML): outside stage 1's scope.
+3. **Mixed-language repos** (bb-mcp-server has a few `.mjs` files next to 300 Clojure files): outside stage 1's scope.
 
 **Recommendation:** no tree-sitter in stage 1. Revisit only if parse errors in live worktrees turn out to matter (M4 will show that); use rewrite-clj, not tree-sitter, for any later source edits.
 
