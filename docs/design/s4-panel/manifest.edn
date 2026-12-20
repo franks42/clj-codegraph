@@ -1,5 +1,5 @@
 {:sheet "docs/design/s4-labeling.md",
- :generated "2026-12-20T17:28:35.419840Z",
+ :generated "2026-12-20T17:30:05.711250Z",
  :batches
  [{:file "batch-01.md",
    :fqns
