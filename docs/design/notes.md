@@ -386,6 +386,29 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 - Instance methods are judged by name only (no class), as in S0.3.
 - Latent effects of returned or stored inline fns are attributed to the enclosing var (S0.3 cause 4).
 
+
+### Type signatures (O11, 2026-12-19)
+
+- Frank decided to capture as much type information as possible now and discuss its use later. Each var version gets `:var/sig`, an EDN value with each source kept apart:
+  - `:inferred`: clj-kondo's per-arity `{:args … :ret …}`.
+  - `:hints`.
+  - `:pre-post`.
+  - `:malli`: `:malli/schema` metadata or `(m/=> name schema)`.
+  - `:arglists`.
+- clj-kondo's analysis output has no types (it even drops `^String` from arglists), but its cache files store them per arity. The indexer now runs clj-kondo with `:cache true` and a cache dir inside its temp dir, then reads the transit files. The cache format is internal: the fixture test in `query_test.clj` (`signatures`) pins what we rely on.
+- `--cache-dir` needs a config dir (S0.2), so when a project has none the indexer passes an empty one.
+- Coverage, non-test functions with any type information, commit snapshots:
+
+  | Repo          | Any type info     | With an inferred return type | Type hints |
+  | ------------- | ----------------- | ---------------------------- | ---------- |
+  | stroopwafel   | 58 of 71 (82%)    | 34                           |            |
+  | bb-mcp-server | 841 of 2113 (40%) | 697                          | 11         |
+  | signet        | 163 of 778 (21%)  | 78                           | 79         |
+
+  Counts are per var version, so a `.cljc` var counts once per platform. signet is low because its functions mostly wrap crypto interop, where clj-kondo infers nothing. No Malli function schemas exist in the three repos; there is 1 `:pre`/`:post` map.
+- Index time with the cache on: analyze phase 0.5 s (stroopwafel), 1.0 s (signet), 2.2 s (bb-mcp-server).
+- Per-arity effects (O12): 131 of 143 multi-arity non-test functions have a shorter arity that calls the same var, the pattern where defaults are filled in before calling the full arity.
+
 ## Open questions
 
 - None open here; the S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.

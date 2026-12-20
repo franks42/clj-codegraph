@@ -2,9 +2,11 @@
   "Run clj-kondo (in-process) and edamame over a set of files given as
   {path content}. Files are written to a temporary directory first, so the
   same path works for commit snapshots and worktrees and nothing is ever
-  written into an indexed repository (clj-kondo's cache is off)."
+  written into an indexed repository. clj-kondo's cache goes to a scratch dir
+  inside the temp dir; it holds the per-arity types read by clj-codegraph.sigs."
   (:require [clj-kondo.core :as kondo]
             [clojure.java.io :as io]
+            [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]
             [edamame.core :as e]
             [taoensso.trove :as log])
@@ -105,18 +107,28 @@
   [files config-dir]
   (if (empty? files)
     {}
-    (let [dir (temp-dir)]
+    (let [tmp (temp-dir)
+          dir (str tmp "/src")
+          cache-dir (str tmp "/kondo-cache")
+          ;; --cache-dir without a config dir throws (S0.2); use an empty one
+          config-dir (or config-dir (doto (str tmp "/kondo-config") (-> io/file .mkdirs)))]
       (try
+        (.mkdirs (io/file dir))
         (doseq [[path content] files]
           (let [f (io/file dir path)]
             (io/make-parents f)
             (spit f content)))
         (let [t0 (System/nanoTime)
-              res (kondo/run! (cond-> {:lint [dir]
-                                       :parallel true
-                                       :cache false
-                                       :config [kondo-analysis kondo-overrides]}
-                                config-dir (assoc :config-dir config-dir)))
+              res (kondo/run! {:lint [dir]
+                               :parallel true
+                               :cache true
+                               :cache-dir cache-dir
+                               :config-dir config-dir
+                               :config [kondo-analysis kondo-overrides]})
+              types (try (sigs/read-kondo-cache cache-dir dir)
+                         (catch Exception ex
+                           (log/log! {:level :warn :id ::kondo-cache-unreadable :data {:error (ex-message ex)}})
+                           {}))
               kondo-ms (/ (- (System/nanoTime) t0) 1e6)
               a (:analysis res)
               by-file (fn [k] (group-by #(relativize dir (str (:filename %))) (get a k)))
@@ -134,7 +146,8 @@
                       (log/log! {:level :warn :id ::parse-failed :data {:path path :error error}}))
                     [path {:analysis (into {} (for [[k g] groups] [k (get g path)]))
                            :findings (count (get findings path))
+                           :kondo-types (get types path)
                            :forms forms
                            :parse-error error
                            :lines (vec (str/split-lines content))}]))))
-        (finally (delete-tree dir))))))
+        (finally (delete-tree tmp))))))

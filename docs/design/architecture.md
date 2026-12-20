@@ -428,7 +428,43 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
     - The indexer runs clj-kondo with `:cache false` today, so this would switch it to a scratch cache directory per run.
     - Inference is shallow: map- and interop-heavy code stays untyped.
     - Generated assertions write to source files, so they belong in stage 2 or later, or in a REPL session only. Stage 1 doesn't write to indexed sources.
-  - Open: whether signatures belong in stage 1 (M3/M4) or later, and whether assertion and REPL checking is a stage 2 feature.
+  - ~~Open: whether signatures belong in stage 1 (M3/M4) or later, and whether assertion and REPL checking is a stage 2 feature.~~
+  - _Decided 2026-12-19 (Frank):_ capture as much type information as possible now (M3); how to use it is discussed later. Implemented as `:var/sig`, one EDN value per var version with each source kept apart:
+    - `:inferred`: clj-kondo's per-arity types from its cache.
+    - `:hints`: per arity, argument and return.
+    - `:pre-post`: per arity.
+    - `:malli`: metadata, or `m/=>`.
+    - `:arglists`.
+
+    `def` shows it. Coverage on commit snapshots, of non-test functions with any type information:
+
+    | Repo          | Coverage           |
+    | ------------- | ------------------ |
+    | stroopwafel   | 58 of 71 (82%)     |
+    | bb-mcp-server | 841 of 2113 (40%)  |
+    | signet        | 163 of 778 (21%)   |
+
+    signet is mostly crypto interop. Use of the information stays open.
+- **O12. Effects per arity (raised 2026-12-19, Frank).** The arities of one function often split along purity: the shorter arities fill in defaults (the clock, a config value, a store lookup) and call the full arity, which takes everything as values. That's O10's pure-core-plus-wrapper pattern inside a single var. Today effects are per var, so one convenience arity makes the whole var look impure.
+  - **Proposal:** effect nodes per arity: `[:var fqn lang arity]`, with `:varargs` for the variadic arity.
+    - A usage inside a defn is attributed to the arity body whose span contains it; edamame gives each body's span.
+    - A call usage already carries its arity (`:usage/arity`), so a caller of `(verify x t)` inherits only that arity's effects.
+    - References that aren't calls (`#'f`, `f` passed as a value) inherit the union over all arities, which is the sound fallback.
+    - The var's effect set stays as the union, so existing queries and the S4 labels (per var) keep working.
+  - **Measured:** 131 of 143 multi-arity non-test functions have a shorter arity that calls the same var, the default-filling pattern:
+
+    | Repo          | Self-calling |
+    | ------------- | ------------ |
+    | stroopwafel   | 5 of 5       |
+    | signet        | 76 of 83     |
+    | bb-mcp-server | 50 of 55     |
+
+    How many of those differ in effects between arities isn't measurable until effects are per arity.
+  - **Signatures pair with it (O11):** with both stored per arity, "this arity is pure and takes these types" becomes one answer. That's the information a caller needs to stay pure.
+  - **Open:**
+    - Whether to add it in M3, after S4 scoring, or later.
+    - Whether S4 should ask for labels per arity on multi-arity vars.
+    - How to handle `apply` (unknown arity: use the union).
 
 ## 12. Instructions for reviewers (other LLMs)
 

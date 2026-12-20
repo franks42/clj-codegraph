@@ -85,3 +85,17 @@
   (testing "functions outside the allow-list are rejected, not evaluated"
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not allowed"
                           (q/q *ctx* {:query "[:find ?x :where [(clojure.java.shell/sh \"true\") ?x]]"})))))
+
+(deftest signatures
+  (let [sig #(:sig (first (:items (q/def* *ctx* {:name %}))))]
+    (testing "clj-kondo's inferred types, per arity"
+      (is (= {:args [:number :number] :ret :number} (get-in (sig "fx.typed/add") [:inferred 2]))))
+    (testing "type hints: argument and return"
+      (is (= {:args ['String] :ret 'String} (get-in (sig "fx.typed/greet") [:hints 1])))
+      (is (= :string (get-in (sig "fx.typed/greet") [:inferred 1 :ret]))))
+    (testing ":pre/:post per arity, and arglists"
+      (is (= {:pre ['(<= lo hi)]} (get-in (sig "fx.typed/clamp") [:pre-post 3])))
+      (is (= ["[x]" "[x lo hi]"] (:arglists (sig "fx.typed/clamp")))))
+    (testing "Malli schemas: :malli/schema metadata and (m/=> name schema)"
+      (is (= [:=> [:cat :int] :int] (:malli (sig "fx.typed/sq"))))
+      (is (= '[:=> [:cat number?] number?] (:malli (sig "fx.typed/half")))))))

@@ -109,6 +109,13 @@
   [ctx fqn]
   (count (direct-callers ctx fqn false)))
 
+(defn- read-sig
+  "Stored signature EDN → data; source forms that EDN can't read (regex
+  literals in a schema) come back as the raw string."
+  [s]
+  (try (edn/read-string {:default tagged-literal} s)
+       (catch Exception _ s)))
+
 (defn def*
   "Definition(s) of a name: one entry per :lang."
   [ctx {:keys [name ns source]}]
@@ -129,6 +136,7 @@
                      (:var/macro? v) (assoc :macro? true)
                      (:var/value-def? v) (assoc :value-def? true)
                      (:var/doc v) (assoc :doc (:var/doc v))
+                     (:var/sig v) (assoc :sig (read-sig (:var/sig v)))
                      source (assoc :source (:var/source v)))))}))
 
 (defn source [ctx {:keys [name ns]}]

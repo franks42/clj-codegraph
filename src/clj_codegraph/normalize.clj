@@ -3,6 +3,7 @@
   (design §6). Keys are strings: file version key, then FQN/ns/index, then :lang."
   (:require [clj-codegraph.analyze :as an]
             [clj-codegraph.params :as params]
+            [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]))
 
 (defn file-lang [path]
@@ -47,7 +48,7 @@
   "One file version → {:fv {...} :nss [...] :nsdeps [...] :vars [...] :forms [...] :usages [...]}.
   blob is the git blob SHA; the file version key adds @path for ns-less files,
   because their var names come from the path (design §6)."
-  [path blob {:keys [analysis forms lines findings parse-error]}]
+  [path blob {:keys [analysis forms lines findings parse-error kondo-types]}]
   (let [flang (file-lang path)
         lang-of (partial entry-lang flang)
         ns-defs (:namespace-definitions analysis)
@@ -58,12 +59,18 @@
         canon-ns (fn [ns] (if (and ns-less? (= 'user ns)) sns ns))
         top-at (fn [p] (first (filter #(contains-pos? (:span %) p) forms)))
         var-defs (:var-definitions analysis)
+        arrows (sigs/malli-arrows forms)
         vars (vec (for [d var-defs
                         :let [lang (lang-of d)
                               ns (canon-ns (:ns d))
                               f (fqn ns (:name d))
                               top (top-at [(:row d) (:col d)])
-                              src (an/span-text lines (span-of d))]]
+                              src (an/span-text lines (span-of d))
+                              sig (sigs/var-sig {:inferred (get kondo-types [(:ns d) (:name d) lang])
+                                                 :form (:form top)
+                                                 :arglists (:arglist-strs d)
+                                                 :meta-schema (get-in d [:meta :malli/schema])
+                                                 :arrow (or (get arrows (:name d)) (get arrows f))})]]
                     (cond-> (merge {:var/key (k fv-key f (name lang))
                                     :var/fqn f
                                     :var/ns ns
@@ -79,6 +86,7 @@
                       (:varargs-min-arity d) (assoc :var/varargs-min (:varargs-min-arity d))
                       (:doc d) (assoc :var/doc (:doc d))
                       src (assoc :var/source src)
+                      sig (assoc :var/sig (pr-str sig))
                       (:test d) (assoc :var/test? true)
                       ;; ^{:effects #{…}} declares the var's local effects (design §7.4)
                       (set? (get-in d [:meta :effects])) (assoc :var/declared-effects (pr-str (get-in d [:meta :effects])))
