@@ -131,7 +131,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{}` (pure) · high · Purely constructs and returns a reified Provider/Lending value over the given function map without invoking any of those functions.
 - swe: `#{:state/write :unknown/param}` · medium · returns a reified provider whose methods call the supplied storage functions (generate!, adopt!, with-material, etc.) and impl/destroy-material!, which wipes mutable secret material
 - qwen (observer): `#{:unknown/dispatch :unknown/java :unknown/param}` · medium · the reified Provider methods call the caller-supplied storage functions (with-material, adopt!, export, ...) for their effects; protocol methods are dispatched to unseen provider implementations; backend impl/\* crypto calls are unknown/java
-- Decision:
+- Decision: `#{}` (builds two closures and a reify; the storage functions run later, in the protocol methods)
 
 ### signet.impl.sodium/chacha20-poly1305-decrypt (majority)
 

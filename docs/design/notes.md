@@ -487,6 +487,8 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 
 ## Open questions
 
+- **Closures are attributed to the function that defines them (raised 2026-12-20, S4 `lending-provider`).** A call inside a function literal counts for the enclosing var, as if the closure ran when the var is called: `(defn make-handler [] (fn [] (println "x")))` gets `:io/console`. `signet.vault/lending-provider` gets `:unknown/param` from its `store!` helper calling the `adopt!` parameter, though calling the constructor runs nothing. Safe (extra unknowns or effects, never a false pure) but imprecise. Escape analysis would fix it: a closure that's only returned or stored, never called in the body, contributes nothing to the definer; its effects belong to whoever calls it. Not planned yet.
+
 - **Callbacks stored in keyword slots (raised 2026-12-20, S4 vault functions).** `signet.vault/note-use!` calls `(:on-use @(:file v))`, a hook only `signet.vault.file/on-use` ever installs (auto-lock: clock check, may save the file and clear the vault). We report `:unknown/param`; the panel label is closed-world `#{:io/fs :nondet :state/read :state/write}`. Like the delay keys (D1), a keyword slot that only ever holds functions made by known constructors could give `(:slot …)` calls those functions' effects. Not planned yet.
 
 - ~~S4 labels by a model panel (raised 2026-12-20, Frank).~~ Decided; moved to Decisions.
