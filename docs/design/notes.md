@@ -334,7 +334,7 @@ About 20 ms of each is bb startup plus `git rev-parse`. Transitive callers went 
 - The M2 server is deliberately minimal: no watcher, no write queue, no supervision, no per-snapshot cache. Each request recomputes the snapshot's file-version set.
 - `index` through the server holds the committer for the whole run; M4's job queue should run analysis outside it (design §6.3).
 
-## M3 Effects (2026-12-19, in progress: waiting for S4 labels)
+## M3 Effects (2026-12-19 to 2026-12-20, done: report back)
 
 Code: `src/clj_codegraph/effects.clj` (local effects, propagation, views, why-chains), `params.clj` (`:unknown/param` evidence, design §7.3 rules 1/2/3/6/7), `resources/effects-seed.edn` (seed table, ported from S0.3 unchanged), `query.clj` ops `effects` and `impact`, server cache. The index now also stores interop calls (`:interop/*`), `:unknown/param` evidence (`:param/*`) and `^{:effects …}` metadata (`:var/declared-effects`). Tests: 99 assertions. Labeling helper: `tools/s4/sheet.clj`.
 
@@ -421,6 +421,26 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
   - 3 of 104 multi-arity non-test vars have arities that differ, all in signet; none has a pure arity, and no caller changes.
   - The defaults in these repos are constants, so the shorter arities carry the same effects as the full ones.
 - clj-kondo gives `(apply f xs)` no arity, so it goes to the union. `(map f xs ys)` gets arity 2.
+
+### S4 result (2026-12-20)
+
+Labels: 104 functions (the sheet's 105, `build/install` counted once). A blind panel answered all of them: ChatGPT, Gemini and swe voting, Qwen4 (local) observing. 88 were settled by the voters agreeing on real effects; Frank decided the other 16, partly through four definitions (D1 delays, D2 process observation, D3 locks, D3b thread control), and passed 3 spot checks of settled answers. Details: `s4-panel/results.md`.
+
+| Measure                                     | Result          | Target  |
+| ------------------------------------------- | --------------- | ------- |
+| false pure                                  | 0 of 104 (0%)   | ≤ 2%    |
+| unknown-only inferred                       | 12 of 104 (11.5%) | ≤ 20% |
+| exact match                                 | 69 of 104 (66%) |         |
+| real effects: precision                     | 113 of 118 (96%) |        |
+| real effects: recall                        | 113 of 140 (81%) |        |
+| functions missing a real effect             | 13              |         |
+| ...of those, with no unknown flagged        | 0               |         |
+
+Every missed real effect sits behind an unknown we do report, mostly `:unknown/param` for a callback whose installer is known (vault auto-lock hook, http-kit stop function) or a closure attributed to its definer. Exact matches are lower than precision suggests because the labels carry `unknown/*` effects that differ from ours.
+
+What the panel changed in the analysis (all on 2026-12-20, each in Decisions): delays (D1), process observation as `:nondet` (D2), locks as no effect (D3), thread control as `:concurrency` (D3b), `tools.build` and reader seed entries, calls through a computed var as `:unknown/dispatch` (signet's backend facade had looked pure: the one false pure the panel found), and the analyzer version in file-version keys.
+
+Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolved closed-world; escape analysis and latent effects of returned closures; a nacljc seed block; Qwen4 as a local panel member (86% agreement with the voters, against their 99% with each other).
 
 ## M4 Daemon, watcher, job queue (2026-12-20, done: report back)
 

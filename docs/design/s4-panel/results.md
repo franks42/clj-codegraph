@@ -199,7 +199,7 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Updates the !registry atom with swap! and logs unregistration via taoensso.trove.
   - swe: swap! on !registry and trove/log!
   - qwen (observer): swap! updates the !registry atom and trove logs
-- Check:
+- Check: ok
 
 ### bb-mcp-server.port-registry/get-port
 
@@ -208,7 +208,7 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Reads the port file from disk via read-port-file and logs via taoensso.trove if reading fails.
   - swe: read-port-file slurps the port file and logs on parse error
   - qwen (observer): read-port-file slurps the port file and logs via trove on error
-- Check:
+- Check: ok
 
 ### bb-mcp-server.port-registry/delete-port-file!
 
@@ -217,4 +217,4 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Checks existence and deletes the port file via java.io.File and logs deletion via taoensso.trove.
   - swe: java.io.File .exists/.delete and taoensso.trove/log! on the delete path
   - qwen (observer): checks .exists and calls .delete on the port file via java.io.File, then logs with trove
-- Check:
+- Check: ok
