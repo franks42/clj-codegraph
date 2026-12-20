@@ -1,0 +1,193 @@
+#!/usr/bin/env bb
+;; cg-mcp: MCP adapter (stdio) for the clj-codegraph daemon (design §8.1, M5).
+;; Each tool is one daemon operation; no query logic lives here. Configure it in an
+;; MCP client as a stdio server, e.g. for Claude Code:
+;;   claude mcp add codegraph -- bb /path/to/clj-codegraph/bin/cg-mcp
+;; The snapshot defaults to the live worktree of the git repo the server starts in
+;; (CG_REPO overrides; every tool also takes repo or snap). CG_SOCKET overrides the
+;; daemon socket. Output is EDN text, the same as the cg CLI.
+(require '[babashka.process :as p]
+         '[cheshire.core :as json]
+         '[clojure.edn :as edn]
+         '[clojure.pprint :as pp]
+         '[clojure.string :as str])
+(import '[java.net UnixDomainSocketAddress]
+        '[java.nio.channels Channels SocketChannel])
+
+(def server-version "0.1.0")
+(def default-protocol "2025-06-18")
+
+(defn socket-path []
+  (or (System/getenv "CG_SOCKET") (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock")))
+
+(defn git-root [dir]
+  (let [{:keys [exit out]} (p/shell {:dir dir :out :string :err :string :continue true}
+                                    "git" "rev-parse" "--show-toplevel")]
+    (when (zero? exit) (str/trim out))))
+
+(def default-repo (delay (or (System/getenv "CG_REPO") (git-root (System/getProperty "user.dir")))))
+
+;;; ---------------------------------------------------------------- tools
+
+(def common-props
+  {"repo" {:type "string" :description "Absolute path of a git repo; its live worktree snapshot is used. Default: the repo this server started in."}
+   "snap" {:type "string" :description "An explicit snapshot id instead, e.g. commit:<sha> (see the snapshots tool)."}})
+
+(def name-props
+  {"name" {:type "string" :description "A var: fully qualified (signet.key/kid) or unqualified with ns."}
+   "ns" {:type "string" :description "Namespace to resolve an unqualified name in (aliases and refers apply)."}})
+
+(def page-props
+  {"limit" {:type "integer" :description "Max items (default 50)."}
+   "offset" {:type "integer" :description "Items to skip, for paging."}})
+
+(defn tool [nm desc props required]
+  {:name nm :description desc
+   :inputSchema {:type "object" :properties (merge common-props props) :required required}})
+
+(def tools
+  [(tool "def" "Where a var is defined, its arities, docstring, type signature and number of use sites. Set source to include its code. Use it instead of grepping for a definition."
+         (merge name-props {"source" {:type "boolean" :description "Include the var's source."}}) ["name"])
+   (tool "source" "The source of a var, exactly as in the file at this snapshot."
+         name-props ["name"])
+   (tool "callers" "Who calls or references a var, resolved through aliases and refers (not text matches). depth > 1 follows callers of callers."
+         (merge name-props page-props
+                {"depth" {:type "integer" :description "Levels of callers to follow (default 1)."}
+                 "include_comments" {:type "boolean" :description "Also count uses inside (comment …) forms."}})
+         ["name"])
+   (tool "callees" "What a var calls or references. depth > 1 follows callees of callees; set external to include library and clojure.core vars."
+         (merge name-props page-props
+                {"depth" {:type "integer" :description "Levels to follow (default 1)."}
+                 "external" {:type "boolean" :description "Include vars outside the project."}})
+         ["name"])
+   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library)."
+         name-props ["name"])
+   (tool "impact" "Everything that transitively calls a var, grouped by namespace, with the tests that reach it: what a change to this var can break."
+         (merge name-props page-props) ["name"])
+   (tool "ns" "A namespace: its files, docstring, requires and public vars with one-line docs."
+         (merge {"name" {:type "string" :description "Namespace name."}} page-props) ["name"])
+   (tool "ns_deps" "Namespace dependency edges: what a namespace requires (direction out) or who requires it (in)."
+         (merge {"name" {:type "string" :description "Namespace name."}
+                 "direction" {:type "string" :enum ["out" "in"] :description "out (default): its requires; in: who requires it."}}
+                page-props)
+         ["name"])
+   (tool "find" "Vars and namespaces whose name or docstring contains the text."
+         (merge {"text" {:type "string" :description "Text to look for."}} page-props) ["text"])
+   (tool "q" "Read-only Datalog over the graph, for questions no other tool covers. Start :in with `$ % ?snap` to get the snapshot-scoping rules and the snapshot id."
+         {"query" {:type "string" :description "The query as EDN, e.g. [:find ?f :in $ % ?snap :where …]."}
+          "inputs" {:type "string" :description "Further inputs as an EDN vector."}}
+         ["query"])
+   (tool "diff" "What changed between two snapshots: vars added, removed, changed and renamed (by body hash), optionally with changed effects. to defaults to the live worktree."
+         {"from" {:type "string" :description "Snapshot id to compare from, e.g. commit:<sha>."}
+          "to" {:type "string" :description "Snapshot id to compare to (default: the live worktree)."}
+          "effects" {:type "boolean" :description "Also report vars whose effects changed."}
+          "limit" {:type "integer" :description "Max items per list (default 200)."}}
+         ["from"])
+   (tool "index" "Re-index the live worktree now (normally the file watcher keeps it current), or a commit with commit=true. Writes only to the graph, never to source files."
+         {"commit" {:type "boolean" :description "Index a commit snapshot instead of the worktree."}
+          "rev" {:type "string" :description "The commit to index (default HEAD)."}}
+         [])
+   (tool "snapshots" "The snapshots the graph holds (commits and live worktrees)." {} [])])
+
+;;; ---------------------------------------------------------------- daemon calls
+
+(defn call [req]
+  (with-open [ch (SocketChannel/open (UnixDomainSocketAddress/of ^String (socket-path)))]
+    (let [w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
+          r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
+      (.println w (pr-str req))
+      (.flush w)
+      (edn/read-string {:default tagged-literal} (.readLine r)))))
+
+(defn ->args
+  "MCP arguments (JSON, snake_case) → daemon op and args."
+  [tool-name a]
+  (let [g #(get a %)
+        base (cond-> {}
+               (g "name") (assoc :name (g "name"))
+               (g "ns") (assoc :ns (g "ns"))
+               (g "limit") (assoc :limit (long (g "limit")))
+               (g "offset") (assoc :offset (long (g "offset")))
+               (g "depth") (assoc :depth (long (g "depth")))
+               (g "source") (assoc :source true)
+               (g "external") (assoc :external true)
+               (g "include_comments") (assoc :include-comments true)
+               (g "direction") (assoc :direction (keyword (g "direction"))))]
+    (case tool-name
+      "ns_deps" [:ns-deps base]
+      "find" [:find (assoc base :text (g "text"))]
+      "q" [:q (cond-> {:query (g "query")} (g "inputs") (assoc :inputs (edn/read-string (g "inputs"))))]
+      "diff" [:diff (cond-> {:from (g "from") :effects (boolean (g "effects"))}
+                      (g "to") (assoc :to (g "to"))
+                      (g "limit") (assoc :limit (long (g "limit"))))]
+      "index" [:index (cond-> {:kind (if (g "commit") :commit :worktree)} (g "rev") (assoc :rev (g "rev")))]
+      [(keyword tool-name) base])))
+
+(defn request [tool-name a]
+  (let [[op args] (->args tool-name a)
+        repo (or (get a "repo") @default-repo)]
+    (cond-> {:op op :args args :req-id (str (random-uuid)) :client "mcp"}
+      (get a "snap") (assoc :snap (get a "snap"))
+      (and (not (get a "snap")) repo) (assoc :repo repo))))
+
+(defn run-tool
+  "Calls the daemon; a missing worktree snapshot is indexed once, then retried.
+  Returns {:text … :error? bool}."
+  [tool-name a]
+  (let [req (request tool-name a)
+        resp (call req)
+        resp (if (and (= :unknown-snapshot (:type resp)) (:repo req) (not (:snap req)))
+               (do (call {:op :index :args {:kind :worktree} :repo (:repo req)
+                          :req-id (str (random-uuid)) :client "mcp"})
+                   (call (assoc req :req-id (str (random-uuid)))))
+               resp)]
+    (if (contains? resp :ok)
+      {:text (with-out-str (pp/pprint (:ok resp)))}
+      {:text (with-out-str (pp/pprint (dissoc resp :req-id))) :error? true})))
+
+;;; ---------------------------------------------------------------- JSON-RPC over stdio
+
+(def tool-names (set (map :name tools)))
+
+(defn handle [{:strs [method params]}]
+  (case method
+    "initialize" {:protocolVersion (or (get params "protocolVersion") default-protocol)
+                  :capabilities {:tools {:listChanged false}}
+                  :serverInfo {:name "clj-codegraph" :version server-version}
+                  :instructions (str "Code graph of Clojure projects: definitions, callers, callees, namespaces and "
+                                     "side effects, resolved through aliases and kept current as files change. "
+                                     "Prefer these tools over grep for Clojure symbols, and `effects` before "
+                                     "evaluating code that might have side effects.")}
+    "ping" {}
+    "tools/list" {:tools tools}
+    "tools/call" (let [nm (get params "name")]
+                   (if-not (tool-names nm)
+                     {:content [{:type "text" :text (str "unknown tool: " nm)}] :isError true}
+                     (let [{:keys [text error?]}
+                           (try (run-tool nm (or (get params "arguments") {}))
+                                (catch java.io.IOException _
+                                  {:text (str "no clj-codegraph daemon at " (socket-path)
+                                              "; start it with: bb bin/cg-daemon start")
+                                   :error? true})
+                                (catch Exception e {:text (str "error: " (ex-message e)) :error? true}))]
+                       (cond-> {:content [{:type "text" :text text}]} error? (assoc :isError true)))))
+    ::unknown))
+
+(defn send! [m]
+  (println (json/generate-string (assoc m :jsonrpc "2.0")))
+  (flush))
+
+(defn -main []
+  (doseq [line (line-seq (java.io.BufferedReader. *in*))
+          :when (not (str/blank? line))]
+    (let [msg (try (json/parse-string line) (catch Exception _ ::bad))]
+      (cond
+        (= ::bad msg) (send! {:id nil :error {:code -32700 :message "parse error"}})
+        (not (contains? msg "id")) nil ; a notification (initialized, cancelled): no reply
+        :else (let [result (try (handle msg) (catch Exception e {::error (ex-message e)}))]
+                (cond
+                  (= ::unknown result) (send! {:id (get msg "id") :error {:code -32601 :message (str "method not found: " (get msg "method"))}})
+                  (::error result) (send! {:id (get msg "id") :error {:code -32603 :message (::error result)}})
+                  :else (send! {:id (get msg "id") :result result})))))))
+
+(-main)

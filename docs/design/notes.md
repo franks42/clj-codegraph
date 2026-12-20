@@ -499,6 +499,17 @@ Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolve
 - Query timeouts cancel the future, but a Datalevin query already running isn't interrupted.
 - The hand-off's "per-file re-index (retract by file …)" wording predates design v0.6: file versions are immutable, and a change is a new file version plus a CAS update of the worktree snapshot.
 
+## M5 MCP adapter, explore, at, fact cards (2026-12-20, in progress)
+
+### MCP adapter
+
+`bin/cg-mcp`: a bb stdio MCP server (JSON-RPC, one message per line). 13 tools, one per daemon operation, no query logic of its own: `def`, `source`, `callers`, `callees`, `effects`, `impact`, `ns`, `ns_deps`, `find`, `q`, `diff`, `index`, `snapshots`. Arguments are the CLI's, in snake_case. Output is the daemon's EDN as text, as in the CLI.
+
+- Snapshot: the live worktree of the repo the server starts in (`CG_REPO` overrides; every tool also takes `repo` or `snap`). If the worktree has no snapshot yet, the first call indexes it and retries (checked from stroopwafel, which had none).
+- Errors: a daemon error is a tool result with `isError`; an unknown tool likewise; an unknown method is JSON-RPC -32601; no daemon gives a message naming `bin/cg-daemon start`.
+- Register with Claude Code: `claude mcp add codegraph -- bb /path/to/clj-codegraph/bin/cg-mcp`.
+- Test: `mcp_test.clj` runs the adapter against a daemon on a temp socket (auto-index, initialize, tools/list, calls, errors).
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
