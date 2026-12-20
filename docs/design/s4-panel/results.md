@@ -59,7 +59,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:unknown/dispatch}` · medium · Dispatches on the Provider protocol whose concrete implementation is not visible.
 - swe: `#{:nondet :unknown/dispatch}` · medium · protocol method dispatching to an unseen provider implementation; the contract is to create random secret bytes, so a CSPRNG is involved
 - qwen (observer): `#{:nondet :unknown/dispatch}` · low · a protocol method with no implementation here: the concrete provider decides (the docs say it creates n random secret bytes, so likely nondet CSPRNG use)
-- Decision:
+- Decision: `#{:nondet :state/write :unknown/dispatch}` (both in-library providers draw random bytes and swap! them in, as the contract requires; the protocol is open to other providers)
 
 ### signet.shared/commitment (split)
 
