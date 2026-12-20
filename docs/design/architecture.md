@@ -343,6 +343,7 @@ All outputs are compact EDN or JSON with hard size limits. They report counts ("
 | `find` | text | name and docstring search (substring or full-text) |
 | `unused` | ns prefix | vars with no usages (excluding entry points and tests) |
 | `q` | Datalog query | escape hatch, read-only |
+| `explore` | question or names, size budget | relevant source in Read format, call paths among the hits, dependents and reaching tests, in one capped call (added 2026-12-19, M5; A/B arm B4; see prior-art.md) |
 | `at` | path, line (optional column) | enclosing var version and top-level form, with spans (added 2026-12-19, M5; see prior-art.md) |
 
 Name resolution must accept what agents actually type: an unqualified name inside a namespace context, an alias-qualified name (`str/join`), or a full FQN.
@@ -399,7 +400,7 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
 - **O5. `.cljc` and ClojureScript.** Per-`:lang` var entities, or one entity with per-lang attributes?
 - **O6. Pure-function auto-eval.** Should agents be allowed to evaluate `:pure` functions without approval? That depends on S4 results and on the effect lattice being right.
 - **O8. Datalog vs SQL.** bb FFI makes SQLite/DuckDB usable in-process from a bb daemon. Is Datalog (rules, recursive queries, schema-free facts) worth the pod or JVM cost compared with recursive SQL CTEs? The current answer is yes (Datalog fits the fact model and the author's stack), but a reviewer could argue otherwise.
-- **O9. Front door: skill + CLI vs MCP** (§8.1). Proposal: test both in the A/B on a subset of tasks first (arm B1: skill + CLI, arm B2: MCP), then run the better one on the full task set. Optional arm B3: `q` plus a schema document only, to measure how much the named operations themselves are worth.
+- **O9. Front door: skill + CLI vs MCP** (§8.1). Proposal: test both in the A/B on a subset of tasks first (arm B1: skill + CLI, arm B2: MCP), then run the better one on the full task set. Optional arm B3: `q` plus a schema document only, to measure how much the named operations themselves are worth. _Update 2026-12-19:_ arms B4 (`explore` only) and A2 (baseline + clojure-lsp CLI) added; phase 1 now has 6 arms. See `baseline-tasks.md`.
 - **O7. Recursive queries.** Use Datalog recursive rules for transitive callers, or precompute closures in Clojure? Datalog rules are more elegant; Clojure is more predictable for performance.
 - **O10. Reads vs writes, and the price of purity.** Raised while labeling `signet.sign/verify-edn` (its docstring: "Impure: reads the key store … and the clock unless opts has :now").
   - A read of mutable state (`:state/read`) or the clock (`:nondet`) makes a function impure in the strict sense: the same arguments can give a different result later (a key not registered yet, a different time). But a read only observes the world; a write changes it. For agents the most useful distinction may be "safe to call" rather than "pure".

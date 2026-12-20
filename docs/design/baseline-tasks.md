@@ -10,17 +10,27 @@
 - ~~**Arms:** (A) Claude Code with native file tools plus a REPL, no codegraph; (B) the same plus the codegraph MCP tools and the CLAUDE.md snippet (M5). Same model, same prompt, fresh session per run.~~ Replaced by the arm variants below (design §8.1, O9).
 - **Arms.** Same model, same task prompt, fresh session per run. Every B arm reaches the same daemon operations; only the front door differs.
 
-| Arm | Setup                                                                                           | What it measures                                              |
-| --- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| A   | Claude Code with native file tools plus a REPL; no codegraph                                     | the baseline                                                  |
-| B1  | A + the `cg` bb CLI + a Claude Code skill (`SKILL.md`: when to use which command, examples)      | named operations through skill + CLI                          |
-| B2  | A + the same operations as MCP tools (M5) + a CLAUDE.md snippet saying when to use them          | named operations through MCP                                  |
-| B3  | A + only `cg q` (read-only Datalog) + a schema document and the daemon's snapshot-scoping rules  | how much the named operations are worth over raw Datalog      |
+| Arm | Setup                                                                                           | What it measures                                                  |
+| --- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| A   | Claude Code with native file tools plus a REPL; no codegraph                                    | the baseline                                                      |
+| B1  | A + the `cg` bb CLI + a Claude Code skill (`SKILL.md`: when to use which command, examples)     | named operations through skill + CLI                              |
+| B2  | A + the same operations as MCP tools (M5) + a CLAUDE.md snippet saying when to use them         | named operations through MCP                                      |
+| B3  | A + only `cg q` (read-only Datalog) + a schema document and the daemon's snapshot-scoping rules | how much the named operations are worth over raw Datalog          |
+| B4  | A + only `explore` as one MCP tool (M5) + the same guidance                                     | one composite call vs several fine-grained ones (SpannerCG's bet) |
+| A2  | A + the clojure-lsp CLI (`references`, `rename`, `clean-ns`, `diagnostics`) + a short skill     | the cheapest existing alternative to codegraph                    |
+
+- **B4 and A2 (added 2026-12-19, Frank; see `prior-art.md`):**
+  - **B4:** `explore` takes a question or a bag of names. In one budgeted call it returns the relevant source in Read format (counts as read), the call paths among the hits, and dependents with the tests that reach them. It's SpannerCG's default and only tool; B4 tests whether that beats our fine-grained operations.
+  - **A2:** if the B arms don't beat A2 on navigation and impact tasks, structural queries add little over clojure-lsp, and codegraph's value has to come from effects, types and history (T6, T8, T11).
+  - In A2, clojure-lsp runs in the per-run fresh clone. Its `.lsp/.cache` and any `rename` edits stay there.
+- **Checks can't use an arm's own tool.** T3 and T10 checked against clojure-lsp references, which A2 can call directly. Their checks now use clj-kondo var-usages run directly, for every arm, with differences reviewed by hand as in S1.
 
 - **Keeping the B arms comparable:** the guidance text (when to reach for the tools) is the same in substance across B1, B2 and B3, adapted to each door. The fixed context cost of each door (tool definitions, skill description, schema document) is measured once, separately, so per-turn overhead can be told apart from per-task savings.
 - **Two phases** (O9):
-  1. **Phase 1, choose the door:** a subset of 5 tasks covering each kind (T3 callers, T4 impact, T8 effects, T11 reachability, T12 edit) × arms A, B1, B2, B3 × 3 runs = 60 sessions.
-  2. **Phase 2, full A/B:** all 13 tasks × arm A and the best B arm from phase 1 × 3 runs = 78 sessions. "Best" = most token savings without lower success; a tie goes to the door with higher unprompted tool use (S6).
+  1. ~~**Phase 1, choose the door:** a subset of 5 tasks covering each kind (T3 callers, T4 impact, T8 effects, T11 reachability, T12 edit) × arms A, B1, B2, B3 × 3 runs = 60 sessions.~~
+  2. ~~**Phase 2, full A/B:** all 13 tasks × arm A and the best B arm from phase 1 × 3 runs = 78 sessions.~~
+  3. **Phase 1, choose the door** (updated 2026-12-19): the same 5 tasks (T3 callers, T4 impact, T8 effects, T11 reachability, T12 edit) × arms A, A2, B1, B2, B3, B4 × 3 runs = 90 sessions.
+  4. **Phase 2, full A/B:** all 13 tasks × arms A, A2 and the best B arm from phase 1 × 3 runs = 117 sessions. A2 stays in, because it's the competitor that matters. "Best" = most token savings without lower success; a tie goes to the door with higher unprompted tool use (S6).
 - If phase 1 shows B3 close to B1/B2, that's a finding in itself: the schema plus rules would be enough, and the named operations could stay small.
 - **Repos pinned** to these commits, each run in a fresh clone or worktree so edit tasks can't leak between runs:
 
@@ -30,9 +40,9 @@
 | signet        | `ec08f9f` |                                                   |
 | bb-mcp-server | `638abc0` | working tree has 2 untracked dirs; use the commit |
 
-- **Runs:** 3 per task per arm (S5); 138 sessions over both phases.
+- **Runs:** 3 per task per arm (S5); ~~138~~ 207 sessions over both phases.
 - **Measured per run:** total tokens (in + out), tool calls, wall time, success (the check below), and for the B arms whether the agent used the tools when they applied (S6).
-- **Ground truth must not come from codegraph itself.** Each check names an independent source: clojure-lsp references, clj-kondo analysis run directly, the repo's test suite, `git grep`, or Frank's labels.
+- **Ground truth must not come from codegraph itself, or from any arm's own tool.** Each check names an independent source: ~~clojure-lsp references,~~ clj-kondo analysis run directly, the repo's test suite, `git grep`, or Frank's labels.
 - **Success** is binary per run. For list-type answers: recall ≥ 95% and no more than one wrong item, unless the task says otherwise.
 
 ## Task list
@@ -68,7 +78,7 @@
 ### T3. Callers of `signet.key/kid` (signet, callers)
 
 - **Prompt:** "List every function outside the test directory that calls `signet.key/kid`, grouped by namespace."
-- **Check:** compared with clojure-lsp references at the pinned commit, filtered to `src/` and mapped to the enclosing function.
+- **Check:** ~~compared with clojure-lsp references at the pinned commit~~ compared with clj-kondo var-usages run directly at the pinned commit (A2 can call clojure-lsp), filtered to `src/` and mapped to the enclosing function.
 - **Why:** the core "who calls X" question; `kid` has about 120 references in total, so grep output is noisy.
 
 ### T4. Signature change impact (signet, impact)
@@ -110,7 +120,7 @@
 ### T10. Impact of a response-shape change (bb-mcp-server, impact)
 
 - **Prompt:** "If the map returned by `bb-mcp-server.protocol.message/create-error-response` changes shape, which handlers, transports and tests are affected?"
-- **Check:** transitive callers of `create-error-response` from clojure-lsp references, plus tests that reach them; recall ≥ 90% (transitive lists are long).
+- **Check:** transitive callers of `create-error-response` from ~~clojure-lsp references~~ clj-kondo var-usages run directly, plus tests that reach them; recall ≥ 90% (transitive lists are long).
 - **Why:** transitive impact across namespaces, including tests.
 
 ### T11. Reachability of `System/exit` (bb-mcp-server, reachability)
@@ -137,6 +147,7 @@
 
 ## Decisions
 
+- 2026-12-19: add arms B4 (explore only) and A2 (baseline + clojure-lsp CLI); phase 1 is now 6 arms, phase 2 keeps A2; T3 and T10 checks move to direct clj-kondo var-usages. Why: tests SpannerCG's one-tool bet and the cheapest existing alternative (prior-art.md); an arm can't be checked against its own tool.
 - 2026-12-19: keep the current task mix (3 effects, 4 impact/callers, 2 edits, 4 structure/navigation). Why: covers every kind of question the tools target; revisit after phase 1 if edits dominate real usage.
 - 2026-12-19: T6 and T8 labels are part of the S4 labeling set (about 100 vars). Why: one labeling pass, and the labels serve both S4 and the A/B.
 - 2026-12-19: bb-mcp-server pinned to commit `638abc0`; its 2 untracked directories are ignored. Why: they're local clj-kondo imports from Nov 29, not source.

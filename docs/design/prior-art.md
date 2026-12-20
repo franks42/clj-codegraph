@@ -182,11 +182,11 @@ Its README reports 25–100× faster analysis through a persistent nREPL connect
 
 ## Open questions
 
-- Add `explore` (composite, budgeted, Read-format source) as an operation in M5, and arm B4 "explore only" to the A/B's front-door phase?
+- ~~Add `explore` (composite, budgeted, Read-format source) as an operation in M5, and arm B4 "explore only" to the A/B's front-door phase?~~ Yes, see Decisions.
 - Which of lessons 2–9 belong in stage 1, and which later? My suggestion:
   - Stage 1: 2 (output format), 3 (comes with M4), 4 (skill text), 5 (a usage attribute), 7 (small), 8 (small).
   - Later: 6 (synthesizers), 9 (natural-language search), 10 (M4b already).
-- Add arm A2 "A + clojure-lsp CLI" to the A/B's front-door phase, as the cheapest existing alternative?
+- ~~Add arm A2 "A + clojure-lsp CLI" to the A/B's front-door phase, as the cheapest existing alternative?~~ Yes, see Decisions.
 - For M4b, start from clojure-lsp's classpath discovery and `dump` output instead of building our own?
 - ~~tree-sitter: agree to leave it out of stage 1, with rewrite-clj as the tool for any later source edits?~~ Decided, see Decisions.
 - ~~Add an `at` operation (path:line → enclosing var version and form), from the tree-sitter fork's s-expression navigation, in M5?~~ Yes, see Decisions.
@@ -196,5 +196,6 @@ Its README reports 25–100× faster analysis through a persistent nREPL connect
 ## Decisions
 
 - 2026-12-19: no tree-sitter in stage 1; rewrite-clj for any later source edits. Why: tree-sitter for Clojure is syntactic only (mcp-nrepl-joyride and mcp-server-tree-sitter-clj, 2025), and clj-kondo already gives resolved semantics.
+- 2026-12-19: add `explore` in M5 and A/B arms B4 (explore only) and A2 (baseline + clojure-lsp CLI); details in `baseline-tasks.md`. Why: SpannerCG's one-tool bet and the cheapest existing alternative both need testing.
 - 2026-12-19: add an `at` operation in M5: path and line (optionally column) → the enclosing var version and top-level form, with spans. Why: structural navigation for edits and staleness checks, from data already stored (tree-sitter fork's s-expression navigation).
 - 2026-12-19: facts observed in a REPL become a later-stage fact source (provenance `:runtime`, pinned to the var hash like annotations). Why: the REPL resolves what static analysis can't, such as registry contents for `:unknown/param` and actual argument and return types (clj-surveyor, O11).
