@@ -496,7 +496,7 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
     - A wrong summary misleads with authority. Mitigations: show provenance (model, date, inputs); never show a stale summary as current; let S4-style spot checks by Frank measure accuracy.
     - Generation costs tokens, which counts against the A/B's savings unless it's done offline or reused across many sessions.
   - **Open:**
-    - Fact cards in M5 alongside `explore`, and written summaries in a later milestone?
+    - ~~Fact cards in M5 alongside `explore`, and written summaries in a later milestone?~~ _Decided 2026-12-19 (Frank):_ fact cards in M5 (shown by `def`, `explore` and `ns`); written summaries in a later milestone.
     - Which model writes the backfill?
     - Should the A/B get a variant with summaries shown?
 

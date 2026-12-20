@@ -62,7 +62,7 @@ Save one trimmed sample of the EDN output per key in `docs/design/samples/`.
 | M3 | Effects: local effects, propagation, witnesses, `effects.edn` overrides, `effects` + `impact` commands | S4 labeled set (Frank labels about 100 vars; build a small labeling helper that prints var + source + inferred effects) |
 | M4 | JVM daemon (supervised, capped heap, query timeouts) + bb file watchers submitting jobs (worktree snapshot) + `index-commit <sha>` for commit snapshots + `diff <snap-a> <snap-b>` query + per-file re-index (retract by file, re-assert, recompute effects) | S2 ≤ 1 s; survives branch switches (many files changing at once) |
 | M4b | Dependency library snapshots: resolve classpath, link already-indexed libs, queue and de-duplicate missing ones, `:pending` status (design §6.1) | a second project sharing deps indexes in a fraction of the first one's time |
-| M5 | MCP adapter (stdio) + CLAUDE.md snippet telling agents when to use the tools | the tools work from Claude Code; output size limits respected |
+| M5 | MCP adapter (stdio) + CLAUDE.md snippet telling agents when to use the tools; also (added 2026-12-19) `explore`, `at`, and fact cards (O14) in `def`/`explore`/`ns` | the tools work from Claude Code; output size limits respected |
 | M6 | A/B evaluation (S5, S6) on the approved task set | a results table in `notes.md`; go/kill recommendation against design §9 |
 
 Notes:
