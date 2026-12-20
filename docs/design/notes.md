@@ -473,18 +473,13 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 
 ## Open questions
 
-- **S4 labels by a model panel (raised 2026-12-20, Frank).** Labeling 105 functions is too much for one person; 5–10 is realistic. Proposal (Frank): have Gemini, ChatGPT and Qwen label all 105 as experts, run through Devin. Where they all agree, take that as the label; where they disagree, Frank decides. My suggestions, to discuss in the morning (nothing built yet):
-  - **Blind:** the models see each function's source plus the source of the project functions it calls, the effect vocabulary and the rules (transitive, may-effects, what isn't an effect, `unknown/*`). They don't see our analysis's answer, so they can't anchor on it.
-  - **Same prompt, structured output** (one JSON line per function: effects, confidence, one-line reason), in batches of about 15 functions, so the answers can be merged by script.
-  - **Agreement rule:** unanimous effect set → label. Anything else → Frank's list, hopefully about the 5–10 he can do.
-  - **Guard against shared blind spots:** the models may share biases (for example on `deref` of a delay, or what counts as logging). Frank spends part of his 5–10 on a random sample of unanimous cases, to estimate how often the panel is wrong when it agrees.
-  - **Record the method change** in design §9 (S4): ground truth becomes panel consensus plus Frank's adjudication, a weaker check than labels by the author, which the report should say.
-  - **What I'd build:** a packet generator (prompt + batch files from the sheet's 105 functions) and a merge script (consensus, Frank's list, scoring against our analysis).
+- ~~S4 labels by a model panel (raised 2026-12-20, Frank).~~ Decided; moved to Decisions.
 
 - ~~None open here;~~ The S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
 
 ## Decisions
 
+- 2026-12-20: S4 labels come from a blind model panel (Gemini, ChatGPT, Qwen via Devin; unanimous answer = label), with Frank deciding disagreements and spot-checking 3 unanimous answers. Why: 105 hand labels are too many for one person (5–10 is realistic); models agreeing blind is a reasonable proxy, and the spot checks estimate their shared blind spots. Packet: `docs/design/s4-panel/` (`bb tools/s4/panel.clj make|merge`; `sheet.clj score --panel docs/design/s4-panel`). The S4 report must say the labels are panel consensus, not the author's.
 - 2026-12-19: daemon is JVM Clojure with Datalevin in-process (O2 → option 3). Why: the target is a reliable 24×7 service with many concurrent clients and ingestion workers, where the pod's request serialization, bulk slowness, API gaps and crash-on-OOM matter; agent query latency was fine either way.
 - 2026-12-19: bb stays for CLI, MCP shim and workers; workers submit jobs and only the daemon opens the database. Why: fast client start, and a crashed worker can't damage the database.
 - 2026-12-19: concurrent agent writes are a requirement; one write model for all writers (design §6.3): immutable content-addressed objects (put-if-absent), CAS-updated refs, daemon-only derived facts; jobs de-duplicated by output key, parallel work, one committer. Why: makes ingestion jobs, indexers and agents the same case, and confines conflicts to refs.
