@@ -402,6 +402,63 @@
            :tests tests
            :max-depth (reduce max 0 (map :depth items)))))
 
+;;; ---------------------------------------------------------------- diff between snapshots
+
+(defn- var-hashes
+  "{[fqn lang] {:hash h :body b}} of the vars in a context's snapshot (macros included).
+  :body is the name-independent hash used to detect renames and moves."
+  [{:keys [db fvs]}]
+  (into {} (map (fn [[f lang h b]] [[f lang] {:hash h :body (when (seq b) b)}]))
+        (d/q '[:find ?f ?lang ?h ?b :in $ [?fv ...]
+               :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/hash ?h]
+               [(get-else $ ?v :var/body-hash "") ?b]]
+             db fvs)))
+
+(defn diff
+  "What changed between two snapshots (design §6.5), var by var:
+  added, removed, changed (same name, different source hash), renamed or moved
+  (a removed var whose source hash reappears under a new name), changed files,
+  and with :effects, vars whose transitive effects changed, including vars whose
+  own code didn't change. ctx-a/ctx-b: query contexts with :effects delays."
+  [ctx-a ctx-b {:keys [effects limit] :or {limit 200}}]
+  (let [a (var-hashes ctx-a) b (var-hashes ctx-b)
+        ->m (fn [[[f lang] _]] {:fqn f :lang lang})
+        added (remove (fn [[k]] (contains? a k)) b)
+        removed (remove (fn [[k]] (contains? b k)) a)
+        changed (filter (fn [[k h]] (and (contains? a k) (not= (:hash h) (:hash (get a k))))) b)
+        by-body (group-by (fn [[[_ lang] h]] [(:body h) lang]) (filter (comp :body val) added))
+        renamed (vec (for [[[f lang] h] removed
+                           :let [to (when (:body h) (first (get by-body [(:body h) lang])))]
+                           :when to]
+                       {:from f :to (ffirst to) :lang lang}))
+        rn-from (set (map (juxt :from :lang) renamed))
+        rn-to (set (map (juxt :to :lang) renamed))
+        paths-a (into {} (map (fn [[fv p]] [p fv]) (:path-of ctx-a)))
+        paths-b (into {} (map (fn [[fv p]] [p fv]) (:path-of ctx-b)))
+        lim (fn [xs] (let [v (vec (sort-by (comp str :fqn) xs))] {:total (count v) :items (vec (take limit v))}))
+        effects-diff
+        (when effects
+          (let [ra (:result (force (:effects ctx-a))) rb (:result (force (:effects ctx-b)))
+                effs (fn [r k] (set (keys (get-in r [(into [:var] k) :effects]))))]
+            (vec (for [[k _] b
+                       :when (contains? a k)
+                       :let [ea (effs ra k) eb (effs rb k)]
+                       :when (not= ea eb)]
+                   {:fqn (first k) :lang (second k)
+                    :code-changed (not= (:hash (get a k)) (:hash (get b k)))
+                    :gained (vec (sort (remove ea eb)))
+                    :lost (vec (sort (remove eb ea)))}))))]
+    (cond-> {:from (:snap ctx-a) :to (:snap ctx-b)
+             :added (lim (map ->m (remove (fn [[[f lang]]] (rn-to [f lang])) added)))
+             :removed (lim (map ->m (remove (fn [[[f lang]]] (rn-from [f lang])) removed)))
+             :changed (lim (map ->m changed))
+             :renamed {:total (count renamed) :items (vec (take limit renamed))}
+             :files {:added (vec (sort (remove paths-a (keys paths-b))))
+                     :removed (vec (sort (remove paths-b (keys paths-a))))
+                     :changed (vec (sort (filter #(and (paths-a %) (not= (paths-a %) (paths-b %))) (keys paths-b))))}}
+      effects (assoc :effects-changed {:total (count effects-diff)
+                                       :items (vec (take limit (sort-by (comp str :fqn) effects-diff)))}))))
+
 ;;; ---------------------------------------------------------------- dispatch
 
 (def ops

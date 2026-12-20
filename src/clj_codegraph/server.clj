@@ -1,12 +1,16 @@
 (ns clj-codegraph.server
-  "Minimal query server (M2): newline-delimited EDN over a Unix domain socket,
-  one thread per connection. It is the only process that opens the database
-  (design §6.2). File watching, the write queue and supervision come in M4.
+  "The daemon (M4): newline-delimited EDN over a Unix domain socket, one thread
+  per connection. It is the only process that opens the database (design §6.2).
+  Reads run on the connection threads; writes go through the job queue
+  (clj-codegraph.jobs), one at a time. File watchers (bin/cg-watch) are clients
+  that submit jobs.
 
   Request:  {:op kw :args map :repo path? :snap id? :req-id str}
   Response: {:ok result :ms n :snap id :req-id str} or {:error msg :type kw :data map :req-id str}"
   (:require [clj-codegraph.effects :as fx]
+            [clj-codegraph.git :as git]
             [clj-codegraph.index :as index]
+            [clj-codegraph.jobs :as jobs]
             [clj-codegraph.query :as query]
             [clj-codegraph.store :as store]
             [clojure.edn :as edn]
@@ -36,29 +40,96 @@
         (swap! effects-cache assoc snap-id {:version v :value value})
         value))))
 
+;; A snapshot's file versions and paths, cached by snapshot version (M1 note:
+;; every snapshot-scoped query needs them; recomputing costs ~1 ms per 100 files).
+(defonce ^:private context-cache (atom {}))
+
+(defn- snapshot-context [db snap-id]
+  (let [v (snapshot-version db snap-id)
+        hit (get @context-cache snap-id)]
+    (if (and v (= v (:version hit)))
+      (assoc (:ctx hit) :db db)
+      (let [ctx (query/context db snap-id)]
+        (swap! context-cache assoc snap-id {:version v :ctx (dissoc ctx :db)})
+        ctx))))
+
+(defn- full-context [db snap-id]
+  (let [ctx (snapshot-context db snap-id)]
+    (assoc ctx :effects (delay (cached-effects db (:snap ctx) (:fvs ctx))))))
+
+;;; ---------------------------------------------------------------- jobs
+
+(defn job-key
+  "De-duplication key of an index job: the snapshot it writes."
+  [{:keys [repo kind rev]}]
+  (let [root (git/repo-root repo)]
+    (if (= :commit kind)
+      (str "commit:" (git/resolve-commit root (or rev "HEAD")))
+      (str "worktree:" root))))
+
+(defn- run-index-job
+  "Index a snapshot. A worktree CAS conflict means another writer moved the
+  snapshot between read and write: retry, up to 3 times (design §6.3)."
+  [conn opts]
+  (loop [attempt 1]
+    (let [r (index/index-snapshot! conn opts)]
+      (if (and (= :conflict (:snapshot r)) (< attempt 3))
+        (do (log/log! {:level :info :id ::cas-retry :data {:snap (:snap r) :attempt attempt}})
+            (recur (inc attempt)))
+        r))))
+
+(defn- job-view [j]
+  (when j (dissoc j :opts)))
+
+(defn- index-opts [req args]
+  {:repo (or (:repo args) (:repo req))
+   :kind (keyword (or (:kind args) :worktree))
+   :rev (or (:rev args) "HEAD")
+   :writer (or (:writer args) (:client req) "cli")})
+
 (defn default-socket [] (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock"))
+
+(defonce ^:private repo-roots (atom {}))
+
+(defn- canonical-root
+  "git's top-level path for a path inside a repo (symlinks resolved, e.g. /var →
+  /private/var on macOS), cached: snapshot ids are built from it."
+  [path]
+  (or (get @repo-roots path)
+      (let [root (git/repo-root path)]
+        (swap! repo-roots assoc path root)
+        root)))
 
 (defn- snapshot-for
   "An explicit :snap wins; otherwise the live worktree snapshot of :repo (design §6.5)."
   [{:keys [snap repo]}]
   (or snap
-      (when repo (str "worktree:" repo))
+      (when repo (str "worktree:" (canonical-root repo)))
       (throw (ex-info "no snapshot: pass :snap or :repo" {:type :no-snapshot}))))
 
-(defn- run-op [conn {:keys [op args] :as req}]
+(defn- run-op [{:keys [conn queue]} {:keys [op args] :as req}]
   (case op
     :ping {:pong true}
     :stats (store/stats (d/db conn))
     :snapshots (mapv #(store/describe-snapshot (d/db conn) %) (store/snapshot-ids (d/db conn)))
-    :index (index/index-snapshot! conn {:repo (or (:repo args) (:repo req))
-                                        :kind (keyword (or (:kind args) :worktree))
-                                        :rev (or (:rev args) "HEAD")
-                                        :writer (or (:writer args) "cli")})
+    ;; writes: through the queue. :index waits for the result, :submit doesn't.
+    :submit (job-view (jobs/submit! queue (index-opts req args) (:writer (index-opts req args))))
+    :index (let [o (index-opts req args)
+                 j (jobs/submit! queue o (:writer o))
+                 done (jobs/await-job queue (:id j) (* 30 60 1000))]
+             (if (= :failed (:status done))
+               (throw (ex-info (str "index job failed: " (:error done)) {:type :job-failed :job (:id done)}))
+               (:result done)))
+    :job (or (job-view (jobs/job queue (:id args)))
+             (throw (ex-info (str "no such job: " (:id args)) {:type :not-found})))
+    :jobs (let [js (jobs/jobs queue)]
+            {:total (count js) :items (mapv job-view (take (or (:limit args) 20) js))})
+    :diff (let [db (d/db conn)]
+            (query/diff (full-context db (or (:from args) (throw (ex-info "diff needs :from" {:type :bad-request}))))
+                        (full-context db (or (:to args) (snapshot-for req)))
+                        args))
     (if-let [f (get query/ops op)]
-      (let [db (d/db conn)
-            ctx (query/context db (snapshot-for req))
-            ctx (assoc ctx :effects (delay (cached-effects db (:snap ctx) (:fvs ctx))))]
-        (f ctx args))
+      (f (full-context (d/db conn) (snapshot-for req)) args)
       (throw (ex-info (str "unknown op " op) {:type :unknown-op})))))
 
 (defn- with-timeout [ms f]
@@ -71,7 +142,7 @@
       (catch java.util.concurrent.ExecutionException e
         (throw (or (.getCause e) e))))))
 
-(defn handle [conn line]
+(defn handle [state line]
   (let [t0 (System/nanoTime)
         req (try (edn/read-string line) (catch Exception e {:op ::bad-request :error (ex-message e)}))
         req-id (or (:req-id req) (str (random-uuid)))
@@ -79,7 +150,7 @@
     (try
       (when (= ::bad-request (:op req)) (throw (ex-info (str "bad request: " (:error req)) {:type :bad-request})))
       (let [timeout (if (= :index (:op req)) (* 30 60 1000) (or (:timeout-ms req) default-timeout-ms))
-            result (with-timeout timeout #(run-op conn req))
+            result (with-timeout timeout #(run-op state req))
             n (when (map? result) (:total result))]
         (log/log! {:level :debug :id ::request
                    :data (cond-> {:req-id req-id :op (:op req) :ms (ms) :client (:client req)}
@@ -92,19 +163,22 @@
           {:error (or (ex-message e) (str (class e))) :type (:type data :error)
            :data (dissoc data :type) :req-id req-id})))))
 
-(defn- serve-conn [conn ch]
+(defn- serve-conn [state ch]
   (with-open [r (BufferedReader. (Channels/newReader ch "UTF-8"))
               w (PrintWriter. (Channels/newWriter ch "UTF-8"))]
     (loop []
       (when-let [line (.readLine r)]
-        (.println w (pr-str (handle conn line)))
+        (.println w (pr-str (handle state line)))
         (.flush w)
         (recur)))))
 
 (defn start!
-  "Serve on a Unix socket until the process exits. Returns the server channel (for tests)."
+  "Serve on a Unix socket until the process exits. With :background? returns
+  {:server channel :queue q} (for tests)."
   [conn sock-path & {:keys [background?]}]
-  (let [f (java.io.File. ^String sock-path)]
+  (let [f (java.io.File. ^String sock-path)
+        queue (jobs/start! (jobs/create #(run-index-job conn %) job-key))
+        state {:conn conn :queue queue}]
     (.mkdirs (.getParentFile f))
     (.delete f)
     (let [srv (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
@@ -116,9 +190,9 @@
                   (loop []
                     (when (.isOpen srv)
                       (when-let [ch (try (.accept srv) (catch Exception _ nil))]
-                        (future (try (serve-conn conn ch)
+                        (future (try (serve-conn state ch)
                                      (catch Exception e
                                        (log/log! {:level :warn :id ::connection-error :data {:error (ex-message e)}}))))
                         (recur)))))]
       (log/log! {:level :info :id ::listening :data {:socket sock-path}})
-      (if background? (do (future (loop!)) srv) (loop!)))))
+      (if background? (do (future (loop!)) {:server srv :queue queue}) (loop!)))))

@@ -63,6 +63,7 @@
    :var/doc          {:db/valueType :db.type/string :db/fulltext true}
    :var/source       {:db/valueType :db.type/string}
    :var/hash         {:db/valueType :db.type/string}
+   :var/body-hash    {:db/valueType :db.type/string}
    ;; type information per arity, EDN (design O11; clj-codegraph.sigs)
    :var/sig          {:db/valueType :db.type/string}
    ;; usages (one per reference site, inside one file version)

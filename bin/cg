@@ -3,7 +3,9 @@
 ;; Usage: cg <op> [name] [--ns NS] [--depth N] [--limit N] [--offset N] [--source]
 ;;           [--direction in|out] [--external] [--include-comments] [--snap ID]
 ;;        cg find <text> | cg q '<datalog>' [--inputs '<edn vector>']
-;;        cg index [--commit [REV]] | cg stats | cg snapshots | cg ping
+;;        cg index [--commit] [--rev REV] [--no-wait] | cg jobs | cg job ID
+;;        cg diff FROM-SNAP [TO-SNAP] [--effects]   (TO defaults to this worktree)
+;;        cg stats | cg snapshots | cg ping
 ;; Output is EDN. The snapshot defaults to the live worktree of the git repo you're in.
 (ns cg
   (:require [babashka.process :as p]
@@ -28,7 +30,7 @@
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (second args)) pos)
         (#{"--depth" "--limit" "--offset"} a)
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (parse-long (second args))) pos)
-        (#{"--source" "--external" "--include-comments" "--commit"} a)
+        (#{"--source" "--external" "--include-comments" "--commit" "--no-wait" "--effects"} a)
         (recur (next args) (assoc opts (keyword (subs a 2)) true) pos)
         :else (recur (next args) opts (conj pos a)))
       [opts pos])))
@@ -43,7 +45,13 @@
                :find (assoc base :text (str/join " " pos))
                :q (cond-> (assoc base :query nm) (:inputs opts) (assoc :inputs (edn/read-string (:inputs opts))))
                :index (cond-> {:kind (if (:commit opts) :commit :worktree)} (:rev opts) (assoc :rev (:rev opts)))
-               base)]
+               :job {:id nm}
+               :jobs (select-keys opts [:limit])
+               :diff (cond-> {:from nm :effects (boolean (:effects opts))}
+                       (second pos) (assoc :to (second pos))
+                       (:limit opts) (assoc :limit (:limit opts)))
+               base)
+        op (if (and (= :index op) (:no-wait opts)) :submit op)]
     (cond-> {:op op :args args :req-id (str (random-uuid)) :client "cg"}
       (:snap opts) (assoc :snap (:snap opts))
       (not (:snap opts)) (assoc :repo (repo-root)))))
@@ -61,11 +69,11 @@
     (edn/read-string (.readLine r))))
 
 (def known-ops #{"def" "source" "callers" "callees" "effects" "impact" "ns" "ns-deps" "find" "q"
-                 "index" "stats" "snapshots" "ping"})
+                 "index" "jobs" "job" "diff" "stats" "snapshots" "ping"})
 
 (let [[opts pos] (parse-args *command-line-args*)]
   (if (or (empty? pos) (not (known-ops (first pos))))
-    (do (println "usage: cg def|source|callers|callees|ns|ns-deps|find|q|index|stats|snapshots|ping ...") (System/exit 1))
+    (do (println "usage: cg def|source|callers|callees|effects|impact|ns|ns-deps|find|q|index|jobs|job|diff|stats|snapshots|ping ...") (System/exit 1))
     (let [resp (call (request pos opts))]
       (if (contains? resp :ok)
         (pp/pprint (:ok resp))

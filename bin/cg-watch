@@ -1,0 +1,125 @@
+#!/usr/bin/env bb
+;; cg-watch: keep a repo's worktree snapshot current (design §5, M4).
+;; A bb worker: it never opens the database; it submits index jobs to the daemon.
+;;
+;; Usage: cg-watch [REPO] [--interval MS] [--debounce MS] [--once]
+;;   REPO       a path inside the git repo (default: the current directory)
+;;   --interval how often to check file stats (default 200 ms)
+;;   --debounce quiet time after the last change before submitting (default 100 ms)
+;;   --once     submit one index job and exit
+;;
+;; How: polls mtime and size of the repo's Clojure source files (tracked and
+;; untracked, .gitignore respected, dot-directories skipped), and refreshes the
+;; file list itself every 2 s and whenever .git/HEAD or .git/index changes (a
+;; branch switch). macOS has no portable file-event API for bb without a pod or
+;; an extra tool, and polling a few hundred files costs a few ms.
+;; The daemon de-duplicates jobs per snapshot, so a burst (a branch switch)
+;; costs at most two index runs.
+(require '[babashka.fs :as fs]
+         '[babashka.process :as p]
+         '[clojure.edn :as edn]
+         '[clojure.string :as str])
+(import '[java.net UnixDomainSocketAddress]
+        '[java.nio.channels Channels SocketChannel])
+
+(def source-exts #{"clj" "cljc" "cljs" "bb"})
+
+(defn socket-path []
+  (or (System/getenv "CG_SOCKET") (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock")))
+
+(defn now [] (System/currentTimeMillis))
+
+(defn log [& xs]
+  (binding [*out* *err*]
+    (println (str (java.time.LocalTime/now)) (str/join " " xs))))
+
+(defn git [root & args]
+  (let [{:keys [exit out err]} (apply p/shell {:dir root :out :string :err :string :continue true} "git" args)]
+    (when-not (zero? exit) (throw (ex-info (str "git " (str/join " " args) ": " err) {})))
+    out))
+
+(defn source-path? [path]
+  (let [ext (some-> (re-find #"\.([^./]+)$" path) second)]
+    (and (contains? source-exts ext)
+         (not (some #(str/starts-with? % ".") (butlast (str/split path #"/")))))))
+
+(defn source-files [root]
+  (->> (str/split (git root "ls-files" "-z" "-co" "--exclude-standard") #"\u0000")
+       (remove str/blank?)
+       (filter source-path?)
+       vec))
+
+(defn stats
+  "{path [mtime size]} for the files that exist."
+  [root paths]
+  (into {} (keep (fn [p]
+                   (let [f (fs/file root p)]
+                     (when (.isFile f) [p [(.lastModified f) (.length f)]])))
+                 paths)))
+
+(defn git-marker
+  "Changes when HEAD moves or the index is rewritten (checkout, reset, merge)."
+  [root]
+  (let [g (fs/file root ".git")]
+    (when (.isDirectory g)
+      [(.lastModified (fs/file g "HEAD")) (.lastModified (fs/file g "index"))])))
+
+(defn call [req]
+  (with-open [ch (SocketChannel/open (UnixDomainSocketAddress/of ^String (socket-path)))]
+    (let [w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
+          r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
+      (.println w (pr-str (assoc req :req-id (str (random-uuid)) :client "cg-watch")))
+      (.flush w)
+      (edn/read-string (.readLine r)))))
+
+(defn submit! [root reason]
+  (try
+    (let [resp (call {:op :submit :repo root :args {:kind :worktree :writer "cg-watch"}})]
+      (if (contains? resp :ok)
+        (log "submitted" (subs (get-in resp [:ok :id]) 0 8)
+             (name (get-in resp [:ok :status]))
+             (if (get-in resp [:ok :rerun-requested]) "(rerun)" "") "-" reason)
+        (log "submit failed:" (:error resp))))
+    (catch Exception e
+      (log "daemon not reachable at" (socket-path) "-" (ex-message e)))))
+
+(defn parse-args [args]
+  (loop [args args opts {:interval 200 :debounce 100}]
+    (if-let [a (first args)]
+      (case a
+        "--interval" (recur (nnext args) (assoc opts :interval (parse-long (second args))))
+        "--debounce" (recur (nnext args) (assoc opts :debounce (parse-long (second args))))
+        "--once" (recur (next args) (assoc opts :once true))
+        (recur (next args) (assoc opts :repo a)))
+      opts)))
+
+(defn watch! [root {:keys [interval debounce]}]
+  (log "watching" root "every" interval "ms; daemon" (socket-path))
+  (submit! root "start")
+  (loop [files (source-files root)
+         snap (stats root files)
+         marker (git-marker root)
+         listed-at (now)
+         dirty-since nil
+         changed #{}]
+    (Thread/sleep (long interval))
+    (let [marker' (git-marker root)
+          relist? (or (not= marker marker') (> (- (now) listed-at) 2000))
+          files' (if relist? (source-files root) files)
+          snap' (stats root files')
+          diff (into (set (filter #(not= (get snap %) (get snap' %)) (keys snap')))
+                     (remove snap' (keys snap)))
+          changed' (into changed diff)
+          dirty' (cond (seq diff) (now) :else dirty-since)]
+      (if (and dirty' (>= (- (now) dirty') debounce))
+        (do (submit! root (str (count changed') " file(s): "
+                               (str/join ", " (take 3 (sort changed')))
+                               (when (> (count changed') 3) " …")))
+            (recur files' snap' marker' (if relist? (now) listed-at) nil #{}))
+        (recur files' snap' marker' (if relist? (now) listed-at) dirty' changed')))))
+
+(let [{:keys [repo once] :as opts} (parse-args *command-line-args*)
+      root (str/trim (git (or repo ".") "rev-parse" "--show-toplevel"))]
+  (if once
+    (submit! root "once")
+    (watch! root opts)))

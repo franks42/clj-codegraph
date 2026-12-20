@@ -44,6 +44,13 @@
        (not (:fixed-arities d))
        (not (:varargs-min-arity d))))
 
+(defn- body-hash
+  "Hash of a (defn name …) / (def name …) form with the name replaced by _, so a
+  renamed or moved var keeps it. nil for forms that don't define `nm` directly."
+  [form nm]
+  (when (and (seq? form) (symbol? (second form)) (= (name (second form)) (name nm)))
+    (an/sha256 (pr-str (list* (first form) '_ (drop 2 form))))))
+
 (defn normalize-file
   "One file version → {:fv {...} :nss [...] :nsdeps [...] :vars [...] :forms [...] :usages [...]}.
   blob is the git blob SHA; the file version key adds @path for ns-less files,
@@ -86,6 +93,8 @@
                       (:varargs-min-arity d) (assoc :var/varargs-min (:varargs-min-arity d))
                       (:doc d) (assoc :var/doc (:doc d))
                       src (assoc :var/source src)
+                      ;; the form with its name blanked: equal across a rename or move (design §6.5)
+                      (body-hash (:form top) (:name d)) (assoc :var/body-hash (body-hash (:form top) (:name d)))
                       sig (assoc :var/sig (pr-str sig))
                       (:test d) (assoc :var/test? true)
                       ;; ^{:effects #{…}} declares the var's local effects (design §7.4)
