@@ -31,6 +31,9 @@
         (is (= [:pure :deterministic] (:views (entry ctx "fx.core/uses-call")))))
       (testing "interop: static nondet call, pure String/Math calls"
         (is (= #{:nondet} (effs ctx "fx.core/interop"))))
+      (testing "read-only view: only state/clock reads (design O10)"
+        (is (some #{:read-only} (:views (entry ctx "fx.core/interop"))))
+        (is (not (some #{:read-only} (:views (entry ctx "fx.core/deref-atom")))) "it also writes"))
       (testing ":unknown/param rules"
         (is (contains? (effs ctx "fx.core/caller-of-param") :unknown/param) "rule 1: call position")
         (is (contains? (effs ctx "fx.core/passes-param") :unknown/param) "rule 3: passed to map")

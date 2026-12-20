@@ -216,8 +216,13 @@
 
 (defn unknown? [e] (= "unknown" (namespace e)))
 
+(def read-effects
+  "Effects that only observe the world: reading mutable state or the clock (design O10)."
+  #{:state/read :nondet})
+
 (defn views
-  "Derived views (design §7.2); queries over the effect set, not stored labels."
+  "Derived views (design §7.2, O10); queries over the effect set, not stored labels.
+  :read-only = only reads of state or the clock: safe to call, not deterministic."
   [effs]
   (let [ks (set effs)
         known (remove unknown? ks)
@@ -225,6 +230,7 @@
     (cond-> []
       (empty? ks) (conj :pure)
       (and (seq known) (empty? unk) (every? #{:io/log :io/console} known)) (conj :pure-modulo-logging)
+      (and (seq known) (empty? unk) (every? read-effects known)) (conj :read-only)
       (and (empty? unk) (not-any? #(or (= % :state/read) (= % :nondet) (str/starts-with? (str %) ":io/")) ks)) (conj :deterministic)
       (and (seq unk) (empty? known)) (conj :unknown)
       (seq known) (conj :impure))))

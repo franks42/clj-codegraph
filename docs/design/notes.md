@@ -361,6 +361,25 @@ signet's unknown-only share sits just under S4's 20%. Its top sources: JDK crypt
 
 `docs/design/s4-labeling.md`: 105 vars from the pinned commit snapshots: `signet.sign/verify-edn` (T6), all 21 vars of `bb-mcp-server.port-registry` (T8), plus 30 signet, 40 bb-mcp-server and 13 stroopwafel random non-test vars. Each entry: location, snapshot, var hash, inferred effects with why-chains, `- [ ] inferred is right`, `Label:`, `Notes:`, source. `bb tools/s4/sheet.clj score` computes false-pure rate, unknown-only share, per-effect agreement and the disagreement list (tested on a scratch copy).
 
+### Purity survey (added to the S4 sheet)
+
+After the `verify-edn` discussion (design O10) the sheet became a labeling *and* purity survey:
+
+- a shade per var: pure, pure modulo logging, **read-only** (only `:state/read`/`:nondet`), impure, unknown; `:read-only` is also a derived view in `cg effects`;
+- per non-pure var, "Purer by signature?" choices (pass time / randomness / state / config / resolved fns as values, replace a callback, split into pure core + convenience wrapper, not worth it), with the analysis's suggestion naming the *reader* var (where a split would go) and marking inherited effects;
+- a convenience-cost summary: per repo, shares of each shade and the reader vars that account for the most read-only vars;
+- `make` keeps labels, ticks and notes already in the sheet (tested); `score` adds shade shifts and purer-signature counts. The S4 unknown metric stays strict (only unknown effects).
+
+Convenience cost on the pinned snapshots (non-test, non-macro vars):
+
+| Repo          | Read-only | Top readers (read-only vars they account for)                                   |
+| ------------- | --------- | ------------------------------------------------------------------------------- |
+| stroopwafel   | 5 (7%)    | `stroopwafel.datalog/candidates` (5)                                            |
+| signet        | 26 (5%)   | `signet.vault/public-key`, `lookup`, `shared-meta` (3 each)                     |
+| bb-mcp-server | 211 (11%) | `mcp-http.session/get-session` (7), `http-core.util/current-time-ms` (6, clock) |
+
+Read-only code is spread thin: no single reader accounts for more than 7 vars, so purifying signatures would be many small changes rather than a few big wins.
+
 ### Known gaps
 
 - Constructor calls (`(FileOutputStream. f)`) aren't separable from type hints in clj-kondo's output, so they add no interop effect.

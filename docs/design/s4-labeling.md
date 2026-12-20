@@ -1,6 +1,6 @@
-# S4 effect labeling sheet
+# S4 effect labeling and purity survey
 
-**Status:** for Frank to label. Generated 2026-12-19 by `bb tools/s4/sheet.clj make` from the pinned commit snapshots. Score with `bb tools/s4/sheet.clj score`.
+**Status:** for Frank to label. Generated 2026-12-19 by `bb tools/s4/sheet.clj make` from the pinned commit snapshots (labels already in the sheet are kept on regeneration). Score with `bb tools/s4/sheet.clj score`.
 
 ## How to label
 
@@ -8,10 +8,91 @@ For each var, give its real effects (what calling it can do, directly or through
 
 - If the inferred set is right, tick `- [x] inferred is right` and move on.
 - Otherwise write the correct set as EDN after `Label:`, e.g. `Label: #{:io/fs :state/read}`; `#{}` means pure.
-- `Notes:` is optional (why, or what the analysis missed).
 - Vocabulary (design §7.2): `:io/fs`, `:io/net`, `:io/process`, `:io/console`, `:io/log`, `:state/write`, `:state/read`, `:state/define`, `:nondet`, `:concurrency`, `:eval`, `:unknown/java`, `:unknown/external`, `:unknown/param`, `:unknown/dispatch`.
 - Label from the code as it is at the snapshot. The hash pins each label to that version of the var.
 - Effects of a `def` initializer happen at load time; label a value def by what *referencing* it does (usually pure).
+
+## Shades of purity (design O10)
+
+Each var shows its inferred shade; your label determines its real one:
+
+1. **pure**: no effects; same arguments, same result.
+2. **pure modulo logging**: only logging or console output.
+3. **read-only**: only reads of mutable state or the clock (`:state/read`, `:nondet`); safe to call, but the result can change over time.
+4. **impure**: writes state, does I/O, starts processes, evaluates code.
+5. **unknown**: the analysis can't tell (unknown library, Java, handed-in functions), and nothing it does know already makes the var impure. (Broader than S4's "unknown only" metric, which counts vars whose effects are all unknown.)
+
+## Purer by signature?
+
+For each non-pure var the sheet asks whether a different signature would keep it purer: the caller passes in a *value* (the time, a store or db snapshot, config) instead of the function reading it. Passing a *function* instead (a clock or resolver callback) doesn't help: the function becomes higher-order (`:unknown/param`). The usual way to keep the convenience is two functions: a **pure core** that takes every input as a value, and a **convenience wrapper** that reads the defaults (clock, store, env) and calls the core. Callers who want purity call the core.
+
+Tick what would apply, or `not worth it here`. A `←` marks what the analysis suggests and names the *reader* (the var that actually reads the clock or state), because that's where a split would go; `inherited` means this var only gets the effect from a callee.
+
+## Convenience cost: how much purity the code gives up
+
+Computed over all non-test, non-macro vars of the pinned snapshots. "Read-only" vars are impure only because they read state or the clock; they would become pure if the reader took that input as a value.
+
+### stroopwafel (71 non-test vars)
+
+| Shade | Vars | Share |
+| ----- | ---- | ----- |
+| pure | 43 | 61% |
+| pure-modulo-logging | 0 | 0% |
+| read-only | 5 | 7% |
+| impure | 4 | 6% |
+| unknown | 19 | 27% |
+
+Read-only vars that would be pure if one reader took its input as a value (top readers):
+
+| Reader | Reads | Read-only vars it accounts for |
+| ------ | ----- | ------------------------------ |
+| `stroopwafel.datalog/candidates` | state | 5 |
+
+### signet (539 non-test vars)
+
+| Shade | Vars | Share |
+| ----- | ---- | ----- |
+| pure | 220 | 41% |
+| pure-modulo-logging | 0 | 0% |
+| read-only | 26 | 5% |
+| impure | 149 | 28% |
+| unknown | 144 | 27% |
+
+Read-only vars that would be pure if one reader took its input as a value (top readers):
+
+| Reader | Reads | Read-only vars it accounts for |
+| ------ | ----- | ------------------------------ |
+| `signet.vault/public-key` | state | 3 |
+| `signet.vault/lookup` | state | 3 |
+| `signet.vault/shared-meta` | state | 3 |
+| `signet.vault/session-entry?` | state | 2 |
+| `signet.vault/vault` | state | 2 |
+| `signet.key/lookup` | state | 1 |
+| `signet.vault/locked?*` | state | 1 |
+| `signet.key/registered-keys` | state | 1 |
+
+### bb-mcp-server (1947 non-test vars)
+
+| Shade | Vars | Share |
+| ----- | ---- | ----- |
+| pure | 665 | 34% |
+| pure-modulo-logging | 93 | 5% |
+| read-only | 211 | 11% |
+| impure | 910 | 47% |
+| unknown | 68 | 3% |
+
+Read-only vars that would be pure if one reader took its input as a value (top readers):
+
+| Reader | Reads | Read-only vars it accounts for |
+| ------ | ----- | ------------------------------ |
+| `mcp-http.session/get-session` | state | 7 |
+| `mcp-nrepl.state.connection/get-validated-browser-connections` | state | 6 |
+| `http-core.util/current-time-ms` | time | 6 |
+| `sente-browser.server/all-connections` | state | 5 |
+| `bb-mcp-server.modules.clojure-lsp.client/running?` | state | 5 |
+| `ai-orchestrator.registry/get-instance-info` | state | 4 |
+| `mcp-http.server/server-status` | state | 4 |
+| `bb-mcp-server.registry/get-tool` | state | 4 |
 
 ## Open questions
 
@@ -22,7 +103,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 1. signet.sign/verify-edn
 
 - Where: `src/signet/sign.cljc:178` · snapshot `commit:ec08f9f81535` · hash `1b229cec1821` · T6
-- Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` (impure)
+- Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` · shade **impure**
   - `:eval` ← signet.sign/verify-edn → signet.sign/verify → signet.sign/secp256k1-fn → clojure.core/requiring-resolve
   - `:nondet` ← signet.sign/verify-edn → java.lang.System/currentTimeMillis
   - `:state/read` ← signet.sign/verify-edn → signet.key/lookup → clojure.core/deref
@@ -30,6 +111,14 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/param` ← signet.sign/verify-edn → signet.sign/verify → local/expr/secp256k1-fn
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.sign/verify-edn` (`java.lang.System/currentTimeMillis`)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.key/lookup` (`clojure.core/deref`), inherited
+  - [ ] pass resolved fns/vars in instead of resolving them at runtime ← resolves at runtime in `signet.sign/secp256k1-fn` (`clojure.core/requiring-resolve`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.sign/verify` (`local/expr/secp256k1-fn`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -99,7 +188,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 2. bb-mcp-server.port-registry/!instance-info
 
 - Where: `src/bb_mcp_server/port_registry.clj:48` · snapshot `commit:638abc04eb6e` · hash `acf465a3b4c3` · T8
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -111,7 +200,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 3. bb-mcp-server.port-registry/!registry
 
 - Where: `src/bb_mcp_server/port_registry.clj:45` · snapshot `commit:638abc04eb6e` · hash `e3efe9140623` · T8
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -123,13 +212,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 4. bb-mcp-server.port-registry/check-nickname-available!
 
 - Where: `src/bb_mcp_server/port_registry.clj:228` · snapshot `commit:638abc04eb6e` · hash `ea79f2f666c8` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` (impure)
+- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/read-port-file → clojure.core/slurp
   - `:io/log` ← bb-mcp-server.port-registry/check-nickname-available! → taoensso.trove/log!
   - `:io/process` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/process-alive? → java.lang.ProcessHandle/of
   - `:unknown/java` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -163,10 +256,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 5. bb-mcp-server.port-registry/clear-registry!
 
 - Where: `src/bb_mcp_server/port_registry.clj:81` · snapshot `commit:638abc04eb6e` · hash `f57524526614` · T8
-- Inferred: `#{:state/write}` (deterministic, impure)
+- Inferred: `#{:state/write}` · shade **impure**
   - `:state/write` ← bb-mcp-server.port-registry/clear-registry! → clojure.core/reset!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -179,7 +276,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 6. bb-mcp-server.port-registry/default-nickname
 
 - Where: `src/bb_mcp_server/port_registry.clj:32` · snapshot `commit:638abc04eb6e` · hash `482da0277b23` · T8
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -193,11 +290,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 7. bb-mcp-server.port-registry/delete-port-file!
 
 - Where: `src/bb_mcp_server/port_registry.clj:156` · snapshot `commit:638abc04eb6e` · hash `497e2cedd8c5` · T8
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/delete-port-file! → ./exists
   - `:io/log` ← bb-mcp-server.port-registry/delete-port-file! → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -219,10 +320,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 8. bb-mcp-server.port-registry/ensure-ports-dir!
 
 - Where: `src/bb_mcp_server/port_registry.clj:107` · snapshot `commit:638abc04eb6e` · hash `dfee2c5cf01f` · T8
-- Inferred: `#{:io/fs}` (impure)
+- Inferred: `#{:io/fs}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/ensure-ports-dir! → ./mkdirs
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -237,11 +342,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 9. bb-mcp-server.port-registry/get-all-ports
 
 - Where: `src/bb_mcp_server/port_registry.clj:187` · snapshot `commit:638abc04eb6e` · hash `8defc0556e47` · T8
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/get-all-ports → bb-mcp-server.port-registry/read-port-file → clojure.core/slurp
   - `:io/log` ← bb-mcp-server.port-registry/get-all-ports → bb-mcp-server.port-registry/read-port-file → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -257,10 +366,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 10. bb-mcp-server.port-registry/get-instance-info
 
 - Where: `src/bb_mcp_server/port_registry.clj:98` · snapshot `commit:638abc04eb6e` · hash `9ca72b1ac26a` · T8
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← bb-mcp-server.port-registry/get-instance-info → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.port-registry/get-instance-info` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -273,11 +387,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 11. bb-mcp-server.port-registry/get-port
 
 - Where: `src/bb_mcp_server/port_registry.clj:174` · snapshot `commit:638abc04eb6e` · hash `e028d229cdf8` · T8
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/get-port → bb-mcp-server.port-registry/read-port-file → clojure.core/slurp
   - `:io/log` ← bb-mcp-server.port-registry/get-port → bb-mcp-server.port-registry/read-port-file → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -298,10 +416,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 12. bb-mcp-server.port-registry/get-registered-ports
 
 - Where: `src/bb_mcp_server/port_registry.clj:76` · snapshot `commit:638abc04eb6e` · hash `a70a845d7e0a` · T8
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← bb-mcp-server.port-registry/get-registered-ports → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.port-registry/get-registered-ports` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -314,13 +437,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 13. bb-mcp-server.port-registry/list-instances
 
 - Where: `src/bb_mcp_server/port_registry.clj:258` · snapshot `commit:638abc04eb6e` · hash `d76c332de86c` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` (impure)
+- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/list-instances → ./listFiles
   - `:io/log` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/read-port-file → taoensso.trove/log!
   - `:io/process` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file! → bb-mcp-server.port-registry/process-alive? → java.lang.ProcessHandle/of
   - `:unknown/java` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file! → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -341,7 +468,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 14. bb-mcp-server.port-registry/port-file-path
 
 - Where: `src/bb_mcp_server/port_registry.clj:114` · snapshot `commit:638abc04eb6e` · hash `8e24fc11fc40` · T8
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -356,7 +483,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 15. bb-mcp-server.port-registry/ports-dir
 
 - Where: `src/bb_mcp_server/port_registry.clj:36` · snapshot `commit:638abc04eb6e` · hash `9097d30af6f3` · T8
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -370,11 +497,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 16. bb-mcp-server.port-registry/process-alive?
 
 - Where: `src/bb_mcp_server/port_registry.clj:199` · snapshot `commit:638abc04eb6e` · hash `18f97672ed0b` · T8
-- Inferred: `#{:io/process :unknown/java}` (impure)
+- Inferred: `#{:io/process :unknown/java}` · shade **impure**
   - `:io/process` ← bb-mcp-server.port-registry/process-alive? → java.lang.ProcessHandle/of
   - `:unknown/java` ← bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -392,11 +523,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 17. bb-mcp-server.port-registry/read-port-file
 
 - Where: `src/bb_mcp_server/port_registry.clj:140` · snapshot `commit:638abc04eb6e` · hash `aa7c700656bf` · T8
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/read-port-file → clojure.core/slurp
   - `:io/log` ← bb-mcp-server.port-registry/read-port-file → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -420,11 +555,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 18. bb-mcp-server.port-registry/register-port!
 
 - Where: `src/bb_mcp_server/port_registry.clj:54` · snapshot `commit:638abc04eb6e` · hash `2f6153db8561` · T8
-- Inferred: `#{:io/log :state/write}` (impure)
+- Inferred: `#{:io/log :state/write}` · shade **impure**
   - `:io/log` ← bb-mcp-server.port-registry/register-port! → taoensso.trove/log!
   - `:state/write` ← bb-mcp-server.port-registry/register-port! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -445,11 +584,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 19. bb-mcp-server.port-registry/set-instance-info!
 
 - Where: `src/bb_mcp_server/port_registry.clj:90` · snapshot `commit:638abc04eb6e` · hash `81bf1417dacc` · T8
-- Inferred: `#{:io/process :state/write}` (impure)
+- Inferred: `#{:io/process :state/write}` · shade **impure**
   - `:io/process` ← bb-mcp-server.port-registry/set-instance-info! → java.lang.ProcessHandle/current
   - `:state/write` ← bb-mcp-server.port-registry/set-instance-info! → clojure.core/reset!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -465,11 +608,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 20. bb-mcp-server.port-registry/unregister-port!
 
 - Where: `src/bb_mcp_server/port_registry.clj:67` · snapshot `commit:638abc04eb6e` · hash `1b7a4de921e4` · T8
-- Inferred: `#{:io/log :state/write}` (impure)
+- Inferred: `#{:io/log :state/write}` · shade **impure**
   - `:io/log` ← bb-mcp-server.port-registry/unregister-port! → taoensso.trove/log!
   - `:state/write` ← bb-mcp-server.port-registry/unregister-port! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -486,13 +633,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 21. bb-mcp-server.port-registry/validate-port-file!
 
 - Where: `src/bb_mcp_server/port_registry.clj:209` · snapshot `commit:638abc04eb6e` · hash `3545dd964d5b` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` (impure)
+- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
   - `:io/fs` ← bb-mcp-server.port-registry/validate-port-file! → bb-mcp-server.port-registry/delete-port-file! → ./exists
   - `:io/log` ← bb-mcp-server.port-registry/validate-port-file! → taoensso.trove/log!
   - `:io/process` ← bb-mcp-server.port-registry/validate-port-file! → bb-mcp-server.port-registry/process-alive? → java.lang.ProcessHandle/of
   - `:unknown/java` ← bb-mcp-server.port-registry/validate-port-file! → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -519,13 +670,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 22. bb-mcp-server.port-registry/write-port-file!
 
 - Where: `src/bb_mcp_server/port_registry.clj:119` · snapshot `commit:638abc04eb6e` · hash `07b835d450b9` · T8
-- Inferred: `#{:io/fs :io/log :nondet :state/read}` (impure)
+- Inferred: `#{:io/fs :io/log :nondet :state/read}` · shade **impure**
   - `:nondet` ← bb-mcp-server.port-registry/write-port-file! → java.time.Instant/now
   - `:io/fs` ← bb-mcp-server.port-registry/write-port-file! → clojure.core/spit
   - `:io/log` ← bb-mcp-server.port-registry/write-port-file! → taoensso.trove/log!
   - `:state/read` ← bb-mcp-server.port-registry/write-port-file! → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `bb-mcp-server.port-registry/write-port-file!` (`java.time.Instant/now`)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.port-registry/write-port-file!` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -554,12 +711,18 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 23. signet.vault/hmac
 
 - Where: `src/signet/vault.cljc:853` · snapshot `commit:ec08f9f81535` · hash `5b3131beba9a`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
   - `:state/read` ← signet.vault/hmac → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
   - `:unknown/java` ← signet.vault/hmac → signet.vault/run-op → signet.vault/with-read → ./acquire
   - `:unknown/param` ← signet.vault/hmac → signet.vault/run-op → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/run-op` (`local/f`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -574,7 +737,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 24. signet.vault/public-key-record
 
 - Where: `src/signet/vault.cljc:212` · snapshot `commit:ec08f9f81535` · hash `7327a90d77d2`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -596,7 +759,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 25. signet.ssh/bytes->str
 
 - Where: `src/signet/ssh.clj:54` · snapshot `commit:ec08f9f81535` · hash `737d79186174`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -610,12 +773,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 26. build/install
 
 - Where: `build.clj:60` · snapshot `commit:ec08f9f81535` · hash `0a1c5a62370e`
-- Inferred: `#{:io/console :state/read :unknown/external}` (impure)
+- Inferred: `#{:io/console :state/read :unknown/external}` · shade **impure**
   - `:io/console` ← build/install → clojure.core/println
   - `:state/read` ← build/install → clojure.core/deref
   - `:unknown/external` ← build/install → clojure.tools.build.api/install
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `build/install` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -636,10 +804,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 27. signet.vault/lending-provider
 
 - Where: `src/signet/vault.cljc:106` · snapshot `commit:ec08f9f81535` · hash `c9ae7680deb8`
-- Inferred: `#{:unknown/param}` (unknown)
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← signet.vault/lending-provider → local/adopt!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/lending-provider` (`local/adopt!`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -709,7 +882,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 28. signet.vault.file/lock-options
 
 - Where: `src/signet/vault/file.clj:520` · snapshot `commit:ec08f9f81535` · hash `63bea961327e`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -733,7 +906,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 29. signet.impl.sodium/split-bytes
 
 - Where: `src/signet/impl/sodium.clj:161` · snapshot `commit:ec08f9f81535` · hash `e79673b0755a`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -754,10 +927,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 30. signet.vault/-generate-secret!
 
 - Where: `src/signet/vault.cljc:72` · snapshot `commit:ec08f9f81535` · hash `7f7a8b09be49`
-- Inferred: `#{:unknown/param}` (unknown)
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← signet.vault/-generate-secret! → local/generate-secret!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-generate-secret!` (`local/generate-secret!`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -767,10 +945,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 31. signet.impl.sodium/chacha20-poly1305-decrypt
 
 - Where: `src/signet/impl/sodium.clj:155` · snapshot `commit:ec08f9f81535` · hash `9542116f2653`
-- Inferred: `#{:unknown/external}` (unknown)
+- Inferred: `#{:unknown/external}` · shade **unknown**
   - `:unknown/external` ← signet.impl.sodium/chacha20-poly1305-decrypt → nacljc.core/chacha20-poly1305-decrypt
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -784,10 +966,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 32. signet.vault/vault
 
 - Where: `src/signet/vault.cljc:377` · snapshot `commit:ec08f9f81535` · hash `33d0a44c98fd`
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← signet.vault/vault → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/vault` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -802,7 +989,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 33. signet.session/map->EphemeralPublicKey
 
 - Where: `src/signet/session.cljc:325` · snapshot `commit:ec08f9f81535` · hash `f8b8fea4bf8d`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -814,7 +1001,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 34. signet.session/map->EphemeralKeyPair
 
 - Where: `src/signet/session.cljc:324` · snapshot `commit:ec08f9f81535` · hash `1a0cf94876db`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -826,13 +1013,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 35. signet.vault/unregister-vault!
 
 - Where: `src/signet/vault.cljc:362` · snapshot `commit:ec08f9f81535` · hash `062780ef533a`
-- Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` · shade **impure**
   - `:state/read` ← signet.vault/unregister-vault! → clojure.core/deref
   - `:state/write` ← signet.vault/unregister-vault! → clojure.core/swap!
   - `:unknown/java` ← signet.vault/unregister-vault! → signet.vault/with-write → ./acquire
   - `:unknown/param` ← signet.vault/unregister-vault! → signet.vault/with-write → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/unregister-vault!` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/with-write` (`local/f`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -850,7 +1043,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 36. signet.impl.jvm/group-order
 
 - Where: `src/signet/impl/jvm.clj:199` · snapshot `commit:ec08f9f81535` · hash `04946ffa2e36`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -864,7 +1057,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 37. signet.chain/verify
 
 - Where: `src/signet/chain.cljc:539` · snapshot `commit:ec08f9f81535` · hash `3732a1835b87`
-- Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` (impure)
+- Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` · shade **impure**
   - `:eval` ← signet.chain/verify → signet.chain/verify* → signet.sign/verify → signet.sign/secp256k1-fn → clojure.core/requiring-resolve
   - `:nondet` ← signet.chain/verify → signet.chain/verify* → signet.sign/verify-edn → java.lang.System/currentTimeMillis
   - `:state/read` ← signet.chain/verify → signet.chain/verify* → signet.sign/verify → signet.sign/secp256k1-fn → java.lang.System/getProperty
@@ -872,6 +1065,14 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/param` ← signet.chain/verify → signet.chain/verify* → signet.sign/verify → local/expr/secp256k1-fn
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.sign/verify-edn` (`java.lang.System/currentTimeMillis`), inherited
+  - [ ] pass config/env values in instead of reading them ← reads config/env in `signet.sign/secp256k1-fn` (`java.lang.System/getProperty`), inherited
+  - [ ] pass resolved fns/vars in instead of resolving them at runtime ← resolves at runtime in `signet.sign/secp256k1-fn` (`clojure.core/requiring-resolve`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.sign/verify` (`local/expr/secp256k1-fn`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -941,10 +1142,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 38. signet.impl.sodium/sha-256
 
 - Where: `src/signet/impl/sodium.clj:47` · snapshot `commit:ec08f9f81535` · hash `7babacd5ac69`
-- Inferred: `#{:unknown/external}` (unknown)
+- Inferred: `#{:unknown/external}` · shade **unknown**
   - `:unknown/external` ← signet.impl.sodium/sha-256 → nacljc.core/sha-256
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -958,7 +1163,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 39. signet.chain/open?
 
 - Where: `src/signet/chain.cljc:195` · snapshot `commit:ec08f9f81535` · hash `adbf3b807248`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -975,7 +1180,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 40. signet.vault.file/start-timer!
 
 - Where: `src/signet/vault/file.clj:496` · snapshot `commit:ec08f9f81535` · hash `330227ab4c0c`
-- Inferred: `#{:concurrency :io/process :nondet :state/read :state/write :unknown/external :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:concurrency :io/process :nondet :state/read :state/write :unknown/external :unknown/java :unknown/param}` · shade **impure**
   - `:concurrency` ← signet.vault.file/start-timer! → java.lang.Thread/sleep
   - `:nondet` ← signet.vault.file/start-timer! → signet.vault.file/now-ms → signet.vault.file/default-clock → java.lang.System/nanoTime
   - `:io/process` ← signet.vault.file/start-timer! → ./start
@@ -986,6 +1191,13 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/param` ← signet.vault.file/start-timer! → signet.vault.file/now-ms → local/expr/or
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.vault.file/default-clock` (`java.lang.System/nanoTime`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault.file/start-timer!` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault.file/now-ms` (`local/expr/or`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1017,7 +1229,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 41. signet.vault.file/symbol-value
 
 - Where: `src/signet/vault/file.clj:279` · snapshot `commit:ec08f9f81535` · hash `386a54719b92`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1038,7 +1250,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 42. signet.vault.file/nonce
 
 - Where: `src/signet/vault/file.clj:76` · snapshot `commit:ec08f9f81535` · hash `24fb48aceb36`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1056,11 +1268,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 43. signet.vault/blank?
 
 - Where: `src/signet/vault.cljc:1101` · snapshot `commit:ec08f9f81535` · hash `5a7d094a4bdf`
-- Inferred: `#{:state/read :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
   - `:state/read` ← signet.vault/blank? → clojure.core/deref
   - `:unknown/param` ← signet.vault/blank? → signet.vault/-kids → local/kids
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/blank?` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-kids` (`local/kids`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1076,12 +1294,18 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 44. signet.shared/commitment
 
 - Where: `src/signet/shared.clj:125` · snapshot `commit:ec08f9f81535` · hash `293c0ab3fa87`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
   - `:state/read` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
   - `:unknown/java` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → signet.vault/with-read → ./acquire
   - `:unknown/param` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/run-op` (`local/f`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1094,7 +1318,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 45. signet.vault.file/save!
 
 - Where: `src/signet/vault/file.clj:548` · snapshot `commit:ec08f9f81535` · hash `ed986fc98126`
-- Inferred: `#{:concurrency :state/read :state/write :unknown/external :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:concurrency :state/read :state/write :unknown/external :unknown/java :unknown/param}` · shade **impure**
   - `:concurrency` ← signet.vault.file/save! → clojure.core/locking
   - `:state/read` ← signet.vault.file/save! → signet.vault.file/unlocked-state → clojure.core/deref
   - `:state/write` ← signet.vault.file/save! → signet.vault.file/write-file! → clojure.core/swap!
@@ -1103,6 +1327,12 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/param` ← signet.vault.file/save! → signet.vault.file/write-file! → signet.vault.file/save-key → signet.vault/internal-handle → signet.vault/internal-op → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault.file/unlocked-state` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/internal-op` (`local/f`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1122,7 +1352,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 46. signet.impl.jvm/split-bytes
 
 - Where: `src/signet/impl/jvm.clj:430` · snapshot `commit:ec08f9f81535` · hash `e79673b0755a`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1143,7 +1373,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 47. signet.impl.jvm-secp256k1/detect-sig-format
 
 - Where: `src/signet/impl/jvm_secp256k1.clj:115` · snapshot `commit:ec08f9f81535` · hash `e5c4f6303ca2`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1169,12 +1399,18 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 48. signet.vault/sign
 
 - Where: `src/signet/vault.cljc:828` · snapshot `commit:ec08f9f81535` · hash `536a5ede6d45`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
   - `:state/read` ← signet.vault/sign → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
   - `:unknown/java` ← signet.vault/sign → signet.vault/run-op → signet.vault/with-read → ./acquire
   - `:unknown/param` ← signet.vault/sign → signet.vault/-alg → local/alg
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-alg` (`local/alg`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1193,7 +1429,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 49. signet.key/->Secp256k1KeyPair
 
 - Where: `src/signet/key.cljc:64` · snapshot `commit:ec08f9f81535` · hash `22246ea748eb`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1205,13 +1441,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 50. signet.password/derive!
 
 - Where: `src/signet/password.clj:60` · snapshot `commit:ec08f9f81535` · hash `95dafc9397e6`
-- Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` · shade **impure**
   - `:state/read` ← signet.password/derive! → signet.vault/promote! → signet.vault/destroy-temp! → signet.vault/vault → clojure.core/deref
   - `:state/write` ← signet.password/derive! → signet.vault/promote! → clojure.core/swap!
   - `:unknown/java` ← signet.password/derive! → signet.vault/argon2id! → signet.vault/run-op → signet.vault/with-read → ./acquire
   - `:unknown/param` ← signet.password/derive! → signet.vault/promote! → signet.vault/-move! → local/move!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/vault` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-move!` (`local/move!`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1229,10 +1471,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 51. signet.impl.jvm/bigint->le-bytes
 
 - Where: `src/signet/impl/jvm.clj:155` · snapshot `commit:ec08f9f81535` · hash `01ab6d352933`
-- Inferred: `#{:unknown/java}` (unknown)
+- Inferred: `#{:unknown/java}` · shade **unknown**
   - `:unknown/java` ← signet.impl.jvm/bigint->le-bytes → java.lang.System/arraycopy
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1262,10 +1508,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 52. signet.impl.jvm/ed25519-verify
 
 - Where: `src/signet/impl/jvm.clj:89` · snapshot `commit:ec08f9f81535` · hash `fad6dc99b8a8`
-- Inferred: `#{:unknown/java}` (unknown)
+- Inferred: `#{:unknown/java}` · shade **unknown**
   - `:unknown/java` ← signet.impl.jvm/ed25519-verify → ./generatePublic
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1300,7 +1550,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 53. mcp-http.session/cleanup-expired-sessions!
 
 - Where: `modules/mcp-http/src/mcp_http/session.clj:229` · snapshot `commit:638abc04eb6e` · hash `a5c1f441d796`
-- Inferred: `#{:io/log :nondet :state/read :state/write :unknown/external}` (impure)
+- Inferred: `#{:io/log :nondet :state/read :state/write :unknown/external}` · shade **impure**
   - `:nondet` ← mcp-http.session/cleanup-expired-sessions! → mcp-http.session/expired? → http-core.util/current-time-ms → java.lang.System/currentTimeMillis
   - `:io/log` ← mcp-http.session/cleanup-expired-sessions! → taoensso.trove/log!
   - `:state/read` ← mcp-http.session/cleanup-expired-sessions! → clojure.core/deref
@@ -1308,6 +1558,12 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/external` ← mcp-http.session/cleanup-expired-sessions! → mcp-http.session/destroy-session! → org.httpkit.server/close
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `http-core.util/current-time-ms` (`java.lang.System/currentTimeMillis`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `mcp-http.session/cleanup-expired-sessions!` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1337,7 +1593,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 54. calculate.engine/enhance-error-message
 
 - Where: `modules/calculate/src/calculate/engine.clj:1229` · snapshot `commit:638abc04eb6e` · hash `1c4ecf6355e2`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1409,12 +1665,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 55. bb-mcp-server.protocol.router/register-handler!
 
 - Where: `src/bb_mcp_server/protocol/router.clj:11` · snapshot `commit:638abc04eb6e` · hash `9df13b23bdfa`
-- Inferred: `#{:io/log :state/read :state/write}` (impure)
+- Inferred: `#{:io/log :state/read :state/write}` · shade **impure**
   - `:io/log` ← bb-mcp-server.protocol.router/register-handler! → taoensso.trove/log!
   - `:state/read` ← bb-mcp-server.protocol.router/register-handler! → clojure.core/deref
   - `:state/write` ← bb-mcp-server.protocol.router/register-handler! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.protocol.router/register-handler!` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1441,13 +1702,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 56. mcp-nrepl.state.results/deliver-error!
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/state/results.clj:90` · snapshot `commit:638abc04eb6e` · hash `72d945ed98e9`
-- Inferred: `#{:concurrency :state/read :state/write :unknown/param}` (impure)
+- Inferred: `#{:concurrency :state/read :state/write :unknown/param}` · shade **impure**
   - `:concurrency` ← mcp-nrepl.state.results/deliver-error! → clojure.core/deliver
   - `:state/read` ← mcp-nrepl.state.results/deliver-error! → clojure.core/deref
   - `:state/write` ← mcp-nrepl.state.results/deliver-error! → clojure.core/swap!
   - `:unknown/param` ← mcp-nrepl.state.results/deliver-error! → local/message-id
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `mcp-nrepl.state.results/deliver-error!` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `mcp-nrepl.state.results/deliver-error!` (`local/message-id`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1471,7 +1738,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 57. mcp-nrepl.state.watchers/start-connection-watchers!
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/state/watchers.clj:357` · snapshot `commit:638abc04eb6e` · hash `8394da45e2b0`
-- Inferred: `#{:concurrency :eval :io/log :io/net :io/process :nondet :state/read :state/write :unknown/java :unknown/param}` (impure)
+- Inferred: `#{:concurrency :eval :io/log :io/net :io/process :nondet :state/read :state/write :unknown/java :unknown/param}` · shade **impure**
   - `:concurrency` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → ./start
   - `:io/net` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → bencode.core/read-bencode
   - `:nondet` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → mcp-nrepl.state.watchers/process-nrepl-response! → java.lang.System/currentTimeMillis
@@ -1484,6 +1751,13 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:eval` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → mcp-nrepl.client.messaging/convert-bencode-response → mcp-nrepl.client.messaging/bytes-to-string → java.lang.Class/forName
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `mcp-nrepl.state.watchers/process-nrepl-response!` (`java.lang.System/currentTimeMillis`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `mcp-nrepl.state.watchers/start-receive-watcher!` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `mcp-nrepl.client.messaging/merge-responses` (`local/field-key`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1500,7 +1774,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 58. bb-mcp-server.registry/Transport
 
 - Where: `src/bb_mcp_server/registry.clj:59` · snapshot `commit:638abc04eb6e` · hash `5ea0b0405bc9`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1514,7 +1788,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 59. streamable-http.util/json-rpc-error
 
 - Where: `modules/streamable-http/src/streamable_http/util.clj:16` · snapshot `commit:638abc04eb6e` · hash `a42ad76cbbef`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1526,7 +1800,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 60. http-core.core/module
 
 - Where: `modules/http-core/src/http_core/core.clj:51` · snapshot `commit:638abc04eb6e` · hash `f59b92b18a1b`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1542,10 +1816,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 61. bb-mcp-server.protocol.errors/format-error-data
 
 - Where: `src/bb_mcp_server/protocol/errors.clj:219` · snapshot `commit:638abc04eb6e` · hash `3c82ca6fde8d`
-- Inferred: `#{:unknown/java}` (unknown)
+- Inferred: `#{:unknown/java}` · shade **unknown**
   - `:unknown/java` ← bb-mcp-server.protocol.errors/format-error-data → bb-mcp-server.protocol.errors/simplify-stack-trace → ./getStackTrace
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1575,7 +1853,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 62. code-browser.core/!rescan-locks
 
 - Where: `modules/code-browser-v2/src/code_browser/core.clj:43` · snapshot `commit:638abc04eb6e` · hash `d51d77635d2c`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1591,7 +1869,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 63. mcp-nrepl.client.socket-connection/connect
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/client/socket_connection.clj:8` · snapshot `commit:638abc04eb6e` · hash `82c7a9c4644a`
-- Inferred: `#{:io/log :nondet :state/write :unknown/external :unknown/java}` (impure)
+- Inferred: `#{:io/log :nondet :state/write :unknown/external :unknown/java}` · shade **impure**
   - `:nondet` ← mcp-nrepl.client.socket-connection/connect → java.lang.System/currentTimeMillis
   - `:io/log` ← mcp-nrepl.client.socket-connection/connect → taoensso.trove/log!
   - `:state/write` ← mcp-nrepl.client.socket-connection/connect → mcp-nrepl.state.connection/register-connection! → clojure.core/swap!
@@ -1599,6 +1877,11 @@ For each var, give its real effects (what calling it can do, directly or through
   - `:unknown/java` ← mcp-nrepl.client.socket-connection/connect → ./getOutputStream
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `mcp-nrepl.client.socket-connection/connect` (`java.lang.System/currentTimeMillis`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1628,10 +1911,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 64. clojure-lsp-cli/resolve-server
 
 - Where: `scripts/clojure_lsp_cli.clj:93` · snapshot `commit:638abc04eb6e` · hash `dc99d1d035c2`
-- Inferred: `#{:io/fs}` (impure)
+- Inferred: `#{:io/fs}` · shade **impure**
   - `:io/fs` ← clojure-lsp-cli/resolve-server → bb-mcp-server.mcp-client/find-any-ports → clojure.core/slurp
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1653,10 +1940,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 65. message-bus.teams/get-team
 
 - Where: `modules/message-bus/src/message_bus/teams.clj:76` · snapshot `commit:638abc04eb6e` · hash `23c17cb2fda0`
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← message-bus.teams/get-team → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `message-bus.teams/get-team` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1675,10 +1967,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 66. bb-mcp-server.registry/list-tools-for-module
 
 - Where: `src/bb_mcp_server/registry.clj:429` · snapshot `commit:638abc04eb6e` · hash `91786a3f91a9`
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← bb-mcp-server.registry/list-tools-for-module → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.registry/list-tools-for-module` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1700,11 +1997,16 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 67. claude-subprocess.process/process-alive?
 
 - Where: `modules/claude-subprocess-provider/src/claude_subprocess/process.clj:39` · snapshot `commit:638abc04eb6e` · hash `236755f27ba5`
-- Inferred: `#{:io/process :state/read}` (impure)
+- Inferred: `#{:io/process :state/read}` · shade **impure**
   - `:io/process` ← claude-subprocess.process/process-alive? → ./isAlive
   - `:state/read` ← claude-subprocess.process/process-alive? → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `claude-subprocess.process/process-alive?` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1718,10 +2020,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 68. mcp-nrepl.state.results/ensure-connection-result-queue!
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/state/results.clj:24` · snapshot `commit:638abc04eb6e` · hash `7754e51d10c6`
-- Inferred: `#{:state/write}` (deterministic, impure)
+- Inferred: `#{:state/write}` · shade **impure**
   - `:state/write` ← mcp-nrepl.state.results/ensure-connection-result-queue! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1743,12 +2049,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 69. rest-api.core/create-rest-router
 
 - Where: `modules/rest-api/src/rest_api/core.clj:29` · snapshot `commit:638abc04eb6e` · hash `1f52685c78cb`
-- Inferred: `#{:io/fs :io/log :unknown/param}` (impure)
+- Inferred: `#{:io/fs :io/log :unknown/param}` · shade **impure**
   - `:io/fs` ← rest-api.core/create-rest-router → rest-api.handlers/create-rest-router → rest-api.handlers/handle-call-module-tool → rest-api.handlers/parse-json-body → clojure.core/slurp
   - `:io/log` ← rest-api.core/create-rest-router → rest-api.handlers/create-rest-router → rest-api.handlers/handle-openapi → taoensso.trove/log!
   - `:unknown/param` ← rest-api.core/create-rest-router → rest-api.handlers/create-rest-router → rest-api.handlers/handle-openapi → local/list-tools-fn
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `rest-api.handlers/handle-openapi` (`local/list-tools-fn`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1761,12 +2072,16 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 70. bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message!
 
 - Where: `modules/clojure-lsp/src/bb_mcp_server/modules/clojure_lsp/jsonrpc.clj:20` · snapshot `commit:638abc04eb6e` · hash `60760dc9b1f6`
-- Inferred: `#{:io/console :io/fs :io/log}` (impure)
+- Inferred: `#{:io/console :io/fs :io/log}` · shade **impure**
   - `:io/console` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./readLine
   - `:io/fs` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./read
   - `:io/log` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1818,11 +2133,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 71. datalevin-pod.core/get-schema
 
 - Where: `modules/datalevin-pod/src/datalevin_pod/core.clj:170` · snapshot `commit:638abc04eb6e` · hash `6a4536e7da4b`
-- Inferred: `#{:state/read :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
   - `:state/read` ← datalevin-pod.core/get-schema → clojure.core/deref
   - `:unknown/param` ← datalevin-pod.core/get-schema → local/schema-fn
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `datalevin-pod.core/get-schema` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `datalevin-pod.core/get-schema` (`local/schema-fn`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1836,11 +2157,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 72. script.scripts.statechart-validate/print-result
 
 - Where: `scripts/statechart_validate.clj:60` · snapshot `commit:638abc04eb6e` · hash `d2a8100b545d`
-- Inferred: `#{:io/console :io/process}` (impure)
+- Inferred: `#{:io/console :io/process}` · shade **impure**
   - `:io/console` ← script.scripts.statechart-validate/print-result → clojure.core/println
   - `:io/process` ← script.scripts.statechart-validate/print-result → java.lang.System/exit
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1884,7 +2209,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 73. code-browser.sources.directory/clojure-file?
 
 - Where: `modules/code-browser-v2/src/code_browser/sources/directory.clj:58` · snapshot `commit:638abc04eb6e` · hash `8cc6eeef3988`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1900,10 +2225,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 74. clojure-lsp-cli/output-value
 
 - Where: `scripts/clojure_lsp_cli.clj:86` · snapshot `commit:638abc04eb6e` · hash `8db97913ffd3`
-- Inferred: `#{:io/console}` (pure-modulo-logging, impure)
+- Inferred: `#{:io/console}` · shade **pure-modulo-logging**
   - `:io/console` ← clojure-lsp-cli/output-value → clojure.pprint/pprint
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1918,11 +2247,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 75. nrepl-proxy-server.server/delete-port-file!
 
 - Where: `modules/nrepl-proxy-server/src/nrepl_proxy_server/server.clj:39` · snapshot `commit:638abc04eb6e` · hash `4d0d36e6b25e`
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← nrepl-proxy-server.server/delete-port-file! → ./delete
   - `:io/log` ← nrepl-proxy-server.server/delete-port-file! → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1940,10 +2273,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 76. claude-manager.registry/get-instance
 
 - Where: `modules/claude-manager/src/claude_manager/registry.clj:62` · snapshot `commit:638abc04eb6e` · hash `6ce464cd97db`
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← claude-manager.registry/get-instance → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `claude-manager.registry/get-instance` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1959,7 +2297,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 77. script.scripts.test-pod-concurrency/conn
 
 - Where: `scripts/test_pod_concurrency.clj:34` · snapshot `commit:638abc04eb6e` · hash `7a3ce1a51436`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -1971,11 +2309,16 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 78. code-browser.sources.runtime/runtime-info
 
 - Where: `modules/code-browser-v2/src/code_browser/sources/runtime.clj:64` · snapshot `commit:638abc04eb6e` · hash `e411c39e36e7`
-- Inferred: `#{:io/log :unknown/param}` (impure)
+- Inferred: `#{:io/log :unknown/param}` · shade **impure**
   - `:io/log` ← code-browser.sources.runtime/runtime-info → taoensso.trove/log!
   - `:unknown/param` ← code-browser.sources.runtime/runtime-info → local/eval-fn
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `code-browser.sources.runtime/runtime-info` (`local/eval-fn`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -1997,11 +2340,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 79. expert-registry.curriculum/load-curriculum-file
 
 - Where: `modules/expert-registry/src/expert_registry/curriculum.clj:54` · snapshot `commit:638abc04eb6e` · hash `04a44397633d`
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← expert-registry.curriculum/load-curriculum-file → clojure.core/slurp
   - `:io/log` ← expert-registry.curriculum/load-curriculum-file → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2032,7 +2379,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 80. mcp-nrepl.tools.nrepl-introspect-ns/format-error-response
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/tools/nrepl_introspect_ns.clj:28` · snapshot `commit:638abc04eb6e` · hash `98371c312825`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2054,10 +2401,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 81. bb-mcp-server.mcp-client/create-session!
 
 - Where: `src/bb_mcp_server/mcp_client.clj:83` · snapshot `commit:638abc04eb6e` · hash `415f6eedc9d2`
-- Inferred: `#{:io/net}` (impure)
+- Inferred: `#{:io/net}` · shade **impure**
   - `:io/net` ← bb-mcp-server.mcp-client/create-session! → babashka.http-client/post
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2081,13 +2432,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 82. calculate.core/stop
 
 - Where: `modules/calculate/src/calculate/core.clj:124` · snapshot `commit:638abc04eb6e` · hash `488d220290b8`
-- Inferred: `#{:io/log :state/read :state/write :unknown/param}` (impure)
+- Inferred: `#{:io/log :state/read :state/write :unknown/param}` · shade **impure**
   - `:io/log` ← calculate.core/stop → taoensso.trove/log!
   - `:state/read` ← calculate.core/stop → bb-mcp-server.registry/unregister! → clojure.core/deref
   - `:state/write` ← calculate.core/stop → bb-mcp-server.registry/unregister! → clojure.core/swap!
   - `:unknown/param` ← calculate.core/stop → bb-mcp-server.registry/unregister! → bb-mcp-server.registry/notify-list-changed! → local/callback
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `bb-mcp-server.registry/unregister!` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `bb-mcp-server.registry/notify-list-changed!` (`local/callback`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2104,7 +2461,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 83. bb-mcp-server.modules.clojure-lsp.core/clj-status-tool
 
 - Where: `modules/clojure-lsp/src/bb_mcp_server/modules/clojure_lsp/core.clj:321` · snapshot `commit:638abc04eb6e` · hash `39159f904015`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2127,7 +2484,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 84. mcp-nrepl.state.local-nrepl-server/format-connection
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/state/local_nrepl_server.clj:141` · snapshot `commit:638abc04eb6e` · hash `7a1c5462526f`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2142,13 +2499,19 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 85. sente-browser.bootstrap/stop!
 
 - Where: `modules/sente-browser/src/sente_browser/bootstrap.clj:736` · snapshot `commit:638abc04eb6e` · hash `751ef9acfacb`
-- Inferred: `#{:io/log :state/read :state/write :unknown/param}` (impure)
+- Inferred: `#{:io/log :state/read :state/write :unknown/param}` · shade **impure**
   - `:io/log` ← sente-browser.bootstrap/stop! → taoensso.trove/log!
   - `:state/read` ← sente-browser.bootstrap/stop! → clojure.core/deref
   - `:state/write` ← sente-browser.bootstrap/stop! → clojure.core/reset!
   - `:unknown/param` ← sente-browser.bootstrap/stop! → local/server
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `sente-browser.bootstrap/stop!` (`clojure.core/deref`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `sente-browser.bootstrap/stop!` (`local/server`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2169,10 +2532,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 86. mcp-nrepl.client.connection/read-connection-file
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/client/connection.clj:43` · snapshot `commit:638abc04eb6e` · hash `dd1909b6b5d4`
-- Inferred: `#{:io/fs}` (impure)
+- Inferred: `#{:io/fs}` · shade **impure**
   - `:io/fs` ← mcp-nrepl.client.connection/read-connection-file → clojure.core/slurp
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2190,12 +2557,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 87. mcp-nrepl.client.socket-connection/cleanup-closed-connections
 
 - Where: `modules/mcp-nrepl/src/mcp_nrepl/client/socket_connection.clj:66` · snapshot `commit:638abc04eb6e` · hash `99b1fec3cf69`
-- Inferred: `#{:io/log :nondet :state/write}` (impure)
+- Inferred: `#{:io/log :nondet :state/write}` · shade **impure**
   - `:nondet` ← mcp-nrepl.client.socket-connection/cleanup-closed-connections → mcp-nrepl.state.connection/cleanup-old-connections! → java.lang.System/currentTimeMillis
   - `:io/log` ← mcp-nrepl.client.socket-connection/cleanup-closed-connections → mcp-nrepl.state.connection/cleanup-old-connections! → taoensso.trove/log!
   - `:state/write` ← mcp-nrepl.client.socket-connection/cleanup-closed-connections → mcp-nrepl.state.connection/cleanup-old-connections! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `mcp-nrepl.state.connection/cleanup-old-connections!` (`java.lang.System/currentTimeMillis`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2208,11 +2580,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 88. code-browser.sync/select-namespace!
 
 - Where: `modules/code-browser-v2/src/code_browser/sync.clj:117` · snapshot `commit:638abc04eb6e` · hash `4726de6c5bbc`
-- Inferred: `#{:io/log :state/write}` (impure)
+- Inferred: `#{:io/log :state/write}` · shade **impure**
   - `:io/log` ← code-browser.sync/select-namespace! → taoensso.trove/log!
   - `:state/write` ← code-browser.sync/select-namespace! → clojure.core/swap!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2245,10 +2621,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 89. script.scripts.statechart-validate/print-issues
 
 - Where: `scripts/statechart_validate.clj:51` · snapshot `commit:638abc04eb6e` · hash `f2101c5694bf`
-- Inferred: `#{:io/console}` (pure-modulo-logging, impure)
+- Inferred: `#{:io/console}` · shade **pure-modulo-logging**
   - `:io/console` ← script.scripts.statechart-validate/print-issues → clojure.core/println
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2265,11 +2645,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 90. sente-browser.code-browser/fetch-file-content
 
 - Where: `modules/sente-browser/src/sente_browser/code_browser.clj:1325` · snapshot `commit:638abc04eb6e` · hash `002630d4949e`
-- Inferred: `#{:io/fs :io/log}` (impure)
+- Inferred: `#{:io/fs :io/log}` · shade **impure**
   - `:io/fs` ← sente-browser.code-browser/fetch-file-content → clojure.core/slurp
   - `:io/log` ← sente-browser.code-browser/fetch-file-content → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2293,7 +2677,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 91. rest-api.docs/module-toc-html
 
 - Where: `modules/rest-api/src/rest_api/docs.clj:92` · snapshot `commit:638abc04eb6e` · hash `229277bd128d`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2314,10 +2698,14 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 92. bb-mcp-server.main/parse-args
 
 - Where: `src/bb_mcp_server/main.clj:28` · snapshot `commit:638abc04eb6e` · hash `d522da90bea0`
-- Inferred: `#{:io/console}` (pure-modulo-logging, impure)
+- Inferred: `#{:io/console}` · shade **pure-modulo-logging**
   - `:io/console` ← bb-mcp-server.main/parse-args → clojure.core/println
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2372,7 +2760,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 93. stroopwafel.core/check-arity
 
 - Where: `src/stroopwafel/core.clj:120` · snapshot `commit:4d432fbb843b` · hash `2daa5570c4a8`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2400,7 +2788,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 94. stroopwafel.datalog/value=
 
 - Where: `src/stroopwafel/datalog.clj:14` · snapshot `commit:4d432fbb843b` · hash `86a0e3946b0d`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2421,10 +2809,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 95. stroopwafel.datalog/eval-expr
 
 - Where: `src/stroopwafel/datalog.clj:307` · snapshot `commit:4d432fbb843b` · hash `812963ec56a5`
-- Inferred: `#{:unknown/param}` (unknown)
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← stroopwafel.datalog/eval-expr → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/eval-expr` (`local/f`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2461,11 +2854,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 96. stroopwafel.core/evaluate
 
 - Where: `src/stroopwafel/core.clj:13` · snapshot `commit:4d432fbb843b` · hash `740625886e52`
-- Inferred: `#{:state/read :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
   - `:state/read` ← stroopwafel.core/evaluate → stroopwafel.datalog/eval-token → stroopwafel.datalog/eval-token* → stroopwafel.datalog/run-policies → stroopwafel.datalog/eval-policy → stroopwafel.datalog/query-matches → stroopwafel.datalog/eval-body → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
   - `:unknown/param` ← stroopwafel.core/evaluate → stroopwafel.datalog/check-keys → local/allowed
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/check-keys` (`local/allowed`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2535,11 +2934,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 97. build/clean
 
 - Where: `build.clj:26` · snapshot `commit:ec08f9f81535` · hash `8c80e9bfe53b`
-- Inferred: `#{:io/console :unknown/external}` (impure)
+- Inferred: `#{:io/console :unknown/external}` · shade **impure**
   - `:io/console` ← build/clean → clojure.core/println
   - `:unknown/external` ← build/clean → clojure.tools.build.api/delete
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2552,7 +2955,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 98. stroopwafel.datalog/arity-mismatches
 
 - Where: `src/stroopwafel/datalog.clj:950` · snapshot `commit:4d432fbb843b` · hash `68073c72eb09`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2615,10 +3018,15 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 99. stroopwafel.datalog/block-states
 
 - Where: `src/stroopwafel/datalog.clj:478` · snapshot `commit:4d432fbb843b` · hash `6bc317357438`
-- Inferred: `#{:state/read}` (impure)
+- Inferred: `#{:state/read}` · shade **read-only**
   - `:state/read` ← stroopwafel.datalog/block-states → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2651,7 +3059,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 100. stroopwafel.datalog/visible?
 
 - Where: `src/stroopwafel/datalog.clj:110` · snapshot `commit:4d432fbb843b` · hash `cf307d90b9d6`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2669,7 +3077,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 101. stroopwafel.datalog/variable?
 
 - Where: `src/stroopwafel/datalog.clj:6` · snapshot `commit:4d432fbb843b` · hash `70e3914732ed`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2687,12 +3095,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 102. build/install
 
 - Where: `build.clj:60` · snapshot `commit:ec08f9f81535` · hash `0a1c5a62370e`
-- Inferred: `#{:io/console :state/read :unknown/external}` (impure)
+- Inferred: `#{:io/console :state/read :unknown/external}` · shade **impure**
   - `:io/console` ← build/install → clojure.core/println
   - `:state/read` ← build/install → clojure.core/deref
   - `:unknown/external` ← build/install → clojure.tools.build.api/install
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `build/install` (`clojure.core/deref`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2713,11 +3126,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 103. stroopwafel.datalog/derive-round
 
 - Where: `src/stroopwafel/datalog.clj:503` · snapshot `commit:4d432fbb843b` · hash `661247ba0290`
-- Inferred: `#{:state/read :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
   - `:state/read` ← stroopwafel.datalog/derive-round → stroopwafel.datalog/block-states → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
   - `:unknown/param` ← stroopwafel.datalog/derive-round → local/fact
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/derive-round` (`local/fact`)
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -2776,7 +3195,7 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 104. stroopwafel.datalog/adds-origin?
 
 - Where: `src/stroopwafel/datalog.clj:62` · snapshot `commit:4d432fbb843b` · hash `4f9ee33502b5`
-- Inferred: `#{}` (pure, deterministic)
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
 - Notes: 
@@ -2792,11 +3211,17 @@ For each var, give its real effects (what calling it can do, directly or through
 ### 105. stroopwafel.datalog/fire-rule
 
 - Where: `src/stroopwafel/datalog.clj:403` · snapshot `commit:4d432fbb843b` · hash `ea288afea467`
-- Inferred: `#{:state/read :unknown/param}` (impure)
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
   - `:state/read` ← stroopwafel.datalog/fire-rule → stroopwafel.datalog/eval-body → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
   - `:unknown/param` ← stroopwafel.datalog/fire-rule → stroopwafel.datalog/fire-states → stroopwafel.datalog/eval-let → stroopwafel.datalog/eval-expr → local/f
 - [ ] inferred is right
 - Label: 
+- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/eval-expr` (`local/f`), inherited
+  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
+  - [ ] not worth it here
+  - [ ] other: 
 - Notes: 
 
 ```clojure
