@@ -176,7 +176,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :unknown/dispatch :unknown/param}` · medium · Open multimethod whose unseen defmethod implementations log via taoensso.trove and invoke the caller-supplied eval-fn parameter.
 - swe: `#{:io/log :unknown/dispatch :unknown/param}` · medium · defmulti dispatch on runtime-type to an unseen method; methods call the eval-fn parameter (remote code evaluation) and may log via trove
 - qwen (observer): `#{:unknown/dispatch :unknown/param}` · medium · a multimethod whose implementations are not shown (the method bodies call the caller-supplied eval-fn); dispatch alone only calls its pure dispatch function
-- Decision:
+- Decision: `#{:io/log :unknown/dispatch :unknown/param}` (all three methods log and call the caller's eval-fn; the multimethod is open)
 
 ### sente-browser.bootstrap/stop! (majority)
 
