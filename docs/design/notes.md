@@ -499,7 +499,7 @@ Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolve
 - Query timeouts cancel the future, but a Datalevin query already running isn't interrupted.
 - The hand-off's "per-file re-index (retract by file …)" wording predates design v0.6: file versions are immutable, and a change is a new file version plus a CAS update of the worktree snapshot.
 
-## M5 MCP adapter, explore, at, fact cards (2026-12-20, in progress)
+## M5 MCP adapter, explore, at, fact cards (2026-12-20, done: report back)
 
 ### MCP adapter
 
@@ -532,6 +532,19 @@ Ranking, tuned on signet and bb-mcp-server queries (each step fixed a bad result
 4. vars under `test/` only when the query mentions tests.
 
 Live: about 1.5 s for 8 vars with cards. Known limits: prefix matching only (no stemming of irregular forms: "written" misses `write-port-file!`), no semantic search, ranking constants tuned on a handful of queries; the A/B will tell whether it's good enough.
+
+### Agent guidance (front doors B1, B2)
+
+- `agent/claude-md-snippet.md`: a `CLAUDE.md` section for projects with the MCP server (arm B2).
+- `agent/skills/codegraph/SKILL.md`: the same guidance for the `cg` CLI through Bash (arm B1). Every example in it was run against signet.
+- Both name the anti-patterns (grep for definitions or callers, rebuilding call chains file by file, re-verifying answers with grep), per SpannerCG lesson 4. Neither is installed anywhere yet; M6 sets up the arms.
+
+### Acceptance run (2026-12-20)
+
+Headless Claude Code in signet, no snippet or skill installed, allowed `explore`, `at`, `def`, `effects`, `callers`. 8 turns, $0.41, both answers correct (how `verify-edn` picks the key; the var at `vault.cljc:857` and its effects). Observations for M6:
+- It didn't pick `explore`, despite the "start here" description: it went for `source`, `callees`, `at`, `effects`, then `def` when two weren't allowed. Whether the snippet or skill changes that is S6's question.
+- For `hmac` it read `:state/read` + `:unknown/param` as "writes nothing, matching the docstring". That's wrong: the auto-lock hook can write the file and clear the vault. An agent over-reads a missing effect even when told unknown ≠ absent; the keyword-slot follow-up (closed-world callbacks) matters for agents, not just for S4 numbers.
+- Output sizes: `def` with card 1.5–2 KB; `explore` capped by its line budget (default 400); `impact` caps its test list.
 
 ## Prior art (2026-12-19)
 
