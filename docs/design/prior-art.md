@@ -189,10 +189,12 @@ Its README reports 25–100× faster analysis through a persistent nREPL connect
 - Add arm A2 "A + clojure-lsp CLI" to the A/B's front-door phase, as the cheapest existing alternative?
 - For M4b, start from clojure-lsp's classpath discovery and `dump` output instead of building our own?
 - ~~tree-sitter: agree to leave it out of stage 1, with rewrite-clj as the tool for any later source edits?~~ Decided, see Decisions.
-- Add an `at` operation (path:line → enclosing var version and form), from the tree-sitter fork's s-expression navigation, in M5?
-- Runtime facts from a REPL (clj-surveyor's approach) as a later-stage fact source with provenance `:runtime`?
+- ~~Add an `at` operation (path:line → enclosing var version and form), from the tree-sitter fork's s-expression navigation, in M5?~~ Yes, see Decisions.
+- ~~Runtime facts from a REPL (clj-surveyor's approach) as a later-stage fact source with provenance `:runtime`?~~ Yes, see Decisions.
 - Their headline numbers have no published task list or success rates. Should our A/B report include a SpannerCG-style headline (token and tool-call reduction) next to the success-checked results, so the two can be compared?
 
 ## Decisions
 
 - 2026-12-19: no tree-sitter in stage 1; rewrite-clj for any later source edits. Why: tree-sitter for Clojure is syntactic only (mcp-nrepl-joyride and mcp-server-tree-sitter-clj, 2025), and clj-kondo already gives resolved semantics.
+- 2026-12-19: add an `at` operation in M5: path and line (optionally column) → the enclosing var version and top-level form, with spans. Why: structural navigation for edits and staleness checks, from data already stored (tree-sitter fork's s-expression navigation).
+- 2026-12-19: facts observed in a REPL become a later-stage fact source (provenance `:runtime`, pinned to the var hash like annotations). Why: the REPL resolves what static analysis can't, such as registry contents for `:unknown/param` and actual argument and return types (clj-surveyor, O11).

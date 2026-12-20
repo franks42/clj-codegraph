@@ -343,6 +343,7 @@ All outputs are compact EDN or JSON with hard size limits. They report counts ("
 | `find` | text | name and docstring search (substring or full-text) |
 | `unused` | ns prefix | vars with no usages (excluding entry points and tests) |
 | `q` | Datalog query | escape hatch, read-only |
+| `at` | path, line (optional column) | enclosing var version and top-level form, with spans (added 2026-12-19, M5; see prior-art.md) |
 
 Name resolution must accept what agents actually type: an unqualified name inside a namespace context, an alias-qualified name (`str/join`), or a full FQN.
 
@@ -384,6 +385,8 @@ Proposed targets. **These are exactly what should be revisited in review.**
 
 - **Stage 2: form-level edits, written through to files.** Agents replace or insert whole top-level forms by FQN. The proposed namespace is loaded in a fresh SCI context (and optionally tests are run). On success, the form is written back into the file with rewrite-clj (formatting and comments kept) and the change is recorded with per-form history. Files stay the source of truth.
 - **Stage 3: database as source of truth, files exported.** This happens only if stage 2 shows a clear, measured win that is blocked by the file round-trip. The most likely case is small local models, where checked, atomic form transactions make up for a sloppier editor.
+
+- **Runtime facts from a REPL (decided 2026-12-19).** A later stage imports what a running REPL observes as another fact source, with provenance `:runtime` and pinned to the var hash like annotations. Examples: which functions a registry holds (resolving `:unknown/param`), actual argument and return types (O11), and vars created at runtime. The model is `franks42/clj-surveyor`; see `prior-art.md`.
 
 Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var versions keyed by file version + FQN + `:lang` with a source hash (§6, §6.5), verbatim `:var/source` with spans, ordered top-level forms, and per-file provenance.
 
