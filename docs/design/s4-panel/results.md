@@ -95,7 +95,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :state/write :unknown/java}` · medium · Consumes characters from the caller's BufferedReader (mutating the reader and reading from its unknown underlying stream) and logs parse errors via taoensso.trove.
 - swe: `#{:io/fs :io/log}` · medium · reads headers and body from the given BufferedReader (stream I/O) and trove/log! on JSON parse failure
 - qwen (observer): `#{:io/log :unknown/java}` · medium · blocking reads from the passed BufferedReader stream (its underlying transport is unknown); logs via trove on a JSON parse error
-- Decision:
+- Decision: `#{:io/log :state/read :state/write :unknown/java}` (consumes and advances the caller's reader; what's behind it is up to the caller; logs parse errors)
 
 ### bb-mcp-server.port-registry/set-instance-info! (majority)
 

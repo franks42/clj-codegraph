@@ -72,9 +72,9 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 | Shade | Vars | Share |
 | ----- | ---- | ----- |
 | pure | 665 | 34% |
-| pure-modulo-logging | 93 | 5% |
+| pure-modulo-logging | 90 | 5% |
 | read-only | 218 | 11% |
-| impure | 902 | 46% |
+| impure | 905 | 46% |
 | unknown | 69 | 4% |
 
 Read-only vars that would be pure if one reader took its input as a value (top readers):
@@ -2072,10 +2072,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 70. bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message!
 
 - Where: `modules/clojure-lsp/src/bb_mcp_server/modules/clojure_lsp/jsonrpc.clj:20` · snapshot `commit:638abc04eb6e` · hash `60760dc9b1f6`
-- Inferred: `#{:io/console :io/fs :io/log}` · shade **impure**
-  - `:io/console` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./readLine
-  - `:io/fs` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./read
+- Inferred: `#{:io/log :state/read :state/write :unknown/java}` · shade **impure**
   - `:io/log` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → taoensso.trove/log!
+  - `:state/read` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./read
+  - `:state/write` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./read
+  - `:unknown/java` ← bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! → ./read
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)

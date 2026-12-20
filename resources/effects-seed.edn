@@ -104,10 +104,12 @@
    style foreground background append toAttributedString isEmpty split replace matches format getCause
    getData toEpochMilli plusMillis getKey getValue keySet values size
    acquire release tryAcquire availablePermits}
+ ;; Reader methods (S4, 2026-12-20): read/readLine consume and advance a caller-owned reader;
+ ;; what's behind it (file, pipe, socket, string) is unknown. clojure.core/read-line stays :io/console.
  :method-effects
  {exists #{:io/fs} delete #{:io/fs} listFiles #{:io/fs} mkdirs #{:io/fs} isFile #{:io/fs} isDirectory #{:io/fs}
   getAbsolutePath #{:state/read} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
   start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:nondet} pid #{:nondet}
   destroy #{:io/process} destroyForcibly #{:io/process} exec #{:io/process} directory #{:io/process}
   await #{:concurrency} countDown #{:concurrency} addShutdownHook #{:state/write} flush #{:io/console}
-  write #{:io/fs} close #{:io/fs} read #{:io/fs} readLine #{:io/console} println #{:io/console}}}
+  write #{:io/fs} close #{:io/fs} read #{:state/read :state/write :unknown/java} readLine #{:state/read :state/write :unknown/java} println #{:io/console}}}
