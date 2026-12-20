@@ -105,9 +105,14 @@
     (let [{:keys [mcp path-prefix]} (setup-arm! arm clone)
           mcp-file (str out-dir "/mcp.json")
           _ (spit mcp-file (json/generate-string {"mcpServers" mcp}))
-          ;; the codegraph arms get their worktree indexed before the clock starts
-          _ (when (str/starts-with? arm "B")
-              (sh! {:dir clone} "bb" (str root "/bin/cg") "index"))
+          ;; every tool starts set up, as in daily use: codegraph's worktree indexed,
+          ;; clojure-lsp's cache built; both before the clock, both recorded
+          setup-t0 (System/currentTimeMillis)
+          _ (cond
+              (str/starts-with? arm "B") (sh! {:dir clone} "bb" (str root "/bin/cg") "index")
+              (= "A2" arm) (p/shell {:dir clone :out :string :err :string :continue true}
+                                    "clojure-lsp" "diagnostics" "--raw"))
+          setup-ms (- (System/currentTimeMillis) setup-t0)
           allowed (cond-> ["Bash" "Read" "Grep" "Glob" "Edit" "Write" "Skill" "TodoWrite"]
                     (seq mcp) (conj "mcp__codegraph"))
           cmd [claude-bin "-p" prompt
@@ -127,7 +132,7 @@
           wall (- (System/currentTimeMillis) t0)
           lines (str/split-lines (:out r))
           summary (merge {:run-id run-id :task task-id :arm arm :n n :repo repo :commit commit
-                          :model model :wall-ms wall :exit (:exit r) :clone clone}
+                          :model model :wall-ms wall :setup-ms setup-ms :exit (:exit r) :clone clone}
                          (summarize lines))]
       (spit (str out-dir "/transcript.jsonl") (:out r))
       (when (seq (:err r)) (spit (str out-dir "/stderr.txt") (:err r)))

@@ -561,6 +561,17 @@ Two bugs caught in the first run: the command was passed to `p/shell` as one lis
 
 Not measured yet: the fixed per-turn context cost of each door (§ "Keeping the B arms comparable"). B3 can't see effects: they're computed on request, not stored, so `q` can't reach them.
 
+### Setup times and checkers (2026-12-20)
+
+- Both kinds of tool start set up, before the clock, and the time is recorded as `:setup-ms`: codegraph's worktree index (B arms; about 0.2 s in a fresh clone, because the daemon already holds these file versions; the one-time cold index is 1.3–6.4 s per repo, M1) and clojure-lsp's cache (A2; about 2 s). clojure-lsp's per-query cost with a warm cache (1.7–3 s) stays in A2's numbers: it's inherent to the CLI.
+- `tools/ab/check.clj`: success per run against ground truth no arm's tool produces: clj-kondo run directly on an export of the pinned commit (`~/.clj-codegraph/ab/gt/`), the S4 panel labels (T8), the repo's tests (T12). A small model (Haiku, structured output, about $0.001) turns the free-text answer into a list; the comparison is code.
+  - T3: 19 functions (18 plus the `-raw-shared-secret` multimethod, defmethod bodies attributed to the nearest defmethod).
+  - T4: 40 call sites of `verify-edn` with an arity; the ripple list isn't checked automatically.
+  - T8: 16 public `port-registry` functions; unsafe = the panel label has `io/fs`, `io/process`, `io/net`, `state/write` or `state/define` (4 safe, 12 unsafe; `process-alive?` counts as safe, by D2). At most one misclassification.
+  - T11: 54 entry points (-main vars keyed by file, scripts under `scripts/`), 25 can reach `System/exit` through functions; `System/exit` sites attributed to their enclosing var by position (clj-kondo gives interop no owner); ns-less scripts' vars keyed by file so they don't merge.
+  - T12: the retry test namespace passes, a new test mentions `max-elapsed-ms`, clj-kondo has no errors on the two files, nothing outside them changed. The repo's own `test-many-retries` backs off up to 60 s per attempt (about 30 min) and is left out of the check; agents that run the full namespace will hit it.
+- `tools/ab/batch.clj phase1 [--parallel 3]`: task × arm × run in a fixed shuffled order, skipping runs already recorded, checking each as it finishes.
+
 ### Dry run: T3 in every arm (claude-opus-5-5, 1 run each)
 
 Ground truth: clj-kondo run directly on an export of the pinned commit: 31 usages in 18 functions plus the `-raw-shared-secret` multimethod (5 methods) = 19.
