@@ -113,6 +113,7 @@
        "2. Save the model's reply **verbatim** as `responses/<model>/<batch name>.jsonl`, e.g. `responses/gemini/batch-01.jsonl`. Code fences or stray text around the JSON lines are fine; the merge script strips them.\n"
        "3. Use the most capable model each service offers, with default settings. If a reply is cut off, ask once for \"the remaining lines\" and append them to the same file.\n"
        "4. When all files are in, run `bb tools/s4/panel.clj merge`. It writes `consensus.edn` and `results.md`; `results.md` lists the functions for Frank to decide.\n\n"
+       "**Or, one file per model:** send `all.md` (all " (reduce + (map (comp count :fqns) batches)) " functions, about 85k tokens) in one fresh conversation instead of the batches, and save the reply as `responses/<model>/all.jsonl`. It needs a model with a large context (Gemini, current ChatGPT; check Qwen's limit). Long prompts can get less careful answers, so check that the reply has one line per function; ask for \"the remaining lines\" if it stops early. Use either the batches or `all.md` for a given model, not both: if both are there, the batch answers win.\n\n"
        "Model names are directory names: any other model works too (`responses/<name>/…`).\n\n"
        "## Batches\n\n"
        "| File | Functions |\n| ---- | --------- |\n"
@@ -125,29 +126,32 @@
         snap-of (fn [prefix] (or (first (filter #(str/starts-with? % prefix) ids))
                                  (throw (ex-info (str "snapshot not indexed in the daemon: " prefix) {}))))
         prompt (slurp prompt-file)
+        ctxs (mapv (fn [v]
+                     (binding [*out* *err*] (print ".") (flush))
+                     (context-for (snap-of (:snap-prefix v)) (:fqn v)))
+                   vars)
+        doc (fn [vs cs]
+              (str prompt "\n## Functions\n"
+                   (apply str (map-indexed (fn [i [v c]] (render-var (inc i) (:fqn v) c)) (map vector vs cs)))
+                   "\n---\n\nReply with the JSON Lines now: " (count vs) " objects, one per function, in the order above.\n"))
         batches (vec (map-indexed
-                      (fn [bi vs]
-                        (let [file (format "batch-%02d.md" (inc bi))]
-                          {:file file
-                           :fqns (mapv :fqn vs)
-                           :text (str prompt "\n## Functions\n"
-                                      (apply str (map-indexed
-                                                  (fn [i v]
-                                                    (binding [*out* *err*] (print ".") (flush))
-                                                    (render-var (inc i) (:fqn v) (context-for (snap-of (:snap-prefix v)) (:fqn v))))
-                                                  vs))
-                                      "\n---\n\nReply with the JSON Lines now: " (count vs) " objects, one per function, in the order above.\n")}))
-                      (partition-all batch-size vars)))]
+                      (fn [bi [vs cs]]
+                        {:file (format "batch-%02d.md" (inc bi))
+                         :fqns (mapv :fqn vs)
+                         :text (doc vs cs)})
+                      (map vector (partition-all batch-size vars) (partition-all batch-size ctxs))))
+        all {:file "all.md" :fqns (mapv :fqn vars) :text (doc vars ctxs)}]
     (io/make-parents (io/file out-dir "x"))
-    (doseq [{:keys [file text]} batches] (spit (io/file out-dir file) text))
+    (doseq [{:keys [file text]} (conj batches all)] (spit (io/file out-dir file) text))
     (spit (io/file out-dir "manifest.edn")
           (with-out-str (pp/pprint {:sheet sheet :generated (str (java.time.Instant/now))
-                                    :batches (mapv #(dissoc % :text) batches)})))
+                                    :batches (mapv #(dissoc % :text) batches)
+                                    :all (dissoc all :text)})))
     (spit (io/file out-dir "README.md") (readme batches))
     (doseq [m ["gemini" "chatgpt" "qwen"]] (io/make-parents (io/file out-dir "responses" m ".keep")) (spit (io/file out-dir "responses" m ".keep") ""))
     (binding [*out* *err*] (println))
     (println "wrote" (count batches) "batches with" (count vars) "functions to" out-dir)
-    (doseq [{:keys [file text]} batches]
+    (doseq [{:keys [file text]} (conj batches all)]
       (println " " file (count (str/split-lines text)) "lines," (quot (count text) 4) "tokens approx."))))
 
 ;;; ---------------------------------------------------------------- merge
