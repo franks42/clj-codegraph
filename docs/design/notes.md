@@ -412,7 +412,8 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
-- clojure-lsp CLI `references` on an exported signet: 3.8 s cold, 1.0 s warm. It writes `.lsp/.cache` into the project, so it was run on a copy.
+- clojure-lsp CLI `references` on an exported signet: 3.8 s cold, 1.0 s warm.
+- Seed gap found via the state and async catalog in `mcp-server-tree-sitter-clj`: 7 effectful `clojure.core` functions were missing and counted as pure, and 6 more turned up nearby, for 12 in `clojure.core` and 1 in `clojure.pprint`. They're added to the seed. Only use in the test repos: one `with-redefs` in a signet test helper. It writes `.lsp/.cache` into the project, so it was run on a copy.
 
 ## Open questions
 

@@ -1,4 +1,4 @@
-# Prior art: SpannerCG, clojure-lsp, tree-sitter and clj-codegraph
+# Prior art: SpannerCG, clojure-lsp, tree-sitter, clj-surveyor and clj-codegraph
 
 Status: draft for Frank's review, 2026-12-19. Requirement (Frank): compare with Google's Spanner code graph, clojure-lsp and tree-sitter (used for Clojure before), and learn from their feature sets.
 
@@ -125,6 +125,34 @@ It also analyzes the project's dependencies from the classpath, so references in
 - Hand-written queries, borrowed from nvim-treesitter's `highlights.scm` (a list starting with `defn`, `ns` and so on), gave pattern matches with known false positives: macros, redefinitions, a `defn` in a quoted list.
 - Conclusion then: tree-sitter for quick syntactic patterns, clojure-lsp for semantics; don't replicate LSP features.
 
+**The Clojure layer we added: `franks42/mcp-server-tree-sitter-clj`** (Aug 2025, a fork of `wrale/mcp-server-tree-sitter`, 10 commits ahead). It made the results more useful for Clojure in three ways:
+- **Nine Clojure query templates** (`language/templates/clojure.py`): functions (`defn`, `defn-`, `fn`), namespaces, imports (`require`, `import`), macros, protocols and types, and more. `get_symbols` and the template tools then worked for Clojure.
+- **A Clojure analyzer** (`clojure_analyzer.py`, about 3,400 lines of Python over tree-sitter nodes, partly regex on node text):
+  - functions with arities and docstrings; namespaces and their dependencies, including transitive trees;
+  - macros, threading forms, protocols and types with their methods;
+  - destructuring patterns and their complexity;
+  - core.async patterns (go blocks, channel operations);
+  - **atom, ref, agent, var, volatile and transient operations, classified as mutating or not**;
+  - call tracing per function with simple call-graph metrics;
+  - an idiom summary (threading, nil handling, collection and control-flow idioms).
+- **S-expression navigation:** the s-expression at a position, its matching paren, and moving to parent, child or sibling forms, with context and suggestions for that form. This is the structural editing aid an agent needs and text tools lack.
+
+It was validated on the mcp-nrepl-joyride codebase: a 79,427-character file parsed instantly, all 16 `tool-*` functions were found, and queries ran under 50 ms.
+
+**What this means for clj-codegraph:**
+- The fork reached for semantics the grammar doesn't have: which call mutates state, which namespace depends on which. clj-kondo gives us those resolved (aliases, macros via `lint-as`, reader conditionals), where the fork matched names. Its regex detectors can't tell `swap!` from a local named `swap!`, or see through an alias.
+- **Its state and async catalog is a useful cross-check for our effect seed table.** Our seed didn't list 7 functions from its catalog, so they fell through to "clojure.core is pure": `await`, `agent-error`, `restart-agent`, `set-error-handler!`, `set-error-mode!`, `with-redefs`, and `await-for` (in its async patterns). Checking the entries near them turned up 6 more. The full list, 12 in `clojure.core` and 1 in `clojure.pprint`:
+  - `await`, `await-for`
+  - `with-redefs`, `with-redefs-fn`
+  - `set-error-handler!`, `set-error-mode!`, `restart-agent`, `agent-error`
+  - `set-validator!`, `var-set`, `push-thread-bindings`, `pop-thread-bindings`
+  - `cl-format`
+
+  None is used in the three test repos except one `with-redefs` in a signet test helper, so adding them doesn't bias the S4 labels. They're added to `resources/effects-seed.edn`.
+- **S-expression navigation maps to a cheap operation for us:** "what's at path:line?" returns the enclosing var version and top-level form with spans, from data we already store. It's useful for staleness checks and edits. I've added it to the lessons list.
+- Idiom and complexity metrics: not a stage 1 goal.
+
+
 **What has changed since.**
 - SpannerCG is built entirely on tree-sitter, and has no Clojure support. Our design doc (§1) gives the reason: aliases, `defmethod`, protocols and var-defining macros all look like plain lists to a generic parser.
 - clj-codegraph chose clj-kondo (semantics) plus edamame (forms, spans, hashes), and S1 shows that works at 99%.
@@ -134,7 +162,23 @@ It also analyzes the project's dependencies from the classpath, so references in
 2. **Exact concrete syntax** (comments, whitespace, byte ranges) for structural edits in a later stage. For Clojure, rewrite-clj does this natively and is what clojure-lsp's refactorings use, so it's the better choice when edits come.
 3. **Mixed-language repos** (bb-mcp-server has 12 JS, HTML and CSS files next to about 300 Clojure files): outside stage 1's scope.
 
-**Recommendation:** no tree-sitter in stage 1. Revisit only if parse errors in live worktrees turn out to matter (M4 will show that); use rewrite-clj, not tree-sitter, for any later source edits.
+**Recommendation** (agreed with Frank 2026-12-19): no tree-sitter in stage 1. Revisit only if parse errors in live worktrees turn out to matter (M4 will show that); use rewrite-clj, not tree-sitter, for any later source edits.
+
+## clj-surveyor
+
+`franks42/clj-surveyor` (Oct 2025) analyzes a Clojure codebase as a dependency graph, built in a running REPL over nREPL, with clj-kondo and a Datascript store. Features:
+- dependencies and dependents in both directions;
+- cascade impact of a change;
+- refactoring metrics;
+- stale (unused) functions;
+- architectural roles: hub, bridge, leaf.
+
+Its README reports 25–100× faster analysis through a persistent nREPL connection than starting fresh each time.
+
+**What this means for clj-codegraph:**
+- It's the closest ancestor: graph, impact and unused, in a Datalog store, built on clj-kondo. clj-codegraph adds versions (snapshots, var versions), effects, types, concurrent writers, and an always-on daemon in place of a per-session REPL.
+- **Runtime as a source.** clj-surveyor reads the live REPL. That's the missing piece named in O11 and in §7.3's runtime note: the REPL can resolve what static analysis can't. That covers which function a registry key holds (`:unknown/param`), the actual types of arguments and returns, and dynamically created vars. A later stage could import REPL observations as another fact source, with provenance `:runtime`, pinned to the var hash like annotations.
+- **Hub, bridge and leaf roles** come cheaply from our caller and callee counts. They could go into `def` or `ns` output to help agents rank what matters.
 
 ## Open questions
 
@@ -144,9 +188,11 @@ It also analyzes the project's dependencies from the classpath, so references in
   - Later: 6 (synthesizers), 9 (natural-language search), 10 (M4b already).
 - Add arm A2 "A + clojure-lsp CLI" to the A/B's front-door phase, as the cheapest existing alternative?
 - For M4b, start from clojure-lsp's classpath discovery and `dump` output instead of building our own?
-- tree-sitter: agree to leave it out of stage 1, with rewrite-clj as the tool for any later source edits?
+- ~~tree-sitter: agree to leave it out of stage 1, with rewrite-clj as the tool for any later source edits?~~ Decided, see Decisions.
+- Add an `at` operation (path:line → enclosing var version and form), from the tree-sitter fork's s-expression navigation, in M5?
+- Runtime facts from a REPL (clj-surveyor's approach) as a later-stage fact source with provenance `:runtime`?
 - Their headline numbers have no published task list or success rates. Should our A/B report include a SpannerCG-style headline (token and tool-call reduction) next to the success-checked results, so the two can be compared?
 
 ## Decisions
 
-- (none yet)
+- 2026-12-19: no tree-sitter in stage 1; rewrite-clj for any later source edits. Why: tree-sitter for Clojure is syntactic only (mcp-nrepl-joyride and mcp-server-tree-sitter-clj, 2025), and clj-kondo already gives resolved semantics.

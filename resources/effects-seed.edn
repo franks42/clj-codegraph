@@ -11,6 +11,15 @@
   clojure.core/alter #{:state/write} clojure.core/ref-set #{:state/write} clojure.core/commute #{:state/write}
   clojure.core/send #{:state/write :concurrency} clojure.core/send-off #{:state/write :concurrency}
   clojure.core/alter-var-root #{:state/write} clojure.core/set! #{:state/write}
+  ;; added 2026-12-19: 7 from the state/async catalog in franks42/mcp-server-tree-sitter-clj, 6 found next to them
+  ;; (independent of the S4 sample; before this they fell through to "clojure.core is pure")
+  clojure.core/await #{:concurrency} clojure.core/await-for #{:concurrency}
+  clojure.core/with-redefs #{:state/write} clojure.core/with-redefs-fn #{:state/write}
+  clojure.core/set-error-handler! #{:state/write} clojure.core/set-error-mode! #{:state/write}
+  clojure.core/restart-agent #{:state/write} clojure.core/set-validator! #{:state/write}
+  clojure.core/agent-error #{:state/read} clojure.core/var-set #{:state/write}
+  clojure.core/push-thread-bindings #{:state/write} clojure.core/pop-thread-bindings #{:state/write}
+  clojure.pprint/cl-format #{:io/console}
   clojure.core/add-watch #{:state/write} clojure.core/remove-watch #{:state/write}
   clojure.core/alter-meta! #{:state/write} clojure.core/reset-meta! #{:state/write}
   clojure.core/deref #{:state/read}
