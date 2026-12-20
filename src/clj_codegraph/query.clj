@@ -348,8 +348,14 @@
   [{:keys [db snap fvs effects]}]
   (if effects (force effects) (fx/compute db snap fvs)))
 
+(defn- arity-nodes
+  "The [:arity fqn lang k] nodes of a multi-arity var in an effects result."
+  [result fqn lang]
+  (sort-by #(str (nth % 3)) (filter #(and (= :arity (first %)) (= fqn (second %)) (= lang (nth % 2))) (keys result))))
+
 (defn effects
-  "Effect set per :lang with views, one why-chain per effect, and how it was decided."
+  "Effect set per :lang with views, one why-chain per effect, and how it was decided.
+  A multi-arity var also gets :arities {k {:effects :views :why}} (design O12)."
   [ctx {:keys [name ns]}]
   (let [fqn (resolved! ctx name ns)
         {:keys [result]} (snapshot-effects ctx)
@@ -363,6 +369,14 @@
                              :source (if (:declared r) :declared :inferred)
                              :why (into (sorted-map) (for [e effs] [e (fx/why-chain result node e)]))}
                       (:declared r) (assoc :declared-in (:declared r))
+                      ;; per arity, when they differ or the var has several (O12)
+                      (seq (arity-nodes result fqn lang))
+                      (assoc :arities (into (sorted-map-by #(compare (str %1) (str %2)))
+                                            (for [an (arity-nodes result fqn lang)
+                                                  :let [ae (sort (keys (get-in result [an :effects])))]]
+                                              [(nth an 3) {:effects (vec ae)
+                                                           :views (fx/views ae)
+                                                           :why (into (sorted-map) (for [e ae] [e (fx/why-chain result an e)]))}])))
                       (:stale-override r) (assoc :stale-override (:stale-override r))
                       (:unpinned-override r) (assoc :unpinned-override true))))]
     (when (empty? entries)

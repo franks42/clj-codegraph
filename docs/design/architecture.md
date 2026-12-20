@@ -466,9 +466,22 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
     How many of those differ in effects between arities isn't measurable until effects are per arity.
   - **Signatures pair with it (O11):** with both stored per arity, "this arity is pure and takes these types" becomes one answer. That's the information a caller needs to stay pure.
   - **Open:**
-    - Whether to add it in M3, after S4 scoring, or later.
+    - ~~Whether to add it in M3, after S4 scoring, or later.~~ _Decided 2026-12-19 (Frank):_ M3, now.
     - Whether S4 should ask for labels per arity on multi-arity vars.
-    - How to handle `apply` (unknown arity: use the union).
+    - ~~How to handle `apply` (unknown arity: use the union).~~ Resolved: clj-kondo reports `(apply f xs)` as a reference without arity, so it reaches the union with no special case. `(map f xs ys)` reports arity 2, which is correct.
+  - _Implemented 2026-12-19 (M3):_
+    - **Attribution:** each usage, interop call and `:unknown/param` hit inside an arity body records `:…/from-arity` (param count, -1 = varargs), from the body spans edamame gives.
+    - **Nodes:** effects get `[:arity fqn lang k]` nodes for multi-arity vars, and the `[:var …]` node is their union.
+    - **Calls:** a call goes to the matching fixed arity, or the variadic one when it has enough arguments; anything else goes to the union.
+    - **Inheritance:** each arity node inherits what sits on the var node outside the arity bodies. That covers protocol implementations, which attach to the method's var, and any usage that couldn't be placed. Without it, callers of a multi-arity protocol method looked pure (a false pure, caught by the three-repo comparison, now a regression test).
+    - **Declarations:** effects declared on the var apply to every arity.
+    - **Output:** `effects` returns `:arities {k {:effects :views :why}}`, and why-chains name arities as `fqn:k` (`fqn:&` for varargs).
+  - _Measured 2026-12-19:_ against the per-var model on the three repos' commit snapshots, no var's effects grew, so the change is sound. But the precision gain is small here:
+    - Only 3 of 104 multi-arity non-test vars have arities with different effects, all in signet: `signet.ssh/load-keypair` (only the 0-arity reads state), `signet.chain/close`, and `signet.vault/register-vault!` (2-arity `#{:state/write}` vs a long list for the 1-arity).
+    - None has a pure arity behind an impure union, and no caller's effect set changes.
+    - The reason: a shorter arity calls the full one, so it carries all of the full arity's effects plus whatever its defaults add, and in these repos the defaults are almost always constants.
+
+    The payoff comes in code that fills defaults from the clock, config or a store, which is exactly the pattern O10's purity guidance asks authors to make explicit.
 
 - **O13. Learning from SpannerCG (raised 2026-12-19, Frank).** Google's open-source code graph for agents (Spanner-backed, 26 languages, no Clojure) is compared in `docs/design/prior-art.md`, which also compares clojure-lsp and tree-sitter (no tree-sitter in stage 1: syntactic only, as found in mcp-nrepl-joyride in 2025). clojure-lsp suggests an A/B arm A2, baseline + clojure-lsp CLI, and reusing its classpath analysis for M4b. Its main bet is one composite tool by default, `explore`: verbatim Read-format source + call paths + blast radius in one budgeted call; the fine-grained tools are hidden. That challenges our §8 operation set. Proposed:
   - an `explore` operation, plus an A/B arm B4 "explore only" (O9);

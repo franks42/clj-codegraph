@@ -74,6 +74,8 @@
    :usage/from-ns    {:db/valueType :db.type/symbol}
    :usage/from-fqn   {:db/valueType :db.type/symbol}
    :usage/from-var   {:db/valueType :db.type/ref}
+   ;; arity body of a multi-arity owner: param count, -1 = varargs (O12)
+   :usage/from-arity {:db/valueType :db.type/long}
    :usage/owner-kind {:db/valueType :db.type/keyword}
    :usage/unresolved? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
@@ -91,6 +93,7 @@
    :interop/col      {:db/valueType :db.type/long}
    :interop/owner-kind {:db/valueType :db.type/keyword}
    :interop/from-fqn {:db/valueType :db.type/symbol}
+   :interop/from-arity {:db/valueType :db.type/long}
    ;; :unknown/param evidence inside one file version
    :param/fv         {:db/valueType :db.type/ref}
    :param/name       {:db/valueType :db.type/symbol}
@@ -100,6 +103,7 @@
    :param/col        {:db/valueType :db.type/long}
    :param/owner-kind {:db/valueType :db.type/keyword}
    :param/from-fqn   {:db/valueType :db.type/symbol}
+   :param/from-arity {:db/valueType :db.type/long}
    ;; top-level forms
    :form/key         {:db/valueType :db.type/string :db/unique :db.unique/identity}
    :form/fv          {:db/valueType :db.type/ref}

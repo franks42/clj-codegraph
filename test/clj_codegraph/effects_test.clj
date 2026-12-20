@@ -87,3 +87,23 @@
             "transitive through the protocol method")
         (is (= 2 (:max-depth r)))
         (is (contains? (:by-ns r) 'fx.core))))))
+
+(deftest per-arity-effects
+  (with-snapshot
+    (fn [ctx]
+      (testing "the var is the union of its arities (design O12)"
+        (is (= #{:nondet} (effs ctx "fx.arity/stamp")))
+        (is (= {1 [:nondet] 2 []} (update-vals (:arities (entry ctx "fx.arity/stamp")) :effects))))
+      (testing "a call reaches the arity matching its argument count"
+        (is (= #{} (effs ctx "fx.arity/uses-pure")) "2 args: the pure arity")
+        (is (= #{:nondet} (effs ctx "fx.arity/uses-clock")) "1 arg: the arity that reads the clock"))
+      (testing "a function passed as a value gets the union"
+        (is (= #{:nondet} (effs ctx "fx.arity/passes-ref"))))
+      (testing "varargs: calls with enough args reach the variadic arity"
+        (is (= #{:io/console} (effs ctx "fx.arity/calls-va")))
+        (is (= [:io/console] (get-in (entry ctx "fx.arity/va") [:arities 0 :effects])) "the 0-arity calls the variadic one"))
+      (testing "protocol impls sit on the method's var node: every arity inherits them"
+        (is (contains? (effs ctx "fx.arity/read-it") :io/fs)))
+      (testing "why-chains name the arity"
+        (is (= '[fx.arity/uses-clock fx.arity/stamp:1 java.lang.System/currentTimeMillis]
+               (get-in (entry ctx "fx.arity/uses-clock") [:why :nondet])))))))

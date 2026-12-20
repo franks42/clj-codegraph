@@ -57,6 +57,25 @@
       (vector? (first more)) [more]
       :else (filter #(and (seq? %) (vector? (first %))) more))))
 
+(defn arity-bodies
+  "For a defn form with two or more arity bodies: [{:arity k :span {...}}], where
+  k is the param count or :varargs and span is the body list's location (design O12)."
+  [form]
+  (when (and (seq? form) (symbol? (first form)) (defn-heads (name (first form)))
+             (symbol? (second form)))
+    (let [bs (bodies form)]
+      (when (and (>= (count bs) 2) (every? #(:row (meta %)) bs))
+        (vec (for [b bs]
+               {:arity (arity-key (first b))
+                :span (select-keys (meta b) [:row :col :end-row :end-col])}))))))
+
+(defn encode-arity
+  "Stored form of an arity key: the param count, or -1 for :varargs."
+  [a]
+  (if (= :varargs a) -1 a))
+
+(defn decode-arity [n] (if (= -1 n) :varargs n))
+
 (defn form-sig
   "Hints, :pre/:post and arglists from a top-level defn form, or nil."
   [form]

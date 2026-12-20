@@ -3,10 +3,16 @@
   on demand from the stored facts and cached by the caller per snapshot version.
 
   Nodes are [:var fqn lang] and [:load ns lang] (load-time code of a namespace).
+  A multi-arity var also gets [:arity fqn lang k] per arity (k = param count or
+  :varargs, design O12): usages inside an arity body belong to that arity, a call
+  reaches the arity matching its argument count, and the [:var …] node is the
+  union of its arities (what references, views and labels use).
   Each node gets local effects with a witness, then SCC + fixpoint propagation
   over :call and :ref edges gives the transitive effects, again with a witness
-  per effect: {:prim sym} (a primitive), {:via fqn} (a callee), or {:declared src}."
+  per effect: {:prim sym} (a primitive), {:via fqn :node n} (a callee), or
+  {:declared src}."
   (:require [clj-codegraph.git :as git]
+            [clj-codegraph.sigs :as sigs]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -71,22 +77,34 @@
                 [?v :var/macro? ?macro] [?v :var/hash ?hash] [?v :var/ns ?ns]
                 [(get-else $ ?v :var/declared-effects "") ?decl]]
               db fvs)
-   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns
+   :arities (d/q '[:find ?f ?lang ?a
+                   :in $ [?fv ...]
+                   :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/fixed-arities ?a]]
+                 db fvs)
+   :varargs (d/q '[:find ?f ?lang ?m
+                   :in $ [?fv ...]
+                   :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/varargs-min ?m]]
+                 db fvs)
+   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n
                   :in $ [?fv ...]
                   :where [?u :usage/fv ?fv] [?u :usage/owner-kind ?ok] [?u :usage/to ?to] [?u :usage/kind ?kind]
                   [?u :usage/lang ?lang] [(get-else $ ?u :usage/from-fqn :none) ?from]
-                  [(get-else $ ?u :usage/from-ns :none) ?fns]]
+                  [(get-else $ ?u :usage/from-ns :none) ?fns]
+                  [(get-else $ ?u :usage/from-arity -2) ?fa]
+                  [(get-else $ ?u :usage/arity -2) ?n]]
                 db fvs)
-   :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv
+   :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv ?fa
                     :in $ [?fv ...]
                     :where [?i :interop/fv ?fv] [?i :interop/owner-kind ?ok] [?i :interop/kind ?kind]
                     [?i :interop/method ?method] [?i :interop/lang ?lang]
-                    [(get-else $ ?i :interop/class "") ?class] [(get-else $ ?i :interop/from-fqn :none) ?from]]
+                    [(get-else $ ?i :interop/class "") ?class] [(get-else $ ?i :interop/from-fqn :none) ?from]
+                    [(get-else $ ?i :interop/from-arity -2) ?fa]]
                   db fvs)
-   :params (d/q '[:find ?p ?ok ?from ?name ?rule ?lang ?fv
+   :params (d/q '[:find ?p ?ok ?from ?name ?rule ?lang ?fv ?fa
                   :in $ [?fv ...]
                   :where [?p :param/fv ?fv] [?p :param/owner-kind ?ok] [?p :param/name ?name]
-                  [?p :param/rule ?rule] [?p :param/lang ?lang] [(get-else $ ?p :param/from-fqn :none) ?from]]
+                  [?p :param/rule ?rule] [?p :param/lang ?lang] [(get-else $ ?p :param/from-fqn :none) ?from]
+                  [(get-else $ ?p :param/from-arity -2) ?fa]]
                 db fvs)
    :fv-ns (into {} (d/q '[:find ?fv ?ns :in $ [?fv ...] :where [?n :ns/fv ?fv] [?n :ns/name ?ns]] db fvs))})
 
@@ -102,25 +120,50 @@
 
 (defn local-effects
   "Nodes with :local {effect witness} and :edges {target-node kind}."
-  [{:keys [vars usages interops params fv-ns]} overrides]
-  (let [var-info (into {} (for [[f lang vd macro decl hash ns] vars]
+  [{:keys [vars arities varargs usages interops params fv-ns]} overrides]
+  (let [fixed (reduce (fn [m [f lang a]] (update m [f lang] (fnil conj #{}) a)) {} arities)
+        vmin (into {} (for [[f lang m] varargs] [[f lang] m]))
+        ;; arity keys of multi-arity vars only; single-arity vars keep one node (O12)
+        arity-keys (into {} (for [k (distinct (concat (keys fixed) (keys vmin)))
+                                  :let [ks (cond-> (vec (sort (get fixed k))) (vmin k) (conj :varargs))]
+                                  :when (>= (count ks) 2)]
+                              [k ks]))
+        var-info (into {} (for [[f lang vd macro decl hash ns] vars]
                             [[f lang] {:value-def? vd :macro? macro :hash hash :ns ns
                                        :declared (when (seq decl) (edn/read-string decl))}]))
-        node-of (fn [ok from lang ns]
+        node-of (fn [ok from lang ns fa]
                   (cond
                     (skipped-owners ok) nil
                     (= :load ok) (when (symbol? ns) [:load ns lang])
-                    (symbol? from) [:var from lang]
+                    (symbol? from) (let [a (when (>= fa -1) (sigs/decode-arity fa))]
+                                     (if (and a (some #{a} (arity-keys [from lang])))
+                                       [:arity from lang a]
+                                       [:var from lang]))
                     :else nil))
-        target-node (fn [t lang]
-                      (cond (var-info [t lang]) [:var t lang]
-                            (var-info [t :clj]) [:var t :clj]
-                            :else nil))
+        target-node (fn [t lang n]
+                      (let [l (cond (var-info [t lang]) lang (var-info [t :clj]) :clj)
+                            ks (when l (arity-keys [t l]))
+                            a (when (and ks (>= n 0))
+                                (cond (some #{n} ks) n
+                                      (and (vmin [t l]) (>= n (vmin [t l]))) :varargs))]
+                        (cond (nil? l) nil
+                              a [:arity t l a]
+                              :else [:var t l])))
         acc (into {} (for [[k] var-info :when (not (:macro? (var-info k)))] [[:var (first k) (second k)] {:local {} :edges {}}]))
+        ;; the var node is the union of its arity nodes
+        acc (reduce (fn [acc [[f lang] ks]]
+                      (if (get acc [:var f lang])
+                        (reduce (fn [acc a]
+                                  (-> acc
+                                      (assoc [:arity f lang a] {:local {} :edges {} :arity-of [:var f lang]})
+                                      (add-edge [:var f lang] [:arity f lang a] :arity)))
+                                acc ks)
+                        acc))
+                    acc arity-keys)
         acc (reduce
-             (fn [acc [_ ok from to kind lang fns]]
-               (if-let [node (node-of ok from lang fns)]
-                 (let [tn (target-node to lang)]
+             (fn [acc [_ ok from to kind lang fns fa n]]
+               (if-let [node (node-of ok from lang fns fa)]
+                 (let [tn (target-node to lang (if (= :call kind) n -2))]
                    (cond
                      (and tn (:macro? (var-info [(second tn) (nth tn 2)]))) acc ; macros expand away
                      tn (add-edge acc node tn kind)
@@ -128,19 +171,32 @@
                  acc))
              acc usages)
         acc (reduce
-             (fn [acc [_ ok from kind class method lang fv]]
-               (if-let [node (node-of ok from lang (fv-ns fv))]
+             (fn [acc [_ ok from kind class method lang fv fa]]
+               (if-let [node (node-of ok from lang (fv-ns fv) fa)]
                  (let [i {:kind kind :class class :method method}
                        prim (if (= :static kind) (symbol class method) (symbol "." method))]
                    (reduce #(add-effect %1 node %2 {:prim prim}) acc (interop-effects i)))
                  acc))
              acc interops)
         acc (reduce
-             (fn [acc [_ ok from nm rule lang fv]]
-               (if-let [node (node-of ok from lang (fv-ns fv))]
+             (fn [acc [_ ok from nm rule lang fv fa]]
+               (if-let [node (node-of ok from lang (fv-ns fv) fa)]
                  (add-effect acc node :unknown/param {:prim (symbol "local" (str nm)) :rule rule})
                  acc))
              acc params)
+        ;; what sits on a multi-arity var node outside any arity body (protocol impls,
+        ;; usages that couldn't be placed in a body) belongs to every arity: callers
+        ;; routed to one arity must not miss it, or they'd look purer than they are
+        acc (reduce (fn [acc [[f lang] ks]]
+                      (if-let [u (get acc [:var f lang])]
+                        (let [own-edges (into {} (remove (fn [[_ k]] (= :arity k)) (:edges u)))]
+                          (reduce (fn [acc a]
+                                    (-> acc
+                                        (update-in [[:arity f lang a] :local] #(merge (:local u) %))
+                                        (update-in [[:arity f lang a] :edges] #(merge own-edges %))))
+                                  acc ks))
+                        acc))
+                    acc arity-keys)
         ;; value defs: their init runs at load time (design §7.3)
         acc (reduce (fn [acc [[f lang] {:keys [value-def? ns]}]]
                       (if-let [n (and value-def? (get acc [:var f lang]))]
@@ -151,8 +207,12 @@
                         acc))
                     acc var-info)
         ;; declared effects replace the var's whole set (metadata, then effects.edn pinned to the hash)
-        decl (fn [acc node effs src]
-               (assoc acc node {:local (into {} (for [e effs] [e {:declared src}])) :edges {} :declared src}))
+        decl (fn [acc [_ f lang :as node] effs src]
+               (let [d {:local (into {} (for [e effs] [e {:declared src}])) :edges {} :declared src}]
+                 ;; a declaration covers every arity: callers of one arity see it too
+                 (reduce (fn [acc a] (assoc acc [:arity f lang a] (assoc d :arity-of node)))
+                         (assoc acc node d)
+                         (arity-keys [f lang]))))
         acc (reduce (fn [acc [[f lang] {:keys [declared]}]]
                       (if (and declared (get acc [:var f lang])) (decl acc [:var f lang] declared :meta) acc))
                     acc var-info)]
@@ -201,12 +261,12 @@
                                        acc
                                        (merge-with (fn [old _] old) acc
                                                    (into {} (for [[k _] (get-in res [callee :effects])]
-                                                              [k {:via (second callee)}])))))
+                                                              [k {:via (second callee) :node callee}])))))
                                    (merge-with (fn [old _] old) acc (get-in nodes [n :local]))
                                    (succ n)))
                          {} scc)]
          (reduce (fn [res n]
-                   (assoc res n (merge (select-keys (get nodes n) [:declared :stale-override :unpinned-override])
+                   (assoc res n (merge (select-keys (get nodes n) [:declared :stale-override :unpinned-override :arity-of])
                                        {:effects (merge eff (get-in nodes [n :local]))
                                         :scc-size (count scc)})))
                  res scc)))
@@ -235,18 +295,30 @@
       (and (seq unk) (empty? known)) (conj :unknown)
       (seq known) (conj :impure))))
 
+(defn node-label
+  "fqn for a var or load node; fqn:arity for an arity node, readable as one EDN
+  symbol: signet.vault/lookup:2, and name:& for the variadic arity."
+  [n]
+  (if (= :arity (first n))
+    (let [f (second n) a (nth n 3)]
+      (symbol (namespace f) (str (name f) ":" (if (= :varargs a) "&" a))))
+    (second n)))
+
 (defn why-chain
-  "Follow witnesses from node for one effect: [fqn … primitive]."
+  "Follow witnesses from node for one effect: [fqn … primitive]. A var node
+  hands over to its own arity without repeating the name."
   [res node eff]
   (loop [n node chain [] seen #{}]
-    (let [w (get-in res [n :effects eff])]
+    (let [w (get-in res [n :effects eff])
+          next-n (when (:via w) (or (:node w) [:var (:via w) (nth n 2)]))
+          own-arity? (and next-n (= :arity (first next-n)) (= (second next-n) (second n)) (= :var (first n)))]
       (cond
         (nil? w) (conj chain '?)
         (seen n) (conj chain '...cycle)
-        (:prim w) (conj chain (second n) (:prim w))
-        (:declared w) (conj chain (second n) (keyword "declared" (name (:declared w))))
-        (:via w) (recur [:var (:via w) (nth n 2)] (conj chain (second n)) (conj seen n))
-        :else (conj chain (second n))))))
+        (:prim w) (conj chain (node-label n) (:prim w))
+        (:declared w) (conj chain (node-label n) (keyword "declared" (name (:declared w))))
+        next-n (recur next-n (if own-arity? chain (conj chain (node-label n))) (conj seen n))
+        :else (conj chain (node-label n))))))
 
 ;;; ---------------------------------------------------------------- entry point
 

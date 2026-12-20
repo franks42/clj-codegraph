@@ -409,6 +409,17 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 - Index time with the cache on: analyze phase 0.5 s (stroopwafel), 1.0 s (signet), 2.2 s (bb-mcp-server).
 - Per-arity effects (O12): 131 of 143 multi-arity non-test functions have a shorter arity that calls the same var, the pattern where defaults are filled in before calling the full arity.
 
+
+### Per-arity effects (O12, 2026-12-19)
+
+- Implemented in M3: arity nodes, calls routed by argument count, the union on the var node, declared effects on every arity, and `:arities` in `effects` output. Design O12 has the details.
+- **Surprise: a false pure in the first version.** Protocol impls attach to the protocol method's var node (owner kind `:impl`), not to an arity body. Callers of a multi-arity method (`code-browser.db.protocol/q`) were routed to its empty arity nodes, and 23 bb-mcp-server vars lost effects; 2 looked pure. Fix: arity nodes inherit their var node's own effects. Regression test: `fx.arity/read-it` in `effects_test`, which fails without the fix.
+- **Result:**
+  - Compared with the per-var model, no var's effects grew.
+  - 3 of 104 multi-arity non-test vars have arities that differ, all in signet; none has a pure arity, and no caller changes.
+  - The defaults in these repos are constants, so the shorter arities carry the same effects as the full ones.
+- clj-kondo gives `(apply f xs)` no arity, so it goes to the union. `(map f xs ys)` gets arity 2.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.

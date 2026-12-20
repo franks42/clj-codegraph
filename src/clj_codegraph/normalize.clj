@@ -96,9 +96,19 @@
         defmethod-usages (filter :defmethod (:var-usages analysis))
         ;; the defining macro (defn, def, defprotocol …) sits at the var definition's start
         def-starts (set (map (juxt :row :col) var-defs))
+        pos-of (fn [u] [(or (:row u) (:name-row u) 0) (or (:col u) (:name-col u) 0)])
+        ;; multi-arity defns: the span of each arity body, to attribute usages per arity (O12)
+        arity-bodies (into {} (for [d var-defs
+                                    :let [bs (sigs/arity-bodies (:form (top-at [(:row d) (:col d)])))]
+                                    :when bs]
+                                [(fqn (canon-ns (:ns d)) (:name d)) bs]))
+        arity-of (fn [ofqn u]
+                   (let [p (pos-of u)]
+                     (some (fn [{:keys [arity span]}] (when (contains-pos? span p) (sigs/encode-arity arity)))
+                           (get arity-bodies ofqn))))
         owner-of
         (fn [u]
-          (let [p [(or (:row u) (:name-row u) 0) (or (:col u) (:name-col u) 0)]]
+          (let [p (pos-of u)]
             (cond
               (:from-var u) [:var (fqn (canon-ns (:from u)) (:from-var u))]
               (def-starts p) [:def nil]
@@ -141,6 +151,7 @@
                              (:arity u) (assoc :usage/arity (:arity u))
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
                              ofqn (assoc :usage/from-fqn ofqn)
+                             (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))
                              (and ofqn (var-key-of [ofqn lang])) (assoc :usage/from-var (var-key-of [ofqn lang]))))))))
              ;; clj-kondo reports a ref plus a synthesized call for args of known HOFs: keep one, prefer the call
              (group-by (juxt :usage/row :usage/col :usage/to :usage/lang))
@@ -150,7 +161,8 @@
         owned (fn [prefix x]
                 (let [[okind ofqn] (owner-of x)]
                   (cond-> {(keyword prefix "owner-kind") okind}
-                    ofqn (assoc (keyword prefix "from-fqn") ofqn))))
+                    ofqn (assoc (keyword prefix "from-fqn") ofqn)
+                    (and ofqn (= :var okind) (arity-of ofqn x)) (assoc (keyword prefix "from-arity") (arity-of ofqn x)))))
         ;; interop: static calls and instance method calls (constructors aren't separable from
         ;; type hints in clj-kondo's output: a known gap)
         interops (vec (concat
