@@ -140,7 +140,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read}` · medium · Decrypts via nacljc, which reads mutable guarded-memory secret state when passed a nacljc secret key.
 - swe: `#{:unknown/java}` · medium · delegates to nacljc.core; pure for a byte-array key but a nacljc secret argument is read through native interop whose effects are not fully visible
 - qwen (observer): `#{:unknown/external}` · medium · delegates to nacljc.core/chacha20-poly1305-decrypt; pure for byte arrays but may read a nacljc secret held in guarded memory
-- Decision:
+- Decision: `#{:state/read}` (deterministic for a byte key; a nacljc secret key is read in its current state, as for public-key-record)
 
 ### signet.vault/unregister-vault! (majority)
 
