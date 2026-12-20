@@ -99,3 +99,22 @@
     (testing "Malli schemas: :malli/schema metadata and (m/=> name schema)"
       (is (= [:=> [:cat :int] :int] (:malli (sig "fx.typed/sq"))))
       (is (= '[:=> [:cat number?] number?] (:malli (sig "fx.typed/half")))))))
+
+(deftest at-a-position
+  (testing "a line inside a defn gives the var and its top-level form"
+    (let [r (q/at *ctx* {:path "src/fx/lazy.clj" :line 8})]
+      (is (= 'fx.lazy/install (get-in r [:var :fqn])))
+      (is (= [:clj] (get-in r [:var :langs])))
+      (is (= 8 (get-in r [:form :row])))
+      (is (string? (:blob r)))))
+  (testing "the ns form, with source"
+    (let [r (q/at *ctx* {:path "src/fx/lazy.clj" :line 1 :source true})]
+      (is (nil? (:var r)) "the ns form is not a var")
+      (is (= :ns (get-in r [:form :kind])))))
+  (testing "a column outside the form on the same line"
+    (is (nil? (:var (q/at *ctx* {:path "src/fx/lazy.clj" :line 8 :col 200})))))
+  (testing "a blank line between forms"
+    (is (nil? (:form (q/at *ctx* {:path "src/fx/lazy.clj" :line 3})))))
+  (testing "unknown path"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no file in this snapshot"
+                          (q/at *ctx* {:path "src/fx/nope.clj" :line 1})))))

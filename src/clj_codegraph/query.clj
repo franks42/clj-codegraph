@@ -139,6 +139,53 @@
                      (:var/sig v) (assoc :sig (read-sig (:var/sig v)))
                      source (assoc :source (:var/source v)))))}))
 
+(defn- in-span?
+  "Is [line col] inside the span? col nil: any column of the line."
+  [{:keys [row col end-row end-col]} line c]
+  (and row end-row (<= row line end-row)
+       (or (nil? c)
+           (and (or (> line row) (nil? col) (>= c col))
+                (or (< line end-row) (nil? end-col) (<= c end-col))))))
+
+(defn at
+  "What is at path:line[:col] in this snapshot: the enclosing var version (one entry
+  per :lang) and top-level form, with their spans (design §8, M5). path is relative
+  to the repo root, or absolute inside it."
+  [{:keys [db fvs path-of snap]} {:keys [path line col source]}]
+  (when-not (and path line) (throw (ex-info "at needs :path and :line" {:type :bad-request})))
+  (let [root (d/q '[:find ?p . :in $ ?id :where [?s :snap/id ?id] [?s :snap/repo ?r] [?r :repo/path ?p]] db snap)
+        rel (if (and root (str/starts-with? path (str root "/"))) (subs path (inc (count root))) path)
+        fv (some (fn [fv] (when (= rel (path-of fv)) fv)) fvs)
+        line (long line) c (some-> col long)]
+    (when-not fv
+      (throw (ex-info (str "no file in this snapshot: " rel) {:type :not-found :path rel})))
+    (let [span #(hash-map :row (%1 (keyword %2 "row")) :col (%1 (keyword %2 "col"))
+                          :end-row (%1 (keyword %2 "end-row")) :end-col (%1 (keyword %2 "end-col")))
+          vars (->> (d/q '[:find [?v ...] :in $ ?fv :where [?v :var/fv ?fv]] db fv)
+                    (map #(d/pull db '[*] %))
+                    (filter #(in-span? (span % "var") line c))
+                    (sort-by (fn [v] [(- (:var/end-row v) (:var/row v)) (str (:var/lang v))])))
+          innermost (when-let [v (first vars)] (filter #(= (span % "var") (span v "var")) vars))
+          form (->> (d/q '[:find [?f ...] :in $ ?fv :where [?f :form/fv ?fv]] db fv)
+                    (map #(d/pull db '[*] %))
+                    (filter #(in-span? (span % "form") line c))
+                    first)
+          blob (:fv/blob (d/pull db '[:fv/blob] fv))]
+      (cond-> {:path rel :line line :blob blob}
+        c (assoc :col c)
+        (seq innermost)
+        (assoc :var (let [v (first innermost)]
+                      (cond-> {:fqn (:var/fqn v)
+                               :langs (vec (sort (map :var/lang innermost)))
+                               :row (:var/row v) :end-row (:var/end-row v)
+                               :defined-by (:var/defined-by v)
+                               :hash (:var/hash v)}
+                        source (assoc :source (:var/source v)))))
+        form (assoc :form (cond-> {:index (:form/index form) :kind (:form/kind form)
+                                   :row (:form/row form) :end-row (:form/end-row form)}
+                            (and source (nil? (seq innermost)) (:form/source form))
+                            (assoc :source (:form/source form))))))))
+
 (defn source [ctx {:keys [name ns]}]
   (let [r (def* ctx {:name name :ns ns :source true})]
     {:fqn (:fqn r) :items (mapv #(select-keys % [:lang :path :row :source]) (:items r))}))
@@ -463,4 +510,4 @@
 
 (def ops
   {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
-   :effects effects :impact impact})
+   :effects effects :impact impact :at at})

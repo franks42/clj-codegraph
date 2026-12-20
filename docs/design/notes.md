@@ -509,6 +509,11 @@ Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolve
 - Errors: a daemon error is a tool result with `isError`; an unknown tool likewise; an unknown method is JSON-RPC -32601; no daemon gives a message naming `bin/cg-daemon start`.
 - Register with Claude Code: `claude mcp add codegraph -- bb /path/to/clj-codegraph/bin/cg-mcp`.
 - Test: `mcp_test.clj` runs the adapter against a daemon on a temp socket (auto-index, initialize, tools/list, calls, errors).
+- Real client (2026-12-20): registered at user scope (`claude mcp add --scope user codegraph -- bb …/bin/cg-mcp`; connected). A headless Claude Code session in signet loaded the tools through tool search (they're deferred, so near-zero per-turn cost until used), called `callers` and `effects`, and answered correctly in 4 turns: 117 use sites of `signet.key/kid`, split 31 src / 86 test from the `:by-ns` summary although only 50 items were returned; for `hmac` it read `:unknown/param` as "not proven absent".
+
+### at
+
+`at PATH LINE [COL]` (daemon op, `cg at`, MCP tool): the enclosing var version (fqn, langs, span, hash) and top-level form (index, kind, span), plus the file's blob; `source` adds the var's or form's source. The path may be relative to the repo root or absolute inside it. A line between forms or in a comment block returns neither; a column outside the form on its line returns no var. Checked live: `vault.cljc:857` → `signet.vault/hmac` (clj and cljs), `vault/file.clj:490` → `on-use`, `:495` (blank) → nothing.
 
 ## Prior art (2026-12-19)
 

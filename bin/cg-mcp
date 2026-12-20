@@ -71,6 +71,12 @@
                  "direction" {:type "string" :enum ["out" "in"] :description "out (default): its requires; in: who requires it."}}
                 page-props)
          ["name"])
+   (tool "at" "What is at a file position: the enclosing var (fqn, span, hash) and top-level form. Use it to go from a line number (an error, a diff hunk, an edit) to the var, then def/effects/callers."
+         {"path" {:type "string" :description "File path, relative to the repo root or absolute inside it."}
+          "line" {:type "integer" :description "1-based line."}
+          "col" {:type "integer" :description "1-based column (optional)."}
+          "source" {:type "boolean" :description "Include the var's (or form's) source."}}
+         ["path" "line"])
    (tool "find" "Vars and namespaces whose name or docstring contains the text."
          (merge {"text" {:type "string" :description "Text to look for."}} page-props) ["text"])
    (tool "q" "Read-only Datalog over the graph, for questions no other tool covers. Start :in with `$ % ?snap` to get the snapshot-scoping rules and the snapshot id."
@@ -116,6 +122,8 @@
     (case tool-name
       "ns_deps" [:ns-deps base]
       "find" [:find (assoc base :text (g "text"))]
+      "at" [:at (cond-> (assoc base :path (g "path") :line (long (g "line")))
+                  (g "col") (assoc :col (long (g "col"))))]
       "q" [:q (cond-> {:query (g "query")} (g "inputs") (assoc :inputs (edn/read-string (g "inputs"))))]
       "diff" [:diff (cond-> {:from (g "from") :effects (boolean (g "effects"))}
                       (g "to") (assoc :to (g "to"))
