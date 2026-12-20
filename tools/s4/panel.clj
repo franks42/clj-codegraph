@@ -206,7 +206,7 @@
 
 (defn merge! []
   (let [{:keys [sheet batches]} (edn/read-string (slurp (io/file out-dir "manifest.edn")))
-        fqns (mapcat :fqns batches)
+        fqns (distinct (mapcat :fqns batches))
         answers (read-answers)
         models (sort (keys answers))
         inferred (inferred-of sheet)

@@ -1,0 +1,745 @@
+{"bb-mcp-server.main/parse-args"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/console},
+   "gemini" #{:io/console},
+   "qwen" #{:io/console},
+   "swe" #{:io/console}},
+  :label #{:io/console}},
+ "bb-mcp-server.mcp-client/create-session!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/net},
+   "gemini" #{:io/net},
+   "qwen" #{:io/net},
+   "swe" #{:io/net}},
+  :label #{:io/net}},
+ "bb-mcp-server.modules.clojure-lsp.core/clj-status-tool"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{}, "gemini" #{}, "qwen" #{:state/read}, "swe" #{}}},
+ "bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message!"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:unknown/java :io/log :state/read :state/write},
+   "gemini" #{:unknown/java :io/log :state/write},
+   "qwen" #{:unknown/java :io/log},
+   "swe" #{:io/fs :io/log}}},
+ "bb-mcp-server.port-registry/!instance-info"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.port-registry/!registry"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.port-registry/check-nickname-available!"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:nondet :io/fs :io/log},
+   "gemini" #{:nondet :io/fs :io/log},
+   "qwen" #{:unknown/java :io/fs :io/log},
+   "swe" #{:nondet :io/fs :io/log}}},
+ "bb-mcp-server.port-registry/clear-registry!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/write},
+   "gemini" #{:state/write},
+   "qwen" #{:state/write},
+   "swe" #{:state/write}},
+  :label #{:state/write}},
+ "bb-mcp-server.port-registry/default-nickname"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.port-registry/delete-port-file!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "bb-mcp-server.port-registry/ensure-ports-dir!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs},
+   "gemini" #{:io/fs},
+   "qwen" #{:io/fs},
+   "swe" #{:io/fs}},
+  :label #{:io/fs}},
+ "bb-mcp-server.port-registry/get-all-ports"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "bb-mcp-server.port-registry/get-instance-info"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "bb-mcp-server.port-registry/get-port"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "bb-mcp-server.port-registry/get-registered-ports"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "bb-mcp-server.port-registry/list-instances"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:nondet :io/fs :io/log},
+   "gemini" #{:nondet :io/fs :io/log},
+   "qwen" #{:unknown/java :io/fs :io/log},
+   "swe" #{:nondet :io/fs :io/log}}},
+ "bb-mcp-server.port-registry/port-file-path"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.port-registry/ports-dir"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.port-registry/process-alive?"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:nondet},
+   "gemini" #{:nondet},
+   "qwen" #{:unknown/java},
+   "swe" #{:nondet}}},
+ "bb-mcp-server.port-registry/read-port-file"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "bb-mcp-server.port-registry/register-port!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/log :state/write},
+   "gemini" #{:io/log :state/write},
+   "qwen" #{:io/log :state/write},
+   "swe" #{:io/log :state/write}},
+  :label #{:io/log :state/write}},
+ "bb-mcp-server.port-registry/set-instance-info!"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:nondet :state/write},
+   "gemini" #{:nondet :state/write},
+   "qwen" #{:state/write},
+   "swe" #{:state/write}}},
+ "bb-mcp-server.port-registry/unregister-port!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/log :state/write},
+   "gemini" #{:io/log :state/write},
+   "qwen" #{:io/log :state/write},
+   "swe" #{:io/log :state/write}},
+  :label #{:io/log :state/write}},
+ "bb-mcp-server.port-registry/validate-port-file!"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:nondet :io/fs :io/log},
+   "gemini" #{:nondet :io/fs :io/log},
+   "qwen" #{:unknown/java :io/fs :io/log},
+   "swe" #{:nondet :io/fs :io/log}}},
+ "bb-mcp-server.port-registry/write-port-file!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:nondet :io/fs :io/log :state/read},
+   "gemini" #{:nondet :io/fs :io/log :state/read},
+   "qwen" #{:nondet :io/fs :io/log :state/read},
+   "swe" #{:nondet :io/fs :io/log :state/read}},
+  :label #{:nondet :io/fs :io/log :state/read}},
+ "bb-mcp-server.protocol.errors/format-error-data"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.protocol.router/register-handler!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/log :state/read :state/write},
+   "gemini" #{:io/log :state/read :state/write},
+   "qwen" #{:io/log :state/read :state/write},
+   "swe" #{:io/log :state/read :state/write}},
+  :label #{:io/log :state/read :state/write}},
+ "bb-mcp-server.registry/Transport"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "bb-mcp-server.registry/list-tools-for-module"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "build/clean"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/console},
+   "gemini" #{:io/fs :io/console},
+   "qwen" #{:io/fs :io/console},
+   "swe" #{:io/fs :io/console}},
+  :label #{:io/fs :io/console}},
+ "build/install"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:io/net :io/fs :io/process :unknown/external :io/console},
+   "gemini" #{:io/net :io/fs :io/console},
+   "qwen" #{:io/net :io/fs :state/read :io/console},
+   "swe" #{:io/net :io/fs :io/console}}},
+ "calculate.core/stop"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:io/log :state/read :unknown/external :state/write},
+   "gemini" #{:unknown/dispatch :io/log :state/read :state/write},
+   "qwen" #{:unknown/param :io/log :state/read :state/write},
+   "swe" #{:unknown/param :io/log :state/read :state/write}}},
+ "calculate.engine/enhance-error-message"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "claude-manager.registry/get-instance"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "claude-subprocess.process/process-alive?"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:nondet :state/read},
+   "gemini" #{:nondet :state/read},
+   "qwen" #{:state/read},
+   "swe" #{:nondet :state/read}}},
+ "clojure-lsp-cli/output-value"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/console},
+   "gemini" #{:io/console},
+   "qwen" #{:io/console},
+   "swe" #{:io/console}},
+  :label #{:io/console}},
+ "clojure-lsp-cli/resolve-server"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs},
+   "gemini" #{:io/fs},
+   "qwen" #{:io/fs},
+   "swe" #{:io/fs}},
+  :label #{:io/fs}},
+ "code-browser.core/!rescan-locks"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "code-browser.sources.directory/clojure-file?"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "code-browser.sources.runtime/runtime-info"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:unknown/dispatch},
+   "gemini" #{:unknown/dispatch :unknown/param :io/log},
+   "qwen" #{:unknown/dispatch :unknown/param},
+   "swe" #{:unknown/dispatch :unknown/param :io/log}}},
+ "code-browser.sync/select-namespace!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/log :state/write},
+   "gemini" #{:io/log :state/write},
+   "qwen" #{:io/log :state/write},
+   "swe" #{:io/log :state/write}},
+  :label #{:io/log :state/write}},
+ "datalevin-pod.core/get-schema"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:state/read :unknown/external :eval},
+   "gemini" #{:state/read :unknown/external :eval},
+   "qwen" #{:state/read :unknown/external},
+   "swe" #{:state/read :unknown/external :eval}}},
+ "expert-registry.curriculum/load-curriculum-file"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "http-core.core/module"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "mcp-http.session/cleanup-expired-sessions!"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:io/net :nondet :io/log :state/read :state/write},
+   "gemini" #{:io/net :nondet :io/log :state/read :state/write},
+   "qwen" #{:nondet :io/log :state/read :state/write},
+   "swe" #{:io/net :nondet :io/log :state/read :state/write}}},
+ "mcp-nrepl.client.connection/read-connection-file"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs},
+   "gemini" #{:io/fs},
+   "qwen" #{:io/fs},
+   "swe" #{:io/fs}},
+  :label #{:io/fs}},
+ "mcp-nrepl.client.socket-connection/cleanup-closed-connections"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:nondet :io/log :state/write},
+   "gemini" #{:nondet :io/log :state/write},
+   "qwen" #{:nondet :io/log :state/write},
+   "swe" #{:nondet :io/log :state/write}},
+  :label #{:nondet :io/log :state/write}},
+ "mcp-nrepl.client.socket-connection/connect"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/net :nondet :io/log :state/write},
+   "gemini" #{:io/net :nondet :io/log :state/write},
+   "qwen" #{:io/net :nondet :io/log :state/write},
+   "swe" #{:io/net :nondet :io/log :state/write}},
+  :label #{:io/net :nondet :io/log :state/write}},
+ "mcp-nrepl.state.local-nrepl-server/format-connection"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "mcp-nrepl.state.results/deliver-error!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:concurrency :state/read :state/write},
+   "gemini" #{:concurrency :state/read :state/write},
+   "qwen" #{:concurrency :state/read :state/write},
+   "swe" #{:concurrency :state/read :state/write}},
+  :label #{:concurrency :state/read :state/write}},
+ "mcp-nrepl.state.results/ensure-connection-result-queue!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/write},
+   "gemini" #{:state/write},
+   "qwen" #{:state/write},
+   "swe" #{:state/write}},
+  :label #{:state/write}},
+ "mcp-nrepl.state.watchers/start-connection-watchers!"
+ {:status :majority,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :io/net
+     :nondet
+     :io/log
+     :state/read
+     :unknown/external
+     :state/write},
+   "gemini"
+   #{:concurrency :io/net :nondet :io/log :state/read :state/write},
+   "qwen"
+   #{:concurrency :io/net :nondet :io/log :state/read :state/write},
+   "swe"
+   #{:concurrency :io/net :nondet :io/log :state/read :state/write}}},
+ "mcp-nrepl.tools.nrepl-introspect-ns/format-error-response"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "message-bus.teams/get-team"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "nrepl-proxy-server.server/delete-port-file!"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "rest-api.core/create-rest-router"
+ {:status :split,
+  :answers
+  {"chatgpt" #{},
+   "gemini" #{},
+   "qwen" #{:unknown/param :io/log},
+   "swe" #{:io/net :unknown/param :io/log}}},
+ "rest-api.docs/module-toc-html"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "script.scripts.statechart-validate/print-issues"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/console},
+   "gemini" #{:io/console},
+   "qwen" #{:io/console},
+   "swe" #{:io/console}},
+  :label #{:io/console}},
+ "script.scripts.statechart-validate/print-result"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/process :io/console},
+   "gemini" #{:io/process :io/console},
+   "qwen" #{:io/process :io/console},
+   "swe" #{:io/process :io/console}},
+  :label #{:io/process :io/console}},
+ "script.scripts.test-pod-concurrency/conn"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{},
+   "gemini" #{},
+   "qwen" #{:io/fs :unknown/external},
+   "swe" #{}}},
+ "sente-browser.bootstrap/stop!"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{:concurrency :io/net :io/log :state/read :state/write},
+   "gemini" #{:io/net :io/log :state/read :state/write},
+   "qwen" #{:io/net :io/log :state/read :state/write},
+   "swe" #{:io/net :io/log :state/read :state/write}}},
+ "sente-browser.code-browser/fetch-file-content"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:io/fs :io/log},
+   "gemini" #{:io/fs :io/log},
+   "qwen" #{:io/fs :io/log},
+   "swe" #{:io/fs :io/log}},
+  :label #{:io/fs :io/log}},
+ "signet.chain/open?"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.chain/verify"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:nondet :unknown/dispatch :state/read :unknown/external :eval},
+   "gemini" #{:nondet :unknown/dispatch :state/read :eval},
+   "qwen" #{:nondet :unknown/java :state/read :eval},
+   "swe" #{:nondet :state/read :eval}}},
+ "signet.impl.jvm-secp256k1/detect-sig-format"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.impl.jvm/bigint->le-bytes"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.impl.jvm/ed25519-verify"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{}, "gemini" #{}, "qwen" #{:unknown/java}, "swe" #{}}},
+ "signet.impl.jvm/group-order"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.impl.jvm/split-bytes"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.impl.sodium/chacha20-poly1305-decrypt"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:state/read :unknown/external},
+   "gemini" #{:state/read},
+   "qwen" #{:unknown/external},
+   "swe" #{:unknown/java}}},
+ "signet.impl.sodium/sha-256"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:unknown/external},
+   "gemini" #{},
+   "qwen" #{:unknown/external},
+   "swe" #{}}},
+ "signet.impl.sodium/split-bytes"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.key/->Secp256k1KeyPair"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.password/derive!"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :state/read
+     :unknown/external
+     :state/write},
+   "gemini" #{:nondet :unknown/dispatch :state/read :state/write},
+   "qwen" #{:concurrency :unknown/dispatch :state/read :state/write},
+   "swe"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.session/map->EphemeralKeyPair"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.session/map->EphemeralPublicKey"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.shared/commitment"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :state/read
+     :state/write},
+   "gemini" #{:unknown/dispatch :state/read},
+   "qwen" #{:concurrency :unknown/dispatch :state/read},
+   "swe"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.sign/verify-edn"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:nondet :unknown/dispatch :state/read :unknown/external :eval},
+   "gemini" #{:nondet :unknown/dispatch :state/read :eval},
+   "qwen" #{:nondet :unknown/java :state/read :eval},
+   "swe" #{:nondet :state/read :eval}}},
+ "signet.ssh/bytes->str"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.vault.file/lock-options"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.vault.file/nonce"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.vault.file/save!"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :io/fs
+     :state/read
+     :unknown/external
+     :state/write},
+   "gemini"
+   #{:nondet :unknown/dispatch :io/fs :state/read :state/write},
+   "qwen" #{:nondet :unknown/dispatch :io/fs :state/read :state/write},
+   "swe"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.vault.file/start-timer!"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :unknown/external
+     :state/write},
+   "gemini"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write},
+   "qwen"
+   #{:concurrency
+     :nondet
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write},
+   "swe"
+   #{:concurrency
+     :nondet
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.vault.file/symbol-value"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "signet.vault/-generate-secret!"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:nondet :unknown/dispatch :state/write},
+   "gemini" #{:unknown/dispatch},
+   "qwen" #{:nondet :unknown/dispatch},
+   "swe" #{:nondet :unknown/dispatch}}},
+ "signet.vault/blank?"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:unknown/dispatch :state/read},
+   "gemini" #{:unknown/dispatch :state/read},
+   "qwen" #{:unknown/dispatch :state/read},
+   "swe" #{:unknown/dispatch :state/read}},
+  :label #{:unknown/dispatch :state/read}},
+ "signet.vault/hmac"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :state/read
+     :state/write},
+   "gemini" #{:unknown/dispatch :state/read},
+   "qwen" #{:concurrency :unknown/dispatch :state/read},
+   "swe"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.vault/lending-provider"
+ {:status :split,
+  :answers
+  {"chatgpt" #{},
+   "gemini" #{},
+   "qwen" #{:unknown/java :unknown/dispatch :unknown/param},
+   "swe" #{:unknown/param :state/write}}},
+ "signet.vault/public-key-record"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:state/read :unknown/external},
+   "gemini" #{:state/read},
+   "qwen" #{:unknown/java},
+   "swe" #{:unknown/java}}},
+ "signet.vault/sign"
+ {:status :split,
+  :answers
+  {"chatgpt"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :state/read
+     :state/write},
+   "gemini" #{:unknown/dispatch :state/read},
+   "qwen" #{:concurrency :unknown/dispatch :state/read},
+   "swe"
+   #{:concurrency
+     :unknown/dispatch
+     :unknown/param
+     :io/fs
+     :state/read
+     :state/write}}},
+ "signet.vault/unregister-vault!"
+ {:status :majority,
+  :answers
+  {"chatgpt"
+   #{:concurrency :unknown/dispatch :state/read :state/write},
+   "gemini" #{:unknown/dispatch :state/read :state/write},
+   "qwen" #{:concurrency :unknown/dispatch :state/read :state/write},
+   "swe" #{:concurrency :unknown/dispatch :state/read :state/write}}},
+ "signet.vault/vault"
+ {:status :unanimous,
+  :answers
+  {"chatgpt" #{:state/read},
+   "gemini" #{:state/read},
+   "qwen" #{:state/read},
+   "swe" #{:state/read}},
+  :label #{:state/read}},
+ "streamable-http.util/json-rpc-error"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.core/check-arity"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.core/evaluate"
+ {:status :split,
+  :answers
+  {"chatgpt" #{:unknown/external},
+   "gemini" #{},
+   "qwen" #{:unknown/dispatch :unknown/param},
+   "swe" #{}}},
+ "stroopwafel.datalog/adds-origin?"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.datalog/arity-mismatches"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.datalog/block-states"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{}, "gemini" #{}, "qwen" #{:state/read}, "swe" #{}}},
+ "stroopwafel.datalog/derive-round"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{}, "gemini" #{}, "qwen" #{:state/read}, "swe" #{}}},
+ "stroopwafel.datalog/eval-expr"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.datalog/fire-rule"
+ {:status :majority,
+  :answers
+  {"chatgpt" #{}, "gemini" #{}, "qwen" #{:state/read}, "swe" #{}}},
+ "stroopwafel.datalog/value="
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.datalog/variable?"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}},
+ "stroopwafel.datalog/visible?"
+ {:status :unanimous,
+  :answers {"chatgpt" #{}, "gemini" #{}, "qwen" #{}, "swe" #{}},
+  :label #{}}}
