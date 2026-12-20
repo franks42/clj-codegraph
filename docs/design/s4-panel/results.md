@@ -25,19 +25,19 @@ Each answer decides several functions below at once. Write it after `Answer:`; I
 
 The models split: forcing a delay returns a memoized value (pure), or it reads state (our analysis and Qwen). A `future` or `promise` deref would be `:concurrency` either way.
 
-- Answer: 
+- Answer: No. Forcing a delay has its body's effects (at first force), never a state read by itself.
 
 ### D2. Is checking whether an OS process is alive (`ProcessHandle.isAlive`) `:nondet`, `:io/process`, or `:unknown/java`?
 
 The hosted models say `:nondet` (the answer changes over time without starting or controlling a process); our analysis says `:io/process`; Qwen says `:unknown/java`. It repeats through every port-registry function that calls `process-alive?`.
 
-- Answer: 
+- Answer: `:nondet`. Looking up or observing a process (`ProcessHandle/of`, `current`, `isAlive`, `pid`) is `:nondet`; only starting or controlling one is `:io/process`.
 
 ### D3. Does acquiring a semaphore or lock (the vault's gate) count as `:concurrency`?
 
 The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `derive!`, `save!`).
 
-- Answer: 
+- Answer: No effect. Acquiring a lock or semaphore gives the continuation no value from another thread; "may block" is not tracked.
 
 ## For Frank: the voters disagree
 
@@ -50,7 +50,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Derefs vault registry and vault metadata atoms (plus optional :on-use hook) and dispatches -has? and -hmac on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · run-op derefs vault atoms and takes the gate semaphore; -hmac/-has? are protocol calls on an unknown provider; note-use! may invoke the stored :on-use callback, whose auto-lock can swap! state and write the vault file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · run-op derefs the vault registry and metadata atoms and takes a Semaphore gate (.acquire/.release); note-use! may call the file's :on-use callback (may lock or write); the -hmac protocol call goes to an unseen provider implementation
-- Decision: 
+- Decision:
 
 ### signet.vault/-generate-secret! (split)
 
@@ -59,7 +59,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:unknown/dispatch}` · medium · Dispatches on the Provider protocol whose concrete implementation is not visible.
 - swe: `#{:nondet :unknown/dispatch}` · medium · protocol method dispatching to an unseen provider implementation; the contract is to create random secret bytes, so a CSPRNG is involved
 - qwen (observer): `#{:nondet :unknown/dispatch}` · low · a protocol method with no implementation here: the concrete provider decides (the docs say it creates n random secret bytes, so likely nondet CSPRNG use)
-- Decision: 
+- Decision:
 
 ### signet.shared/commitment (split)
 
@@ -68,7 +68,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Calls signet.vault/hmac, which derefs vault atoms and dispatches -has? and -hmac on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · via vault/hmac's run-op: vault atom derefs, gate semaphore, -hmac protocol dispatch, and the stored :on-use callback whose auto-lock can swap! state and write the file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · vault/hmac run-op derefs vault atoms and takes the gate Semaphore; -hmac dispatches to an unseen provider
-- Decision: 
+- Decision:
 
 ### signet.vault/sign (split)
 
@@ -77,7 +77,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Derefs vault registry and vault metadata atoms and dispatches -has?, -alg, and -sign on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · run-op derefs vault atoms and takes the gate; -alg/-sign/-has? are protocol calls on an unknown provider; the :on-use callback may auto-lock, writing state and the vault file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · run-op derefs vault atoms and takes the gate Semaphore (note-use! may run the file's :on-use); -alg/-sign dispatch to an unseen provider implementation
-- Decision: 
+- Decision:
 
 ### signet.password/derive! (split)
 
@@ -86,7 +86,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:nondet :state/read :state/write :unknown/dispatch}` · medium · Reads and mutates vault atoms (and wipes the caller's password byte array), generates random temporary entry IDs, and dispatches Provider protocol methods.
 - swe: `#{:concurrency :io/fs :nondet :state/read :state/write :unknown/dispatch :unknown/param}` · medium · swap!/swap-vals! on vault atoms and gate locking; -argon2id/-adopt!/-move!/-destroy! protocol calls on an unknown provider; new random entry ids; destroy-material! mutates secret material; note-use! may invoke the :on-use callback which can write the file
 - qwen (observer): `#{:concurrency :state/read :state/write :unknown/dispatch}` · medium · argon2id!/hmac/promote!/destroy-temp! read and write vault atoms (swap!, swap-vals!), take gate Semaphores and call protocol methods (-argon2id, -hmac, -move!, -destroy!) on unseen providers; adopt-temp! may destroy the caller's password material
-- Decision: 
+- Decision:
 
 ### bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! (split)
 
@@ -95,7 +95,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :state/write :unknown/java}` · medium · Consumes characters from the caller's BufferedReader (mutating the reader and reading from its unknown underlying stream) and logs parse errors via taoensso.trove.
 - swe: `#{:io/fs :io/log}` · medium · reads headers and body from the given BufferedReader (stream I/O) and trove/log! on JSON parse failure
 - qwen (observer): `#{:io/log :unknown/java}` · medium · blocking reads from the passed BufferedReader stream (its underlying transport is unknown); logs via trove on a JSON parse error
-- Decision: 
+- Decision:
 
 ### bb-mcp-server.port-registry/set-instance-info! (majority)
 
@@ -104,7 +104,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:nondet :state/write}` · high · Resets the !instance-info atom and reads the current OS process PID from ProcessHandle/current.
 - swe: `#{:state/write}` · high · reset! on !instance-info; ProcessHandle/current .pid just reads the JVM's own fixed pid
 - qwen (observer): `#{:state/write}` · high · reset! sets the !instance-info atom; ProcessHandle/current only reads the current pid
-- Decision: 
+- Decision: `#{:nondet :state/write}` (D2: `ProcessHandle/current` and `.pid` are `:nondet`)
 
 ### signet.vault/public-key-record (majority)
 
@@ -113,16 +113,16 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read}` · medium · Derives public key bytes via backend functions that read mutable guarded-memory nacljc secrets when given non-byte material.
 - swe: `#{:unknown/java}` · medium · pure for byte material, but a nacljc secret argument is read through backend Java/native interop whose effects are not fully visible
 - qwen (observer): `#{:unknown/java}` · medium · calls backend functions resolved via ns-resolve (sodium or JCA); pure for byte material but may read a nacljc secret, whose behavior is not determinable here
-- Decision: 
+- Decision:
 
 ### build/install (majority)
 
 - Disputed: `#{:io/process}` · our analysis: `#{:io/console :state/read :unknown/external}`
 - chatgpt: `#{:io/console :io/fs :io/net :io/process :unknown/external}` · medium · Builds and installs files and prints progress; forcing basis can download dependencies or run Git, while further effects of the unshown build internals remain uncertain.
-- gemini: `#{:io/console :io/fs :io/net}` · high · Prints progress with println, deletes/copies/writes build artifacts and installs to ~/.m2 via tools.build, and resolves basis dependencies that may access Maven repositories.
-- swe: `#{:io/console :io/fs :io/net}` · high · println output; jar/clean delete and write files; b/install writes to ~/.m2 and realizing the basis delay may resolve deps over the network
-- qwen (observer): `#{:io/console :io/fs :io/net :state/read}` · medium · println writes to stdout; the jar/install tools-build calls delete, copy, write and install files under target and ~/.m2; @basis derefs a delay whose create-basis may fetch dependencies from Maven repos (and caches them to the local repo)
-- Decision: 
+- gemini: `#{:io/console :io/fs :io/net}` · high · Prints progress with println, deletes/copies/writes build artifacts and installs to \~/.m2 via tools.build, and resolves basis dependencies that may access Maven repositories.
+- swe: `#{:io/console :io/fs :io/net}` · high · println output; jar/clean delete and write files; b/install writes to \~/.m2 and realizing the basis delay may resolve deps over the network
+- qwen (observer): `#{:io/console :io/fs :io/net :state/read}` · medium · println writes to stdout; the jar/install tools-build calls delete, copy, write and install files under target and \~/.m2; @basis derefs a delay whose create-basis may fetch dependencies from Maven repos (and caches them to the local repo)
+- Decision:
 
 ### signet.vault/lending-provider (majority)
 
@@ -130,8 +130,8 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - chatgpt: `#{}` (pure) · high · Constructs closures and a provider object without invoking the supplied storage functions or the returned provider's methods.
 - gemini: `#{}` (pure) · high · Purely constructs and returns a reified Provider/Lending value over the given function map without invoking any of those functions.
 - swe: `#{:state/write :unknown/param}` · medium · returns a reified provider whose methods call the supplied storage functions (generate!, adopt!, with-material, etc.) and impl/destroy-material!, which wipes mutable secret material
-- qwen (observer): `#{:unknown/dispatch :unknown/java :unknown/param}` · medium · the reified Provider methods call the caller-supplied storage functions (with-material, adopt!, export, ...) for their effects; protocol methods are dispatched to unseen provider implementations; backend impl/* crypto calls are unknown/java
-- Decision: 
+- qwen (observer): `#{:unknown/dispatch :unknown/java :unknown/param}` · medium · the reified Provider methods call the caller-supplied storage functions (with-material, adopt!, export, ...) for their effects; protocol methods are dispatched to unseen provider implementations; backend impl/\* crypto calls are unknown/java
+- Decision:
 
 ### signet.impl.sodium/chacha20-poly1305-decrypt (majority)
 
@@ -140,7 +140,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read}` · medium · Decrypts via nacljc, which reads mutable guarded-memory secret state when passed a nacljc secret key.
 - swe: `#{:unknown/java}` · medium · delegates to nacljc.core; pure for a byte-array key but a nacljc secret argument is read through native interop whose effects are not fully visible
 - qwen (observer): `#{:unknown/external}` · medium · delegates to nacljc.core/chacha20-poly1305-decrypt; pure for byte arrays but may read a nacljc secret held in guarded memory
-- Decision: 
+- Decision:
 
 ### signet.vault/unregister-vault! (majority)
 
@@ -149,7 +149,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :state/write :unknown/dispatch}` · medium · Derefs and swaps the vaults atom and calls Provider protocol methods -kids and -destroy! on the vault's provider.
 - swe: `#{:concurrency :state/read :state/write :unknown/dispatch}` · high · derefs and swap!s the vaults atom; with-write acquires the gate semaphore; -kids/-destroy! are protocol calls on an unknown provider
 - qwen (observer): `#{:concurrency :state/read :state/write :unknown/dispatch}` · medium · derefs the vaults atom and swap! removes the id; with-write takes a Semaphore gate (.acquire/.release); -kids/-destroy! dispatch to an unseen provider
-- Decision: 
+- Decision: `#{:state/read :state/write}` (D3: the gate is no effect; then all voters agree)
 
 ### signet.vault.file/save! (majority)
 
@@ -158,7 +158,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/fs :nondet :state/read :state/write :unknown/dispatch}` · medium · Reads and updates vault/file-state atoms, draws random salt/entry-id bytes, dispatches Provider protocol operations to wrap and encrypt secrets, and atomically writes the vault file.
 - swe: `#{:concurrency :io/fs :nondet :state/read :state/write :unknown/dispatch :unknown/param}` · high · write-file! draws a random salt, writes the file atomically and swap!s state; vault/provider protocol ops (-hkdf/-wrap/-aead-encrypt/-destroy!) and gate/locking synchronization; run-op's :on-use callback may fire
 - qwen (observer): `#{:io/fs :nondet :state/read :state/write :unknown/dispatch}` · medium · write-file! draws impl/random-bytes (CSPRNG), encrypts and writes the vault file via NIO, swaps the file-state atom; vault/snapshot/derive!/destroy-temp! read and write vault atoms and take gates; protocol provider calls are unseen
-- Decision: 
+- Decision: `#{:io/fs :nondet :state/read :state/write}` (D3: `locking` is no effect; then all voters agree)
 
 ### rest-api.core/create-rest-router (majority)
 
@@ -167,7 +167,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{}` (pure) · high · Aliases rest-api.handlers/create-rest-router, which purely constructs and returns a Ring handler closure without invoking any handlers or callbacks.
 - swe: `#{:io/log :io/net :unknown/param}` · medium · the returned router logs via trove/log!, slurps the request body stream, and invokes caller-supplied fns (list-tools-fn, get-tool-in-module-fn, server-info-fn and the tool's stored :handler)
 - qwen (observer): `#{:io/log :unknown/param}` · medium · the returned router calls the config-supplied callbacks (list-tools-fn, get-tool-in-module-fn, and the handler inside a tool record) so its effects depend on the caller; the handlers themselves log via trove
-- Decision: 
+- Decision:
 
 ### code-browser.sources.runtime/runtime-info (majority)
 
@@ -176,7 +176,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :unknown/dispatch :unknown/param}` · medium · Open multimethod whose unseen defmethod implementations log via taoensso.trove and invoke the caller-supplied eval-fn parameter.
 - swe: `#{:io/log :unknown/dispatch :unknown/param}` · medium · defmulti dispatch on runtime-type to an unseen method; methods call the eval-fn parameter (remote code evaluation) and may log via trove
 - qwen (observer): `#{:unknown/dispatch :unknown/param}` · medium · a multimethod whose implementations are not shown (the method bodies call the caller-supplied eval-fn); dispatch alone only calls its pure dispatch function
-- Decision: 
+- Decision:
 
 ### sente-browser.bootstrap/stop! (majority)
 
@@ -185,7 +185,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :io/net :state/read :state/write}` · medium · Derefs and resets the !server atom, invokes the stored http-kit stop function to close the HTTP server, and logs via taoensso.trove.
 - swe: `#{:io/log :io/net :state/read :state/write}` · high · derefs and reset!s !server; calling the stored http-kit stop fn shuts down the HTTP server; trove/log!
 - qwen (observer): `#{:io/log :io/net :state/read :state/write}` · high · derefs the !server atom, calls http-kit's stop on the server (shuts down the HTTP listener), reset! to nil and trove logs
-- Decision: 
+- Decision:
 
 ## For Frank: spot checks of settled answers
 
@@ -198,7 +198,7 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Updates the !registry atom with swap! and logs unregistration via taoensso.trove.
   - swe: swap! on !registry and trove/log!
   - qwen (observer): swap! updates the !registry atom and trove logs
-- Check: 
+- Check:
 
 ### bb-mcp-server.port-registry/get-port
 
@@ -207,7 +207,7 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Reads the port file from disk via read-port-file and logs via taoensso.trove if reading fails.
   - swe: read-port-file slurps the port file and logs on parse error
   - qwen (observer): read-port-file slurps the port file and logs via trove on error
-- Check: 
+- Check:
 
 ### bb-mcp-server.port-registry/delete-port-file!
 
@@ -216,4 +216,4 @@ Shared blind spots don't show up as disagreement. Please check these 3 randomly 
   - gemini: Checks existence and deletes the port file via java.io.File and logs deletion via taoensso.trove.
   - swe: java.io.File .exists/.delete and taoensso.trove/log! on the delete path
   - qwen (observer): checks .exists and calls .delete on the port file via java.io.File, then logs with trove
-- Check: 
+- Check:

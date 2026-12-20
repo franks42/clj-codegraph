@@ -277,7 +277,7 @@
                              :let [[_ fqn] (re-find #"^(\S+)" block)
                                    [_ v] (re-find #"- (?:Decision|Check):[ \t]*(\S[^\n]*)" block)]
                              :when (and fqn v)]
-                         [fqn (if (= "ok" (str/trim v)) (get unanimous fqn) (set (edn/read-string v)))]))]
+                         [fqn (if (= "ok" (str/trim v)) (get unanimous fqn) (set (edn/read-string (str/replace v "`" ""))))]))]
     (merge unanimous (into {} (remove (comp nil? val) frank)))))
 
 (defn score [in & [panel-dir]]

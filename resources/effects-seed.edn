@@ -27,7 +27,7 @@
   clojure.core/shuffle #{:nondet} clojure.core/random-uuid #{:nondet} clojure.core/random-sample #{:nondet}
   clojure.core/future #{:concurrency} clojure.core/future-call #{:concurrency} clojure.core/pmap #{:concurrency}
   clojure.core/pcalls #{:concurrency} clojure.core/pvalues #{:concurrency} clojure.core/promise #{:concurrency}
-  clojure.core/deliver #{:concurrency} clojure.core/agent #{:concurrency} clojure.core/locking #{:concurrency}
+  clojure.core/deliver #{:concurrency} clojure.core/agent #{:concurrency}
   clojure.core/shutdown-agents #{:concurrency} clojure.core/future-cancel #{:concurrency}
   clojure.core/eval #{:eval} clojure.core/load-string #{:eval} clojure.core/load-file #{:eval} clojure.core/load #{:eval}
   clojure.core/require #{:eval} clojure.core/use #{:eval} clojure.core/requiring-resolve #{:eval}
@@ -39,7 +39,15 @@
   clojure.core/tap> #{:io/log}
   clojure.pprint/pprint #{:io/console} clojure.pprint/print-table #{:io/console}
   clojure.test/run-tests #{:io/console} clojure.test/run-all-tests #{:io/console}
-  clojure.edn/read #{:io/fs}}
+  clojure.edn/read #{:io/fs}
+  ;; D3 (2026-12-20): locks and semaphores carry no effect (clojure.core/locking, Semaphore
+  ;; acquire/release): the continuation gets no value from another thread. "May block" is not tracked.
+  ;; tools.build (S4 panel, 2026-12-20): create-basis resolves deps (may download), the rest write files
+  clojure.tools.build.api/create-basis #{:io/fs :io/net} clojure.tools.build.api/delete #{:io/fs}
+  clojure.tools.build.api/copy-dir #{:io/fs} clojure.tools.build.api/copy-file #{:io/fs}
+  clojure.tools.build.api/write-pom #{:io/fs} clojure.tools.build.api/jar #{:io/fs} clojure.tools.build.api/uber #{:io/fs}
+  clojure.tools.build.api/install #{:io/fs} clojure.tools.build.api/compile-clj #{:io/fs :io/process}
+  clojure.tools.build.api/pom-path #{} clojure.tools.build.api/resolve-path #{}}
 
  ;; Every var in these namespaces has these effects, except :pure-vars.
  :namespaces
@@ -80,7 +88,8 @@
  {java.lang.System/exit #{:io/process} java.lang.System/currentTimeMillis #{:nondet} java.lang.System/nanoTime #{:nondet}
   java.lang.System/getProperty #{:state/read} java.lang.System/getenv #{:state/read} java.lang.System/setProperty #{:state/write}
   java.lang.Thread/sleep #{:concurrency} java.lang.Thread/currentThread #{:concurrency}
-  java.lang.ProcessHandle/of #{:io/process} java.lang.ProcessHandle/current #{:io/process}
+  ;; D2 (2026-12-20): looking up or observing a process is :nondet; starting or controlling one is :io/process
+  java.lang.ProcessHandle/of #{:nondet} java.lang.ProcessHandle/current #{:nondet}
   java.lang.Runtime/getRuntime #{:io/process} java.io.File/createTempFile #{:io/fs}
   java.time.Instant/now #{:nondet} java.time.ZoneId/systemDefault #{:state/read} java.lang.Class/forName #{:eval}
   java.util.UUID/randomUUID #{:nondet}}
@@ -93,11 +102,12 @@
  #{getName getMessage charAt endsWith startsWith toUpperCase toLowerCase trim length substring indexOf
    contains equals hashCode toString isPresent getBytes encodeToString decode encode getClassName getPath
    style foreground background append toAttributedString isEmpty split replace matches format getCause
-   getData toEpochMilli plusMillis getKey getValue keySet values size}
+   getData toEpochMilli plusMillis getKey getValue keySet values size
+   acquire release tryAcquire availablePermits}
  :method-effects
  {exists #{:io/fs} delete #{:io/fs} listFiles #{:io/fs} mkdirs #{:io/fs} isFile #{:io/fs} isDirectory #{:io/fs}
   getAbsolutePath #{:state/read} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
-  start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:io/process} pid #{:io/process}
+  start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:nondet} pid #{:nondet}
   destroy #{:io/process} destroyForcibly #{:io/process} exec #{:io/process} directory #{:io/process}
   await #{:concurrency} countDown #{:concurrency} addShutdownHook #{:state/write} flush #{:io/console}
   write #{:io/fs} close #{:io/fs} read #{:io/fs} readLine #{:io/console} println #{:io/console}}}

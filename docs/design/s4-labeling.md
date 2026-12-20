@@ -1,6 +1,6 @@
 # S4 effect labeling and purity survey
 
-**Status:** for Frank to label. Generated 2026-12-19 by `bb tools/s4/sheet.clj make` from the pinned commit snapshots (labels already in the sheet are kept on regeneration). Score with `bb tools/s4/sheet.clj score`.
+**Status:** for Frank to label. Generated 2026-12-20 by `bb tools/s4/sheet.clj make` from the pinned commit snapshots (labels already in the sheet are kept on regeneration). Score with `bb tools/s4/sheet.clj score`.
 
 ## How to label
 
@@ -36,26 +36,22 @@ Computed over all non-test, non-macro vars of the pinned snapshots. "Read-only" 
 
 | Shade | Vars | Share |
 | ----- | ---- | ----- |
-| pure | 43 | 61% |
+| pure | 47 | 66% |
 | pure-modulo-logging | 0 | 0% |
-| read-only | 5 | 7% |
-| impure | 4 | 6% |
+| read-only | 0 | 0% |
+| impure | 5 | 7% |
 | unknown | 19 | 27% |
 
-Read-only vars that would be pure if one reader took its input as a value (top readers):
-
-| Reader | Reads | Read-only vars it accounts for |
-| ------ | ----- | ------------------------------ |
-| `stroopwafel.datalog/candidates` | state | 5 |
+No read-only vars attributable to a single reader.
 
 ### signet (539 non-test vars)
 
 | Shade | Vars | Share |
 | ----- | ---- | ----- |
-| pure | 220 | 41% |
+| pure | 219 | 41% |
 | pure-modulo-logging | 0 | 0% |
 | read-only | 26 | 5% |
-| impure | 149 | 28% |
+| impure | 150 | 28% |
 | unknown | 144 | 27% |
 
 Read-only vars that would be pure if one reader took its input as a value (top readers):
@@ -77,16 +73,16 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 | ----- | ---- | ----- |
 | pure | 665 | 34% |
 | pure-modulo-logging | 93 | 5% |
-| read-only | 211 | 11% |
-| impure | 910 | 47% |
-| unknown | 68 | 3% |
+| read-only | 218 | 11% |
+| impure | 902 | 46% |
+| unknown | 69 | 4% |
 
 Read-only vars that would be pure if one reader took its input as a value (top readers):
 
 | Reader | Reads | Read-only vars it accounts for |
 | ------ | ----- | ------------------------------ |
 | `mcp-http.session/get-session` | state | 7 |
-| `mcp-nrepl.state.connection/get-nickname-for-connection` | state | 6 |
+| `mcp-nrepl.state.connection/get-validated-browser-connections` | state | 6 |
 | `http-core.util/current-time-ms` | time | 6 |
 | `ai-orchestrator.registry/get-instance-info` | state | 5 |
 | `sente-browser.server/all-connections` | state | 5 |
@@ -106,14 +102,14 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 - Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` · shade **impure**
   - `:eval` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → signet.sign/verify → signet.sign/secp256k1-fn → clojure.core/requiring-resolve
   - `:nondet` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → java.lang.System/currentTimeMillis
-  - `:state/read` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → signet.key/lookup:1 → signet.key/lookup:2 → clojure.core/deref
+  - `:state/read` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → signet.sign/verify → signet.vault/public-key → clojure.core/deref
   - `:unknown/external` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → cedn.core/canonical-bytes
   - `:unknown/param` ← signet.sign/verify-edn:1 → signet.sign/verify-edn:2 → signet.sign/verify → local/expr/secp256k1-fn
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
   - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.sign/verify-edn:2` (`java.lang.System/currentTimeMillis`), inherited
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.key/lookup:2` (`clojure.core/deref`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/public-key` (`clojure.core/deref`), inherited
   - [ ] pass resolved fns/vars in instead of resolving them at runtime ← resolves at runtime in `signet.sign/secp256k1-fn` (`clojure.core/requiring-resolve`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.sign/verify` (`local/expr/secp256k1-fn`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
@@ -212,10 +208,10 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 4. bb-mcp-server.port-registry/check-nickname-available!
 
 - Where: `src/bb_mcp_server/port_registry.clj:228` · snapshot `commit:638abc04eb6e` · hash `ea79f2f666c8` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
+- Inferred: `#{:io/fs :io/log :nondet :unknown/java}` · shade **impure**
+  - `:nondet` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/process-alive? → ./isAlive
   - `:io/fs` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/read-port-file:1 → clojure.core/slurp
   - `:io/log` ← bb-mcp-server.port-registry/check-nickname-available! → taoensso.trove/log!
-  - `:io/process` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/process-alive? → ./isAlive
   - `:unknown/java` ← bb-mcp-server.port-registry/check-nickname-available! → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
@@ -291,7 +287,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/bb_mcp_server/port_registry.clj:156` · snapshot `commit:638abc04eb6e` · hash `497e2cedd8c5` · T8
 - Inferred: `#{:io/fs :io/log}` · shade **impure**
-  - `:io/fs` ← bb-mcp-server.port-registry/delete-port-file!:0 → bb-mcp-server.port-registry/delete-port-file!:1 → ./exists
+  - `:io/fs` ← bb-mcp-server.port-registry/delete-port-file!:0 → bb-mcp-server.port-registry/delete-port-file!:1 → ./delete
   - `:io/log` ← bb-mcp-server.port-registry/delete-port-file!:0 → bb-mcp-server.port-registry/delete-port-file!:1 → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
@@ -321,7 +317,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/bb_mcp_server/port_registry.clj:107` · snapshot `commit:638abc04eb6e` · hash `dfee2c5cf01f` · T8
 - Inferred: `#{:io/fs}` · shade **impure**
-  - `:io/fs` ← bb-mcp-server.port-registry/ensure-ports-dir! → ./exists
+  - `:io/fs` ← bb-mcp-server.port-registry/ensure-ports-dir! → ./mkdirs
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
@@ -437,10 +433,10 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 13. bb-mcp-server.port-registry/list-instances
 
 - Where: `src/bb_mcp_server/port_registry.clj:258` · snapshot `commit:638abc04eb6e` · hash `d76c332de86c` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
+- Inferred: `#{:io/fs :io/log :nondet :unknown/java}` · shade **impure**
+  - `:nondet` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./isAlive
   - `:io/fs` ← bb-mcp-server.port-registry/list-instances → ./listFiles
-  - `:io/log` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/read-port-file:1 → taoensso.trove/log!
-  - `:io/process` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./isAlive
+  - `:io/log` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file!:1 → taoensso.trove/log!
   - `:unknown/java` ← bb-mcp-server.port-registry/list-instances → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
@@ -497,8 +493,8 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 16. bb-mcp-server.port-registry/process-alive?
 
 - Where: `src/bb_mcp_server/port_registry.clj:199` · snapshot `commit:638abc04eb6e` · hash `18f97672ed0b` · T8
-- Inferred: `#{:io/process :unknown/java}` · shade **impure**
-  - `:io/process` ← bb-mcp-server.port-registry/process-alive? → ./isAlive
+- Inferred: `#{:nondet :unknown/java}` · shade **unknown**
+  - `:nondet` ← bb-mcp-server.port-registry/process-alive? → ./isAlive
   - `:unknown/java` ← bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
@@ -584,8 +580,8 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 19. bb-mcp-server.port-registry/set-instance-info!
 
 - Where: `src/bb_mcp_server/port_registry.clj:90` · snapshot `commit:638abc04eb6e` · hash `81bf1417dacc` · T8
-- Inferred: `#{:io/process :state/write}` · shade **impure**
-  - `:io/process` ← bb-mcp-server.port-registry/set-instance-info! → ./pid
+- Inferred: `#{:nondet :state/write}` · shade **impure**
+  - `:nondet` ← bb-mcp-server.port-registry/set-instance-info! → java.lang.ProcessHandle/current
   - `:state/write` ← bb-mcp-server.port-registry/set-instance-info! → clojure.core/reset!
 - [ ] inferred is right
 - Label: 
@@ -633,10 +629,10 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 21. bb-mcp-server.port-registry/validate-port-file!
 
 - Where: `src/bb_mcp_server/port_registry.clj:209` · snapshot `commit:638abc04eb6e` · hash `3545dd964d5b` · T8
-- Inferred: `#{:io/fs :io/log :io/process :unknown/java}` · shade **impure**
-  - `:io/fs` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/read-port-file:1 → clojure.core/slurp
+- Inferred: `#{:io/fs :io/log :nondet :unknown/java}` · shade **impure**
+  - `:nondet` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./isAlive
+  - `:io/fs` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/delete-port-file!:1 → ./delete
   - `:io/log` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → taoensso.trove/log!
-  - `:io/process` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./isAlive
   - `:unknown/java` ← bb-mcp-server.port-registry/validate-port-file!:0 → bb-mcp-server.port-registry/validate-port-file!:1 → bb-mcp-server.port-registry/process-alive? → ./get
 - [ ] inferred is right
 - Label: 
@@ -711,15 +707,14 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 23. signet.vault/hmac
 
 - Where: `src/signet/vault.cljc:853` · snapshot `commit:ec08f9f81535` · hash `5b3131beba9a`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
-  - `:state/read` ← signet.vault/hmac → signet.vault/run-op → signet.vault/note-use! → clojure.core/deref
-  - `:unknown/java` ← signet.vault/hmac → signet.vault/run-op → signet.vault/with-read → ./release
-  - `:unknown/param` ← signet.vault/hmac → signet.vault/-hmac → local/with-material
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
+  - `:state/read` ← signet.vault/hmac → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
+  - `:unknown/param` ← signet.vault/hmac → signet.vault/run-op → local/f
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/note-use!` (`clojure.core/deref`), inherited
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-hmac` (`local/with-material`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/run-op` (`local/f`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -773,14 +768,13 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 26. build/install
 
 - Where: `build.clj:60` · snapshot `commit:ec08f9f81535` · hash `0a1c5a62370e`
-- Inferred: `#{:io/console :state/read :unknown/external}` · shade **impure**
+- Inferred: `#{:io/console :io/fs :io/net}` · shade **impure**
   - `:io/console` ← build/install → clojure.core/println
-  - `:state/read` ← build/install → clojure.core/deref
-  - `:unknown/external` ← build/install → clojure.tools.build.api/install
+  - `:io/fs` ← build/install → clojure.tools.build.api/install
+  - `:io/net` ← build/install → build/basis → clojure.tools.build.api/create-basis
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `build/install` (`clojure.core/deref`)
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -805,11 +799,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/signet/vault.cljc:106` · snapshot `commit:ec08f9f81535` · hash `c9ae7680deb8`
 - Inferred: `#{:unknown/param}` · shade **unknown**
-  - `:unknown/param` ← signet.vault/lending-provider → local/f
+  - `:unknown/param` ← signet.vault/lending-provider → local/with-material
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/lending-provider` (`local/f`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/lending-provider` (`local/with-material`)
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1013,16 +1007,15 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 35. signet.vault/unregister-vault!
 
 - Where: `src/signet/vault.cljc:362` · snapshot `commit:ec08f9f81535` · hash `062780ef533a`
-- Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` · shade **impure**
+- Inferred: `#{:state/read :state/write :unknown/param}` · shade **impure**
   - `:state/read` ← signet.vault/unregister-vault! → clojure.core/deref
   - `:state/write` ← signet.vault/unregister-vault! → clojure.core/swap!
-  - `:unknown/java` ← signet.vault/unregister-vault! → signet.vault/with-write → ./acquire
-  - `:unknown/param` ← signet.vault/unregister-vault! → signet.vault/-destroy! → local/destroy!
+  - `:unknown/param` ← signet.vault/unregister-vault! → signet.vault/with-write → local/f
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
   - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/unregister-vault!` (`clojure.core/deref`)
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-destroy!` (`local/destroy!`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/with-write` (`local/f`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1060,14 +1053,14 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 - Inferred: `#{:eval :nondet :state/read :unknown/external :unknown/param}` · shade **impure**
   - `:eval` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → signet.sign/verify → signet.sign/secp256k1-fn → clojure.core/requiring-resolve
   - `:nondet` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → signet.sign/verify-edn:2 → java.lang.System/currentTimeMillis
-  - `:state/read` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → signet.sign/verify → signet.sign/secp256k1-fn → java.lang.System/getProperty
+  - `:state/read` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → signet.sign/verify → signet.vault/public-key → clojure.core/deref
   - `:unknown/external` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → cedn.core/canonical-bytes
   - `:unknown/param` ← signet.chain/verify:1 → signet.chain/verify:2 → signet.chain/verify* → signet.sign/verify → local/expr/secp256k1-fn
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
   - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.sign/verify-edn:2` (`java.lang.System/currentTimeMillis`), inherited
-  - [ ] pass config/env values in instead of reading them ← reads config/env in `signet.sign/secp256k1-fn` (`java.lang.System/getProperty`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/public-key` (`clojure.core/deref`), inherited
   - [ ] pass resolved fns/vars in instead of resolving them at runtime ← resolves at runtime in `signet.sign/secp256k1-fn` (`clojure.core/requiring-resolve`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.sign/verify` (`local/expr/secp256k1-fn`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
@@ -1181,20 +1174,20 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/signet/vault/file.clj:496` · snapshot `commit:ec08f9f81535` · hash `330227ab4c0c`
 - Inferred: `#{:concurrency :io/process :nondet :state/read :state/write :unknown/external :unknown/java :unknown/param}` · shade **impure**
-  - `:concurrency` ← signet.vault.file/start-timer! → java.lang.Thread/sleep
-  - `:nondet` ← signet.vault.file/start-timer! → signet.vault.file/auto-lock! → signet.vault.file/now-ms → signet.vault.file/default-clock → java.lang.System/nanoTime
+  - `:concurrency` ← signet.vault.file/start-timer! → ./start
+  - `:nondet` ← signet.vault.file/start-timer! → signet.vault.file/now-ms → signet.vault.file/default-clock → java.lang.System/nanoTime
   - `:io/process` ← signet.vault.file/start-timer! → ./start
   - `:state/read` ← signet.vault.file/start-timer! → clojure.core/deref
   - `:state/write` ← signet.vault.file/start-timer! → clojure.core/swap!
   - `:unknown/external` ← signet.vault.file/start-timer! → signet.vault.file/auto-lock! → signet.vault.file/write-file! → cedn.core/canonical-bytes
   - `:unknown/java` ← signet.vault.file/start-timer! → ./setDaemon
-  - `:unknown/param` ← signet.vault.file/start-timer! → signet.vault.file/auto-lock! → signet.vault.file/lock-now! → signet.vault/clear! → signet.vault/-kids → local/kids
+  - `:unknown/param` ← signet.vault.file/start-timer! → signet.vault.file/notify! → local/f
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
   - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `signet.vault.file/default-clock` (`java.lang.System/nanoTime`), inherited
   - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault.file/start-timer!` (`clojure.core/deref`)
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-kids` (`local/kids`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault.file/notify!` (`local/f`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1294,15 +1287,14 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 44. signet.shared/commitment
 
 - Where: `src/signet/shared.clj:125` · snapshot `commit:ec08f9f81535` · hash `293c0ab3fa87`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
-  - `:state/read` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → signet.vault/note-use! → clojure.core/deref
-  - `:unknown/java` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → signet.vault/with-read → ./release
-  - `:unknown/param` ← signet.shared/commitment → signet.vault/hmac → signet.vault/-hmac → local/with-material
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
+  - `:state/read` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
+  - `:unknown/param` ← signet.shared/commitment → signet.vault/hmac → signet.vault/run-op → local/f
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/note-use!` (`clojure.core/deref`), inherited
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-hmac` (`local/with-material`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/run-op` (`local/f`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1318,18 +1310,17 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 45. signet.vault.file/save!
 
 - Where: `src/signet/vault/file.clj:548` · snapshot `commit:ec08f9f81535` · hash `ed986fc98126`
-- Inferred: `#{:concurrency :state/read :state/write :unknown/external :unknown/java :unknown/param}` · shade **impure**
-  - `:concurrency` ← signet.vault.file/save! → clojure.core/locking
+- Inferred: `#{:state/read :state/write :unknown/external :unknown/java :unknown/param}` · shade **impure**
   - `:state/read` ← signet.vault.file/save! → signet.vault.file/unlocked-state → clojure.core/deref
   - `:state/write` ← signet.vault.file/save! → signet.vault.file/write-file! → clojure.core/swap!
   - `:unknown/external` ← signet.vault.file/save! → signet.vault.file/write-file! → cedn.core/canonical-bytes
-  - `:unknown/java` ← signet.vault.file/save! → signet.vault.file/write-file! → signet.vault/aead-encrypt → signet.vault/run-op → signet.vault/with-read → ./release
-  - `:unknown/param` ← signet.vault.file/save! → signet.vault.file/write-file! → signet.vault/destroy-temp! → signet.vault/-destroy! → local/destroy!
+  - `:unknown/java` ← signet.vault.file/save! → signet.vault.file/write-file! → signet.vault.file/write-atomically! → ./toPath
+  - `:unknown/param` ← signet.vault.file/save! → signet.vault.file/write-file! → signet.vault/aead-encrypt → signet.vault/-aead-encrypt → local/with-material
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
   - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault.file/unlocked-state` (`clojure.core/deref`), inherited
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-destroy!` (`local/destroy!`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-aead-encrypt` (`local/with-material`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1399,14 +1390,13 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 48. signet.vault/sign
 
 - Where: `src/signet/vault.cljc:828` · snapshot `commit:ec08f9f81535` · hash `536a5ede6d45`
-- Inferred: `#{:state/read :unknown/java :unknown/param}` · shade **unknown**
-  - `:state/read` ← signet.vault/sign → signet.vault/run-op → signet.vault/note-use! → clojure.core/deref
-  - `:unknown/java` ← signet.vault/sign → signet.vault/run-op → signet.vault/with-read → ./release
+- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
+  - `:state/read` ← signet.vault/sign → signet.vault/run-op → signet.vault/quiet? → clojure.core/deref
   - `:unknown/param` ← signet.vault/sign → signet.vault/-sign → local/with-material
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/note-use!` (`clojure.core/deref`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/quiet?` (`clojure.core/deref`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-sign` (`local/with-material`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
@@ -1442,15 +1432,15 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/signet/password.clj:60` · snapshot `commit:ec08f9f81535` · hash `95dafc9397e6`
 - Inferred: `#{:state/read :state/write :unknown/java :unknown/param}` · shade **impure**
-  - `:state/read` ← signet.password/derive! → signet.password/kid-of → signet.vault/hmac → signet.vault/run-op → signet.vault/note-use! → clojure.core/deref
-  - `:state/write` ← signet.password/derive! → signet.vault/destroy-temp! → clojure.core/swap!
-  - `:unknown/java` ← signet.password/derive! → signet.password/kid-of → signet.vault/hmac → signet.vault/run-op → signet.vault/with-read → ./release
-  - `:unknown/param` ← signet.password/derive! → signet.password/kid-of → signet.vault/hmac → signet.vault/-hmac → local/with-material
+  - `:state/read` ← signet.password/derive! → signet.vault/argon2id! → signet.vault/vault → clojure.core/deref
+  - `:state/write` ← signet.password/derive! → signet.vault/argon2id! → signet.vault/destroy! → clojure.core/swap!
+  - `:unknown/java` ← signet.password/derive! → signet.vault/argon2id! → signet.vault/adopt-temp! → signet.vault/with-new-temps → signet.vault/new-entry-id → signet.encoding/bytes->base64url → ./withoutPadding
+  - `:unknown/param` ← signet.password/derive! → signet.vault/argon2id! → signet.vault/-argon2id → local/with-material
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/note-use!` (`clojure.core/deref`), inherited
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-hmac` (`local/with-material`), inherited
+  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `signet.vault/vault` (`clojure.core/deref`), inherited
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `signet.vault/-argon2id` (`local/with-material`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -1472,7 +1462,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/signet/impl/jvm.clj:155` · snapshot `commit:ec08f9f81535` · hash `01ab6d352933`
 - Inferred: `#{:unknown/java}` · shade **unknown**
-  - `:unknown/java` ← signet.impl.jvm/bigint->le-bytes → java.lang.System/arraycopy
+  - `:unknown/java` ← signet.impl.jvm/bigint->le-bytes → ./toByteArray
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
@@ -1509,7 +1499,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `src/signet/impl/jvm.clj:89` · snapshot `commit:ec08f9f81535` · hash `fad6dc99b8a8`
 - Inferred: `#{:unknown/java}` · shade **unknown**
-  - `:unknown/java` ← signet.impl.jvm/ed25519-verify → ./update
+  - `:unknown/java` ← signet.impl.jvm/ed25519-verify → ./generatePublic
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
@@ -1741,7 +1731,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 - Inferred: `#{:concurrency :eval :io/log :io/net :io/process :nondet :state/read :state/write :unknown/java :unknown/param}` · shade **impure**
   - `:concurrency` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → ./start
   - `:io/net` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → bencode.core/read-bencode
-  - `:nondet` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → mcp-nrepl.state.watchers/process-nrepl-response! → java.lang.System/currentTimeMillis
+  - `:nondet` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/stop-receive-watcher! → ./isAlive
   - `:unknown/java` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → ./setDaemon
   - `:unknown/param` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → mcp-nrepl.state.watchers/receive-loop! → mcp-nrepl.state.watchers/process-nrepl-response! → mcp-nrepl.state.results/deliver-result! → local/message-id
   - `:io/process` ← mcp-nrepl.state.watchers/start-connection-watchers! → mcp-nrepl.state.watchers/start-receive-watcher! → ./start
@@ -1752,7 +1742,6 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass the time as a value (the caller reads the clock) ← reads the clock in `mcp-nrepl.state.watchers/process-nrepl-response!` (`java.lang.System/currentTimeMillis`), inherited
   - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `mcp-nrepl.state.watchers/start-receive-watcher!` (`clojure.core/deref`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `mcp-nrepl.state.results/deliver-result!` (`local/message-id`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
@@ -1874,7 +1863,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
   - `:io/log` ← mcp-nrepl.client.socket-connection/connect → taoensso.trove/log!
   - `:state/write` ← mcp-nrepl.client.socket-connection/connect → mcp-nrepl.state.connection/register-connection! → clojure.core/swap!
   - `:unknown/external` ← mcp-nrepl.client.socket-connection/connect → mcp-nrepl.state.connection/register-connection! → mcp-nrepl.state.connection/generate-human-readable-connection-id → com.github.franks42.uuidv7.core/uuidv7
-  - `:unknown/java` ← mcp-nrepl.client.socket-connection/connect → ./getInputStream
+  - `:unknown/java` ← mcp-nrepl.client.socket-connection/connect → ./getOutputStream
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
@@ -1997,8 +1986,8 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 67. claude-subprocess.process/process-alive?
 
 - Where: `modules/claude-subprocess-provider/src/claude_subprocess/process.clj:39` · snapshot `commit:638abc04eb6e` · hash `236755f27ba5`
-- Inferred: `#{:io/process :state/read}` · shade **impure**
-  - `:io/process` ← claude-subprocess.process/process-alive? → ./isAlive
+- Inferred: `#{:nondet :state/read}` · shade **read-only**
+  - `:nondet` ← claude-subprocess.process/process-alive? → ./isAlive
   - `:state/read` ← claude-subprocess.process/process-alive? → clojure.core/deref
 - [ ] inferred is right
 - Label: 
@@ -2248,7 +2237,7 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 - Where: `modules/nrepl-proxy-server/src/nrepl_proxy_server/server.clj:39` · snapshot `commit:638abc04eb6e` · hash `4d0d36e6b25e`
 - Inferred: `#{:io/fs :io/log}` · shade **impure**
-  - `:io/fs` ← nrepl-proxy-server.server/delete-port-file! → ./exists
+  - `:io/fs` ← nrepl-proxy-server.server/delete-port-file! → ./delete
   - `:io/log` ← nrepl-proxy-server.server/delete-port-file! → taoensso.trove/log!
 - [ ] inferred is right
 - Label: 
@@ -2311,11 +2300,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 - Where: `modules/code-browser-v2/src/code_browser/sources/runtime.clj:64` · snapshot `commit:638abc04eb6e` · hash `e411c39e36e7`
 - Inferred: `#{:io/log :unknown/param}` · shade **impure**
   - `:io/log` ← code-browser.sources.runtime/runtime-info → taoensso.trove/log!
-  - `:unknown/param` ← code-browser.sources.runtime/runtime-info → local/expr/get-method
+  - `:unknown/param` ← code-browser.sources.runtime/runtime-info → local/eval-fn
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `code-browser.sources.runtime/runtime-info` (`local/expr/get-method`)
+  - [ ] replace a callback parameter with a value ← calls a handed-in fn in `code-browser.sources.runtime/runtime-info` (`local/eval-fn`)
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -2854,13 +2843,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 96. stroopwafel.core/evaluate
 
 - Where: `src/stroopwafel/core.clj:13` · snapshot `commit:4d432fbb843b` · hash `740625886e52`
-- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
-  - `:state/read` ← stroopwafel.core/evaluate → stroopwafel.datalog/eval-token → stroopwafel.datalog/eval-token* → stroopwafel.datalog/eval-checks:5 → stroopwafel.datalog/eval-check:5 → stroopwafel.datalog/query-matches → stroopwafel.datalog/eval-body → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← stroopwafel.core/evaluate → stroopwafel.datalog/check-keys → local/allowed
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/check-keys` (`local/allowed`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
@@ -2933,10 +2920,10 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 ### 97. build/clean
 
-- Where: `build.clj:26` · snapshot `commit:ec08f9f81535` · hash `8c80e9bfe53b`
-- Inferred: `#{:io/console :unknown/external}` · shade **impure**
+- Where: `build.clj:18` · snapshot `commit:4d432fbb843b` · hash `8c80e9bfe53b`
+- Inferred: `#{:io/console :io/fs}` · shade **impure**
   - `:io/console` ← build/clean → clojure.core/println
-  - `:unknown/external` ← build/clean → clojure.tools.build.api/delete
+  - `:io/fs` ← build/clean → clojure.tools.build.api/delete
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
@@ -3018,15 +3005,9 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 99. stroopwafel.datalog/block-states
 
 - Where: `src/stroopwafel/datalog.clj:478` · snapshot `commit:4d432fbb843b` · hash `6bc317357438`
-- Inferred: `#{:state/read}` · shade **read-only**
-  - `:state/read` ← stroopwafel.datalog/block-states → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
+- Inferred: `#{}` · shade **pure**
 - [ ] inferred is right
 - Label: 
-- Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
-  - [ ] split into a pure core + a convenience wrapper that supplies the defaults
-  - [ ] not worth it here
-  - [ ] other: 
 - Notes: 
 
 ```clojure
@@ -3094,15 +3075,14 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 
 ### 102. build/install
 
-- Where: `build.clj:60` · snapshot `commit:ec08f9f81535` · hash `0a1c5a62370e`
-- Inferred: `#{:io/console :state/read :unknown/external}` · shade **impure**
+- Where: `build.clj:56` · snapshot `commit:4d432fbb843b` · hash `0a1c5a62370e`
+- Inferred: `#{:io/console :io/fs :io/net}` · shade **impure**
   - `:io/console` ← build/install → clojure.core/println
-  - `:state/read` ← build/install → clojure.core/deref
-  - `:unknown/external` ← build/install → clojure.tools.build.api/install
+  - `:io/fs` ← build/install → clojure.tools.build.api/install
+  - `:io/net` ← build/install → build/basis → clojure.tools.build.api/create-basis
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `build/install` (`clojure.core/deref`)
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
   - [ ] other: 
@@ -3112,10 +3092,10 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 (defn install [_]
   (jar nil)
   (println (format "Installing %s to local Maven repository..." lib))
-  (b/install {:basis     @basis
-              :lib       lib
-              :version   version
-              :jar-file  jar-file
+  (b/install {:basis @basis
+              :lib lib
+              :version version
+              :jar-file jar-file
               :class-dir class-dir})
   (println (format "Installed %s/%s to ~/.m2/repository" lib version))
   (println)
@@ -3126,13 +3106,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 103. stroopwafel.datalog/derive-round
 
 - Where: `src/stroopwafel/datalog.clj:503` · snapshot `commit:4d432fbb843b` · hash `661247ba0290`
-- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
-  - `:state/read` ← stroopwafel.datalog/derive-round → stroopwafel.datalog/block-states → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← stroopwafel.datalog/derive-round → local/fact
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/derive-round` (`local/fact`)
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
@@ -3211,13 +3189,11 @@ Read-only vars that would be pure if one reader took its input as a value (top r
 ### 105. stroopwafel.datalog/fire-rule
 
 - Where: `src/stroopwafel/datalog.clj:403` · snapshot `commit:4d432fbb843b` · hash `ea288afea467`
-- Inferred: `#{:state/read :unknown/param}` · shade **unknown**
-  - `:state/read` ← stroopwafel.datalog/fire-rule:2 → stroopwafel.datalog/fire-rule:3 → stroopwafel.datalog/eval-body → stroopwafel.datalog/join → stroopwafel.datalog/candidates → clojure.core/deref
+- Inferred: `#{:unknown/param}` · shade **unknown**
   - `:unknown/param` ← stroopwafel.datalog/fire-rule:2 → stroopwafel.datalog/fire-rule:3 → stroopwafel.datalog/fire-states → stroopwafel.datalog/eval-let → stroopwafel.datalog/eval-expr → local/f
 - [ ] inferred is right
 - Label: 
 - Purer by signature? (tick what applies; `←` marks the analysis's suggestion)
-  - [ ] pass state as a value (a store/db snapshot, or the atom's current value) ← reads state in `stroopwafel.datalog/candidates` (`clojure.core/deref`), inherited
   - [ ] replace a callback parameter with a value ← calls a handed-in fn in `stroopwafel.datalog/eval-expr` (`local/f`), inherited
   - [ ] split into a pure core + a convenience wrapper that supplies the defaults
   - [ ] not worth it here
