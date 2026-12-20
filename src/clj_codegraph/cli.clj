@@ -1,5 +1,6 @@
 (ns clj-codegraph.cli
-  "M1 command line (JVM). The bb client CLI arrives in M2; the daemon in M4.
+  "JVM command line. `serve` runs the daemon (M4; supervise it with bin/cg-daemon);
+  everyday use goes through the bb client bin/cg.
     index <repo> [--commit REV] [--worktree] [--db DIR]
     stats [--db DIR]
     snapshots [--db DIR]
@@ -40,7 +41,14 @@
                     (out (index/index-snapshot! conn {:repo (first pos) :kind :commit :rev (or (:commit opts) "HEAD")})))
                   (when (:worktree opts)
                     (out (index/index-snapshot! conn {:repo (first pos) :kind :worktree}))))
-        "serve" (server/start! conn (or (:socket opts) (server/default-socket)))
+        "serve" (let [sock (or (:socket opts) (server/default-socket))]
+                  ;; SIGTERM (supervisor stop, launchd) skips `finally`: close the db and
+                  ;; remove the socket in a shutdown hook instead
+                  (.addShutdownHook (Runtime/getRuntime)
+                                    (Thread. ^Runnable (fn []
+                                                         (try (store/close conn) (catch Throwable _))
+                                                         (.delete (java.io.File. ^String sock)))))
+                  (server/start! conn sock))
         "stats" (out (store/stats (d/db conn)))
         "snapshots" (out (mapv #(store/describe-snapshot (d/db conn) %) (store/snapshot-ids (d/db conn))))
         "show" (out (mapv #(dissoc % :db/id) (store/resolve-var (d/db conn) (:snap opts) (symbol (first pos)))))
@@ -48,6 +56,6 @@
                     (out {:total (count cs) :items (vec (take 50 cs))}))
         (println "usage: index|stats|snapshots|show|callers (see clj-codegraph.cli docstring)"))
       (finally
-        (store/close conn)
+        (try (store/close conn) (catch Throwable _))
         (telemetry/stop!)
         (shutdown-agents)))))

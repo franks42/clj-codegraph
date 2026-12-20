@@ -1,0 +1,118 @@
+#!/usr/bin/env bb
+;; cg-daemon: run and supervise the clj-codegraph daemon (design §5, M4).
+;;
+;; Usage: cg-daemon start|stop|status|restart|run [--db DIR] [--socket PATH]
+;;   start    run the supervisor in the background (logs in ~/.clj-codegraph/logs/)
+;;   stop     stop the supervisor and the daemon (SIGTERM: the daemon closes the db)
+;;   status   is it running, and does the socket answer?
+;;   restart  stop, then start
+;;   run      supervise in the foreground (what `start` runs; also for launchd)
+;;
+;; The supervisor restarts the JVM daemon when it exits (a crash, or
+;; -XX:+ExitOnOutOfMemoryError), with backoff: 1 s, doubling up to 60 s, reset
+;; after 5 minutes of uptime. The daemon binds only a Unix socket (owner-only).
+(require '[babashka.fs :as fs]
+         '[babashka.process :as p]
+         '[clojure.edn :as edn]
+         '[clojure.string :as str])
+(import '[java.net UnixDomainSocketAddress]
+        '[java.nio.channels Channels SocketChannel])
+
+(def home (str (System/getProperty "user.home") "/.clj-codegraph"))
+(def project-dir (str (fs/parent (fs/parent (fs/absolutize *file*)))))
+(def pid-file (str home "/daemon.pid"))
+(def log-file (str home "/logs/daemon.log"))
+
+(defn log [& xs]
+  (let [line (str (java.time.Instant/now) " cg-daemon " (str/join " " xs) "\n")]
+    (fs/create-dirs (fs/parent log-file))
+    (spit log-file line :append true)
+    (binding [*out* *err*] (print line) (flush))))
+
+(defn parse-args [args]
+  (loop [args args opts {}]
+    (if-let [a (first args)]
+      (case a
+        "--db" (recur (nnext args) (assoc opts :db (second args)))
+        "--socket" (recur (nnext args) (assoc opts :socket (second args)))
+        (recur (next args) (assoc opts :cmd a)))
+      opts)))
+
+(defn socket-path [{:keys [socket]}]
+  (or socket (System/getenv "CG_SOCKET") (str home "/cg.sock")))
+
+(defn ping [opts]
+  (try
+    (with-open [ch (SocketChannel/open (UnixDomainSocketAddress/of ^String (socket-path opts)))]
+      (let [w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
+            r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
+        (.println w (pr-str {:op :ping :client "cg-daemon"}))
+        (.flush w)
+        (true? (get-in (edn/read-string (.readLine r)) [:ok :pong]))))
+    (catch Exception _ false)))
+
+(defn alive? [pid]
+  (and pid (zero? (:exit (p/shell {:continue true :out :string :err :string} "kill" "-0" (str pid))))))
+
+(defn read-pid [] (when (fs/exists? pid-file) (parse-long (str/trim (slurp pid-file)))))
+
+(defn daemon-cmd [{:keys [db] :as opts}]
+  (cond-> ["clojure" "-M:jvm:cg" "serve" "--socket" (socket-path opts)]
+    db (into ["--db" db])))
+
+(def child (atom nil))
+
+(defn supervise! [opts]
+  (fs/create-dirs (fs/parent log-file))
+  (spit pid-file (str (.pid (java.lang.ProcessHandle/current))))
+  (.addShutdownHook (Runtime/getRuntime)
+                    (Thread. (fn []
+                               (when-let [c @child] (p/destroy c) (deref c 20000 nil))
+                               (fs/delete-if-exists pid-file))))
+  (log "supervising" (str/join " " (daemon-cmd opts)) "in" project-dir)
+  (loop [backoff 1000]
+    (let [started (System/currentTimeMillis)
+          c (apply p/process {:dir project-dir :out :append :err :append
+                              :out-file (fs/file log-file) :err-file (fs/file log-file)}
+                   (daemon-cmd opts))
+          _ (reset! child c)
+          {:keys [exit]} @c
+          uptime (- (System/currentTimeMillis) started)
+          backoff (if (> uptime 300000) 1000 backoff)]
+      (log "daemon exited with" exit "after" (quot uptime 1000) "s; restarting in" (quot backoff 1000) "s")
+      (Thread/sleep (long backoff))
+      (recur (min 60000 (* 2 backoff))))))
+
+(defn start! [opts]
+  (if (alive? (read-pid))
+    (println "already running, pid" (read-pid))
+    (do (apply p/process {:dir project-dir :out :discard :err :discard}
+               (cond-> ["bb" (str (fs/absolutize *file*)) "run"]
+                 (:db opts) (into ["--db" (:db opts)])
+                 (:socket opts) (into ["--socket" (:socket opts)])))
+        (print "starting") (flush)
+        (loop [i 0]
+          (cond (ping opts) (println " up; socket" (socket-path opts))
+                (> i 120) (println " not answering after 60 s; see" log-file)
+                :else (do (print ".") (flush) (Thread/sleep 500) (recur (inc i))))))))
+
+(defn stop! [_opts]
+  (if-let [pid (read-pid)]
+    (if (alive? pid)
+      (do (p/shell "kill" (str pid))
+          (loop [i 0] (when (and (alive? pid) (< i 60)) (Thread/sleep 500) (recur (inc i))))
+          (println (if (alive? pid) (str "still running, pid " pid) "stopped")))
+      (do (fs/delete-if-exists pid-file) (println "not running (stale pid file removed)")))
+    (println "not running")))
+
+(let [{:keys [cmd] :as opts} (parse-args *command-line-args*)]
+  (case cmd
+    "run" (supervise! opts)
+    "start" (start! opts)
+    "stop" (stop! opts)
+    "restart" (do (stop! opts) (start! opts))
+    "status" (let [pid (read-pid)]
+               (println (if (alive? pid) (str "supervisor running, pid " pid) "supervisor not running")
+                        "| socket" (socket-path opts) (if (ping opts) "answers" "does not answer")))
+    (do (println "usage: cg-daemon start|stop|status|restart|run [--db DIR] [--socket PATH]")
+        (System/exit 1))))

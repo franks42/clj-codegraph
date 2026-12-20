@@ -9,7 +9,9 @@
  {:jvm {:jvm-opts ["--add-opens=java.base/java.nio=ALL-UNNAMED"
                    "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
                    "--enable-native-access=ALL-UNNAMED"
-                   "-Xmx4g"]}
+                   "-Xmx4g"
+                   ;; a daemon out of memory exits, and its supervisor (bin/cg-daemon) restarts it
+                   "-XX:+ExitOnOutOfMemoryError"]}
   ;; clojure -M:jvm:cg index <repo> ...
   :cg {:main-opts ["-m" "clj-codegraph.cli"]}
   ;; clojure -M:jvm:test

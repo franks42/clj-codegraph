@@ -420,6 +420,51 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
   - The defaults in these repos are constants, so the shorter arities carry the same effects as the full ones.
 - clj-kondo gives `(apply f xs)` no arity, so it goes to the union. `(map f xs ys)` gets arity 2.
 
+## M4 Daemon, watcher, job queue (2026-12-20, in progress)
+
+**Built** (branch `m1-indexer`):
+- **Job queue** (`jobs.clj`): one worker thread, so the database sees one writer.
+  - Jobs are de-duplicated by snapshot id: a queued job absorbs later submissions for the same snapshot, and a running one gets at most one rerun. A burst of changes therefore costs at most two index runs.
+  - `:index` waits for its job; `:submit` returns at once; `:job` and `:jobs` report status and writer.
+  - A worktree CAS conflict is retried up to 3 times.
+- **Watcher** (`bin/cg-watch`): a bb worker that never opens the database.
+  - It polls mtime and size of the repo's source files every 200 ms and relists files every 2 s, or whenever `.git/HEAD` or `.git/index` changes.
+  - It submits after 100 ms of quiet.
+  - Why polling: no fswatch, watchexec or entr is installed, and bb has no FSEvents API without a pod.
+- **`diff`** between two snapshots: added, removed, changed, renamed or moved vars, changed files, and with `--effects` the vars whose transitive effects changed, including vars whose own code didn't change.
+  - Renames are detected by a new name-independent `:var/body-hash`, the form with its name replaced by `_`. `:var/hash` includes the name, so it changes on a rename.
+- **Caches:** snapshot contexts (file versions and paths) are cached by snapshot version, next to the effects cache.
+- **Canonical repo paths:** the daemon resolves a client's repo path to git's top level. On macOS `/var` → `/private/var`, so a raw path missed the worktree snapshot.
+- **Supervision** (`bin/cg-daemon start|stop|status|restart|run`):
+  - It restarts the JVM with backoff (1 s, doubling to 60 s, reset after 5 min up).
+  - The JVM runs with `-XX:+ExitOnOutOfMemoryError`, and a shutdown hook closes the db and removes the socket on SIGTERM.
+  - A launchd agent for start-at-login is not installed yet; that needs Frank's OK.
+- **Tests:** 21 tests, 136 assertions: queue de-dup and rerun, failed jobs, and the daemon end to end over its socket (index, query, edit, diff with rename and effect changes).
+
+**Measured** on a scratch clone of bb-mcp-server (305 files), daemon and watcher running:
+
+| Measurement                         | Result                                                   |
+| ----------------------------------- | -------------------------------------------------------- |
+| One-file re-index                   | ~90 ms (git 40, analyze 15, commit fvs 16, snapshot 5)   |
+| **S2**, edit → queryable, 20 edits  | median 564 ms, p95 582 ms, max 596 ms (target ≤ 1 s) ✅  |
+| Branch switch, 147 files differ     | current ~1.5 s after checkout; 1 index run (71 files analyzed, 1.05 s) |
+| Switch back                         | 0 files analyzed (all versions stored), 63 ms run, current after 0.5 s |
+| Switch, 55 files differ             | current after 1.3 s; 1 run                               |
+| Correctness after each switch       | worktree snapshot = a fresh index of that commit: 0 added, removed, changed |
+| Supervisor, JVM killed with SIGKILL | restarted, socket answering again within seconds; `stop` leaves no JVM and no socket |
+
+**Surprises and fixes:**
+- My `diff` first built its map from query triples (fixed).
+- Renames were invisible to `:var/hash`; `:var/body-hash` fixes that.
+- `bin/cg-daemon` passed command vectors to `babashka.process/process` as one argument; it needs `apply` (fixed, then the crash test passed).
+
+**Left for M4:**
+- The separate log database (§6.4); events still go to the EDN file.
+- A launchd agent (needs Frank's OK).
+- Cosmetic: after `stop`, the supervisor logs one "restarting in 2 s" line while it shuts down.
+- Query timeouts cancel the future, but a Datalevin query already running isn't interrupted.
+- The hand-off's "per-file re-index (retract by file …)" wording predates design v0.6: file versions are immutable, and a change is a new file version plus a CAS update of the worktree snapshot.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
@@ -428,7 +473,15 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 
 ## Open questions
 
-- None open here; the S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
+- **S4 labels by a model panel (raised 2026-12-20, Frank).** Labeling 105 functions is too much for one person; 5–10 is realistic. Proposal (Frank): have Gemini, ChatGPT and Qwen label all 105 as experts, run through Devin. Where they all agree, take that as the label; where they disagree, Frank decides. My suggestions, to discuss in the morning (nothing built yet):
+  - **Blind:** the models see each function's source plus the source of the project functions it calls, the effect vocabulary and the rules (transitive, may-effects, what isn't an effect, `unknown/*`). They don't see our analysis's answer, so they can't anchor on it.
+  - **Same prompt, structured output** (one JSON line per function: effects, confidence, one-line reason), in batches of about 15 functions, so the answers can be merged by script.
+  - **Agreement rule:** unanimous effect set → label. Anything else → Frank's list, hopefully about the 5–10 he can do.
+  - **Guard against shared blind spots:** the models may share biases (for example on `deref` of a delay, or what counts as logging). Frank spends part of his 5–10 on a random sample of unanimous cases, to estimate how often the panel is wrong when it agrees.
+  - **Record the method change** in design §9 (S4): ground truth becomes panel consensus plus Frank's adjudication, a weaker check than labels by the author, which the report should say.
+  - **What I'd build:** a packet generator (prompt + batch files from the sheet's 105 functions) and a merge script (consensus, Frank's list, scoring against our analysis).
+
+- ~~None open here;~~ The S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
 
 ## Decisions
 
