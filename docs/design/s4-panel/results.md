@@ -122,7 +122,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/console :io/fs :io/net}` · high · Prints progress with println, deletes/copies/writes build artifacts and installs to \~/.m2 via tools.build, and resolves basis dependencies that may access Maven repositories.
 - swe: `#{:io/console :io/fs :io/net}` · high · println output; jar/clean delete and write files; b/install writes to \~/.m2 and realizing the basis delay may resolve deps over the network
 - qwen (observer): `#{:io/console :io/fs :io/net :state/read}` · medium · println writes to stdout; the jar/install tools-build calls delete, copy, write and install files under target and \~/.m2; @basis derefs a delay whose create-basis may fetch dependencies from Maven repos (and caches them to the local repo)
-- Decision:
+- Decision: `#{:io/console :io/fs :io/net}` (no io/process: the basis has no aliases, and the only git dependency is in :test)
 
 ### signet.vault/lending-provider (majority)
 
