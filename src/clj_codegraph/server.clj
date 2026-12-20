@@ -11,6 +11,8 @@
             [clj-codegraph.git :as git]
             [clj-codegraph.index :as index]
             [clj-codegraph.jobs :as jobs]
+            [clj-codegraph.logdb :as logdb]
+            [clj-codegraph.telemetry :as telemetry]
             [clj-codegraph.query :as query]
             [clj-codegraph.store :as store]
             [clojure.edn :as edn]
@@ -110,7 +112,12 @@
 (defn- run-op [{:keys [conn queue]} {:keys [op args] :as req}]
   (case op
     :ping {:pong true}
-    :stats (store/stats (d/db conn))
+    :stats (cond-> (store/stats (d/db conn))
+             (telemetry/log-db) (assoc :log-db (logdb/stats (telemetry/log-db))))
+    ;; the daemon's event log (design §6.4)
+    :events (if-let [h (telemetry/log-db)]
+              (let [evs (logdb/query h args)] {:total (count evs) :items evs})
+              (throw (ex-info "no log database in this process" {:type :no-log-db})))
     :snapshots (mapv #(store/describe-snapshot (d/db conn) %) (store/snapshot-ids (d/db conn)))
     ;; writes: through the queue. :index waits for the result, :submit doesn't.
     :submit (job-view (jobs/submit! queue (index-opts req args) (:writer (index-opts req args))))

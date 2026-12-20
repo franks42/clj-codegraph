@@ -1,6 +1,7 @@
 (ns clj-codegraph.daemon-test
   "M4: the job queue, and the daemon end to end over its socket."
   (:require [clj-codegraph.jobs :as jobs]
+            [clj-codegraph.logdb :as logdb]
             [clj-codegraph.server :as server]
             [clj-codegraph.store :as store]
             [clj-codegraph.test-util :as tu]
@@ -94,3 +95,28 @@
         (.close ^java.nio.channels.ServerSocketChannel server)
         (store/close conn)
         (tu/delete-tree db-dir) (tu/delete-tree repo)))))
+
+(deftest log-database
+  (let [dir (tu/temp-dir "cg-logdb")
+        h (logdb/start! dir)
+        now (System/currentTimeMillis)]
+    (try
+      (logdb/log! h {:ts (- now 2000) :level :debug :id :clj-codegraph.server/request
+                     :ns "clj-codegraph.server" :data {:req-id "r1" :op :callers :ms 12 :client "cg"}})
+      (logdb/log! h {:ts (- now 1000) :level :warn :id :clj-codegraph.index/parse-failed
+                     :data {:path "src/x.clj" :error "EOF"}})
+      (logdb/log! h {:ts now :level :info :id :clj-codegraph.jobs/queued :data {:job "j1" :snap "worktree:/r"}})
+      (Thread/sleep 600)
+      (testing "newest first, all within the default hour"
+        (is (= [:clj-codegraph.jobs/queued :clj-codegraph.index/parse-failed :clj-codegraph.server/request]
+               (mapv :id (logdb/query h {})))))
+      (testing "filters: level, correlation ids, id substring, time"
+        (is (= [:clj-codegraph.index/parse-failed] (mapv :id (logdb/query h {:level :warn}))))
+        (is (= "r1" (get-in (first (logdb/query h {:req-id "r1"})) [:data :req-id])))
+        (is (= [:clj-codegraph.jobs/queued] (mapv :id (logdb/query h {:job "j1"}))))
+        (is (= 1 (count (logdb/query h {:id "parse"}))))
+        (is (= 1 (count (logdb/query h {:since (- now 500)})))))
+      (testing "stats"
+        (is (= 3 (:written (logdb/stats h))))
+        (is (= 1 (count (:weeks (logdb/stats h))))))
+      (finally (logdb/stop! h) (tu/delete-tree dir)))))

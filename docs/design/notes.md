@@ -420,7 +420,7 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
   - The defaults in these repos are constants, so the shorter arities carry the same effects as the full ones.
 - clj-kondo gives `(apply f xs)` no arity, so it goes to the union. `(map f xs ys)` gets arity 2.
 
-## M4 Daemon, watcher, job queue (2026-12-20, in progress)
+## M4 Daemon, watcher, job queue (2026-12-20, done: report back)
 
 **Built** (branch `m1-indexer`):
 - **Job queue** (`jobs.clj`): one worker thread, so the database sees one writer.
@@ -458,10 +458,22 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 - Renames were invisible to `:var/hash`; `:var/body-hash` fixes that.
 - `bin/cg-daemon` passed command vectors to `babashka.process/process` as one argument; it needs `apply` (fixed, then the crash test passed).
 
-**Left for M4:**
-- The separate log database (§6.4); events still go to the EDN file.
-- A launchd agent (needs Frank's OK).
-- Cosmetic: after `stop`, the supervisor logs one "restarting in 2 s" line while it shuts down.
+**Finished 2026-12-20:**
+- **Log database** (`logdb.clj`, design §6.4): every structured event also goes to a separate Datalevin database, `~/.clj-codegraph/logdb/<ISO week>`.
+  - Writes are asynchronous and batched, with a 100k-event queue limit (dropped events are counted).
+  - Correlation ids (`:req-id`, `:job`, `:snap`, `:client`, `:op`, `:fqn`, `:ms`) get their own attributes.
+  - Retention: 4 weeks, deleted whole.
+  - `cg events [--id] [--since 10m] [--level] [--req] [--job] [--client] [--limit]`; `cg stats` shows written and dropped counts.
+  - The daemon's EDN fallback file now takes info and up, and rotates at 50 MB.
+  - Checked on the live daemon: requests (op, ms, client) and effects computations read back in order.
+- **launchd agent** installed (Frank's OK): `~/Library/LaunchAgents/com.clj-codegraph.daemon.plist`, `RunAtLoad` + `KeepAlive`.
+  - It runs `bb bin/cg-daemon run` with PATH and JAVA_HOME set, on the default db `~/.clj-codegraph/db` and socket `~/.clj-codegraph/cg.sock`.
+  - Tested: killing the supervisor and its JVM with SIGKILL → launchd restarted it, one JVM. `cg-daemon restart` goes through `launchctl kickstart`.
+  - `cg-daemon stop` unloads the agent until `start`; `uninstall` removes it.
+  - The live daemon holds commit snapshots of stroopwafel, signet and bb-mcp-server.
+- Fixed the extra "restarting" log line after `stop`.
+
+**Still open (small):**
 - Query timeouts cancel the future, but a Datalevin query already running isn't interrupted.
 - The hand-off's "per-file re-index (retract by file …)" wording predates design v0.6: file versions are immutable, and a change is a new file version plus a CAS update of the worktree snapshot.
 

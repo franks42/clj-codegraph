@@ -25,6 +25,7 @@
         "--commit" (recur (nnext args) (assoc opts :commit (second args)) pos)
         "--worktree" (recur (next args) (assoc opts :worktree true) pos)
         "--socket" (recur (nnext args) (assoc opts :socket (second args)) pos)
+        "--log-db" (recur (nnext args) (assoc opts :log-db (second args)) pos)
         (recur (next args) opts (conj pos a)))
       [opts pos])))
 
@@ -32,7 +33,10 @@
 
 (defn -main [& args]
   (let [[opts [cmd & pos]] (parse-opts args)
-        conn (do (telemetry/start! {})
+        conn (do (telemetry/start! (if (= "serve" cmd)
+                                     ;; the daemon: everything to the log database, info+ to the fallback file
+                                     {:log-db (or (:log-db opts) (telemetry/default-log-db-dir)) :file-level :info}
+                                     {}))
                  (store/open (or (:db opts) (default-db-dir))))]
     (try
       (case cmd
@@ -47,6 +51,7 @@
                   (.addShutdownHook (Runtime/getRuntime)
                                     (Thread. ^Runnable (fn []
                                                          (try (store/close conn) (catch Throwable _))
+                                                         (try (telemetry/stop!) (catch Throwable _))
                                                          (.delete (java.io.File. ^String sock)))))
                   (server/start! conn sock))
         "stats" (out (store/stats (d/db conn)))
