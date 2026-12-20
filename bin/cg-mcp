@@ -46,8 +46,9 @@
    :inputSchema {:type "object" :properties (merge common-props props) :required required}})
 
 (def tools
-  [(tool "def" "Where a var is defined, its arities, docstring, type signature and number of use sites. Set source to include its code. Use it instead of grepping for a definition."
-         (merge name-props {"source" {:type "boolean" :description "Include the var's source."}}) ["name"])
+  [(tool "def" "Where a var is defined, its arities, docstring and type signature, plus a fact card: its side effects with why, callers by namespace, the project functions it calls, and the nearest tests that reach it. Often enough to answer without reading the file. Set source to include its code. Use it instead of grepping for a definition."
+         (merge name-props {"source" {:type "boolean" :description "Include the var's source."}
+                            "card" {:type "boolean" :description "Include the fact card (default true)."}}) ["name"])
    (tool "source" "The source of a var, exactly as in the file at this snapshot."
          name-props ["name"])
    (tool "callers" "Who calls or references a var, resolved through aliases and refers (not text matches). depth > 1 follows callers of callers."
@@ -64,7 +65,7 @@
          name-props ["name"])
    (tool "impact" "Everything that transitively calls a var, grouped by namespace, with the tests that reach it: what a change to this var can break."
          (merge name-props page-props) ["name"])
-   (tool "ns" "A namespace: its files, docstring, requires and public vars with one-line docs."
+   (tool "ns" "A namespace: its files, docstring, requires and public vars with one-line docs and purity (pure, read-only, impure, unknown …)."
          (merge {"name" {:type "string" :description "Namespace name."}} page-props) ["name"])
    (tool "ns_deps" "Namespace dependency edges: what a namespace requires (direction out) or who requires it (in)."
          (merge {"name" {:type "string" :description "Namespace name."}
@@ -116,6 +117,7 @@
                (g "offset") (assoc :offset (long (g "offset")))
                (g "depth") (assoc :depth (long (g "depth")))
                (g "source") (assoc :source true)
+               (false? (g "card")) (assoc :card false)
                (g "external") (assoc :external true)
                (g "include_comments") (assoc :include-comments true)
                (g "direction") (assoc :direction (keyword (g "direction"))))]

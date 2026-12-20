@@ -102,7 +102,7 @@
   (->> (d/q '[:find [?v ...] :in $ [?fv ...] ?f :where [?v :var/fqn ?f] [?v :var/fv ?fv]] db fvs fqn)
        (map #(d/pull db '[* {:var/fv [:db/id]}] %))))
 
-(declare direct-callers)
+(declare direct-callers card snapshot-effects)
 
 (defn- usage-count
   "Use sites, counted like `callers` does (a .cljc site once, comment forms left out)."
@@ -118,7 +118,7 @@
 
 (defn def*
   "Definition(s) of a name: one entry per :lang."
-  [ctx {:keys [name ns source]}]
+  [ctx {:keys [name ns source] :as opts}]
   (let [fqn (resolved! ctx name ns)
         vs (var-versions ctx fqn)]
     (when (empty? vs)
@@ -137,7 +137,9 @@
                      (:var/value-def? v) (assoc :value-def? true)
                      (:var/doc v) (assoc :doc (:var/doc v))
                      (:var/sig v) (assoc :sig (read-sig (:var/sig v)))
-                     source (assoc :source (:var/source v)))))}))
+                     source (assoc :source (:var/source v)))))
+     ;; the fact card (O14), unless :card false
+     :card (when-not (false? (:card opts)) (card ctx fqn))}))
 
 (defn- in-span?
   "Is [line col] inside the span? col nil: any column of the line."
@@ -268,6 +270,13 @@
 
 ;;; ---------------------------------------------------------------- namespaces
 
+(defn- purity-of
+  "The most specific effect view of a var's :clj (else :cljs) node, or nil (a macro)."
+  [ctx fqn]
+  (let [{:keys [result]} (snapshot-effects ctx)
+        r (or (get result [:var fqn :clj]) (get result [:var fqn :cljs]))]
+    (when r (first (fx/views (keys (:effects r)))))))
+
 (defn ns* [{:keys [db path-of] :as ctx} {:keys [name] :as opts}]
   (let [ns (symbol name)
         fvs (ns-fvs ctx ns)]
@@ -285,7 +294,9 @@
                               [(get-else $ ?v :var/doc "") ?doc]]
                             db fvs ns)
                        (map (fn [[f doc]] (cond-> {:name (symbol (clojure.core/name f))}
-                                            (seq doc) (assoc :doc (first-line doc)))))
+                                            (seq doc) (assoc :doc (first-line doc))
+                                            ;; purity at a glance (O14): the most specific view
+                                            (purity-of ctx f) (assoc :purity (purity-of ctx f)))))
                        distinct (sort-by (comp str :name)))]
       (merge {:ns ns :paths (vec (sort (distinct (map path-of fvs)))) :requires requires}
              (when doc {:doc doc})
@@ -442,12 +453,41 @@
         items (:items r)
         by-ns (into (sorted-map) (for [[n g] (group-by #(symbol (namespace (:fqn %))) items)]
                                    [n (count g)]))
-        tests (vec (sort (map :fqn (filter #(test-var? (:fqn %)) items))))]
+        tests (->> items (filter #(test-var? (:fqn %))) (sort-by (juxt :depth (comp str :fqn))) (map :fqn) distinct vec)]
     (assoc (page (sort-by (juxt :depth (comp str :fqn)) items) opts)
            :fqn (:fqn r)
            :by-ns by-ns
-           :tests tests
+           ;; nearest first; the full list can run to hundreds for a hub var
+           :tests {:total (count tests) :items (vec (take (or (:limit opts) default-limit) tests))}
            :max-depth (reduce max 0 (map :depth items)))))
+
+;;; ---------------------------------------------------------------- fact cards (O14)
+
+(defn- short-why
+  "A why-chain trimmed for a card: the var's first hop and the primitive."
+  [chain]
+  (if (> (count chain) 3) [(second chain) '… (last chain)] (vec (rest chain))))
+
+(defn card
+  "A var's fact card (design O14): effects with short why-chains, callers by namespace,
+  project callees, and the nearest tests that reach it. Assembled from stored facts on
+  every request, so it is always current for the snapshot."
+  [ctx fqn]
+  (let [fx (try (:items (effects ctx {:name (str fqn)})) (catch Exception _ nil))
+        clj (or (first (filter #(= :clj (:lang %)) fx)) (first fx))
+        same? (apply = (map :effects fx))
+        cs (callers ctx {:name (str fqn) :limit 0})
+        ce (callees ctx {:name (str fqn) :external true :limit 1000})
+        project (->> (:items ce) (filter :in-snapshot) (map :fqn) distinct sort vec)
+        imp (impact ctx {:name (str fqn) :limit 5})]
+    (cond-> {:callers {:total (:total cs) :namespaces (count (:by-ns cs))
+                       :top (vec (take 5 (sort-by (comp - val) (:by-ns cs))))}
+             :callees {:project (vec (take 12 project)) :more (max 0 (- (count project) 12))
+                       :external (count (remove :in-snapshot (:items ce)))}
+             :tests (:tests imp)}
+      clj (assoc :effects (:effects clj) :purity (first (:views clj))
+                 :why (into (sorted-map) (for [[e ch] (:why clj)] [e (short-why ch)])))
+      (and clj (not same?)) (assoc :effects-by-lang (into {} (for [e fx] [(:lang e) (:effects e)]))))))
 
 ;;; ---------------------------------------------------------------- diff between snapshots
 

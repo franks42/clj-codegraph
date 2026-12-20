@@ -515,6 +515,12 @@ Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolve
 
 `at PATH LINE [COL]` (daemon op, `cg at`, MCP tool): the enclosing var version (fqn, langs, span, hash) and top-level form (index, kind, span), plus the file's blob; `source` adds the var's or form's source. The path may be relative to the repo root or absolute inside it. A line between forms or in a comment block returns neither; a column outside the form on its line returns no var. Checked live: `vault.cljc:857` → `signet.vault/hmac` (clj and cljs), `vault/file.clj:490` → `on-use`, `:495` (blank) → nothing.
 
+### Fact cards (O14)
+
+`def` now carries `:card` (`card false` leaves it out): effects and purity with short why-chains (first hop … primitive), callers (total, namespaces, top 5), project callees (up to 12, plus a count of external ones), and the nearest tests that reach it (total, first 5 by distance). Assembled from stored facts on each request. `ns` publics carry `:purity`, the most specific view. Live on signet: `def` with card 125 ms (`hmac`), 170 ms (`kid`, 117 use sites); about 1.5–2 KB of EDN.
+
+- `impact`'s `:tests` is now `{:total :items}`, nearest first, paged by `:limit`: it listed all 200+ test names for `signet.key/kid`.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.

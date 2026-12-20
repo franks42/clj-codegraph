@@ -131,3 +131,22 @@
         (is (= #{:unknown/dispatch} (effs ctx "fx.facade/passes-facade")) "passed to a known HOF"))
       (testing "calling literal data is a lookup"
         (is (= #{} (effs ctx "fx.facade/via-table")))))))
+
+(deftest fact-cards
+  (with-snapshot
+    (fn [ctx]
+      (let [c (:card (q/def* ctx {:name "fx.lazy/install"}))]
+        (testing "effects with a short why, and purity"
+          (is (= [:io/fs] (:effects c)))
+          (is (= :impure (:purity c)))
+          (is (= '[fx.lazy/basis clojure.core/slurp] (get-in c [:why :io/fs]))))
+        (testing "callers, callees and tests"
+          (is (= 0 (get-in c [:callers :total])))
+          (is (= '[fx.lazy/basis] (get-in c [:callees :project])))
+          (is (= 0 (get-in c [:tests :total])))))
+      (testing ":card false leaves it out"
+        (is (nil? (:card (q/def* ctx {:name "fx.lazy/install" :card false})))))
+      (testing "ns publics carry their purity"
+        (is (= :pure (:purity (first (filter #(= 'local-delay (:name %)) (get-in (q/ns* ctx {:name "fx.lazy"}) [:publics :items])))))))
+      (testing "impact pages its tests"
+        (is (map? (:tests (q/impact ctx {:name "fx.util/helper"}))))))))
