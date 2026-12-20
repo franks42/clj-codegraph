@@ -18,8 +18,8 @@
 (defn- entry->fv-key
   "An entry's file version key: blob@path for ns-less files, else the blob."
   [present {:keys [path blob]}]
-  (let [scoped (str blob "@" path)]
-    (if (present scoped) scoped blob)))
+  (let [scoped (norm/fv-key blob path true)]
+    (if (present scoped) scoped (norm/fv-key blob path false))))
 
 (defn- index-snapshot*
   [conn {:keys [repo kind rev writer] :or {kind :commit rev "HEAD" writer "cli"}}]
@@ -34,9 +34,9 @@
         entries (if (= :commit kind) (git/commit-entries root commit) (git/worktree-entries root))
         base (when (= :worktree kind) (store/snapshot-entries (d/db conn) snap-id))
         t-git (ms-since t0)
-        candidate-keys (mapcat (fn [{:keys [path blob]}] [blob (str blob "@" path)]) entries)
+        candidate-keys (mapcat (fn [{:keys [path blob]}] [(norm/fv-key blob path false) (norm/fv-key blob path true)]) entries)
         present (store/existing-fv-keys (d/db conn) candidate-keys)
-        missing (remove #(or (present (:blob %)) (present (str (:blob %) "@" (:path %)))) entries)
+        missing (remove (fn [{:keys [path blob]}] (or (present (norm/fv-key blob path false)) (present (norm/fv-key blob path true)))) entries)
         t1 (System/nanoTime)
         contents (if (= :commit kind)
                    (let [by-blob (git/blob-contents root (distinct (map :blob missing)))]

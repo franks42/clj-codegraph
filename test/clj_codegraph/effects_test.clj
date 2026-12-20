@@ -107,3 +107,18 @@
       (testing "why-chains name the arity"
         (is (= '[fx.arity/uses-clock fx.arity/stamp:1 java.lang.System/currentTimeMillis]
                (get-in (entry ctx "fx.arity/uses-clock") [:why :nondet])))))))
+
+(deftest forcing-a-delay
+  (with-snapshot
+    (fn [ctx]
+      (testing "a delay def's body runs at first force, so its effects reach the forcer (D1)"
+        (is (= #{:io/fs} (effs ctx "fx.lazy/basis")))
+        (is (= #{:io/fs} (effs ctx "fx.lazy/install"))))
+      (testing "forcing a delay is not a state read"
+        (is (= #{} (effs ctx "fx.lazy/candidates")) "a key that holds a delay, and elsewhere a plain value")
+        (is (= #{} (effs ctx "fx.lazy/local-delay")) "a let-bound delay")
+        (is (= #{} (effs ctx "fx.lazy/uses-source"))))
+      (testing "other derefs still read state"
+        (is (= #{:state/read} (effs ctx "fx.lazy/bump")))
+        (is (= #{:state/read} (effs ctx "fx.lazy/shadowed")) "a parameter shadows the delay def")
+        (is (= #{:state/read} (effs ctx "fx.lazy/read-cell")) "a key that also holds an atom")))))

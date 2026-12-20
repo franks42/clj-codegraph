@@ -2,6 +2,7 @@
   "Per-file clj-kondo + edamame output → entity maps for one file version
   (design §6). Keys are strings: file version key, then FQN/ns/index, then :lang."
   (:require [clj-codegraph.analyze :as an]
+            [clj-codegraph.delays :as delays]
             [clj-codegraph.params :as params]
             [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]))
@@ -22,6 +23,12 @@
   (symbol (str "script." (-> path (str/replace #"\.[^./]+$" "") (str/replace "/" ".") (str/replace "_" "-")))))
 
 (defn fqn [ns nm] (symbol (str ns) (str nm)))
+
+(defn fv-key
+  "A file version's key: blob, plus @path for ns-less files (their var names come
+  from the path, design §6), plus the analyzer version."
+  [blob path ns-less?]
+  (str blob (when ns-less? (str "@" path)) "#a" an/analyzer-version))
 
 (defn- k [& parts] (str/join "|" parts))
 
@@ -60,13 +67,18 @@
         lang-of (partial entry-lang flang)
         ns-defs (:namespace-definitions analysis)
         ns-less? (empty? ns-defs)
-        fv-key (if ns-less? (str blob "@" path) blob)
+        fv-key (fv-key blob path ns-less?)
         sns (script-ns path)
         ;; clj-kondo calls an ns-less file's namespace `user`
         canon-ns (fn [ns] (if (and ns-less? (= 'user ns)) sns ns))
         top-at (fn [p] (first (filter #(contains-pos? (:span %) p) forms)))
         var-defs (:var-definitions analysis)
         arrows (sigs/malli-arrows forms)
+        ;; D1: forcing a delay has its body's effects, at first force (clj-codegraph.delays)
+        eforms (keep :form forms)
+        delay-defs (delays/delay-def-names eforms)
+        dkeys (delays/delay-keys eforms)
+        force-at (into #{} (mapcat #(delays/force-positions % delay-defs dkeys)) eforms)
         vars (vec (for [d var-defs
                         :let [lang (lang-of d)
                               ns (canon-ns (:ns d))
@@ -86,7 +98,9 @@
                                     :var/defined-by (:defined-by d)
                                     :var/private? (boolean (:private d))
                                     :var/macro? (boolean (or (:macro d) (#{'clojure.core/defmacro 'cljs.core/defmacro} (:defined-by d))))
-                                    :var/value-def? (boolean (and (value-def? d) (not (:def-fn-like? top))))
+                                    ;; a delay def's body runs at first force, not at load: keep it on the var
+                                    :var/value-def? (boolean (and (value-def? d) (not (:def-fn-like? top))
+                                                                  (not (contains? delay-defs (:name d)))))
                                     :var/hash (or (:hash top) (an/sha256 (or src "")))}
                                    (span-attrs "var" d))
                       (:fixed-arities d) (assoc :var/fixed-arities (set (:fixed-arities d)))
@@ -158,6 +172,7 @@
                                            :usage/owner-kind okind}
                                           (span-attrs "usage" u))
                              (:arity u) (assoc :usage/arity (:arity u))
+                             (and (= 'clojure.core/deref target) (force-at (pos-of u))) (assoc :usage/delay-force? true)
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
                              ofqn (assoc :usage/from-fqn ofqn)
                              (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))

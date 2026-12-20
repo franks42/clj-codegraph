@@ -24,6 +24,12 @@
 ;; Overrides applied after the project's own config: analyze every platform.
 (def kondo-overrides {:cljc {:features #{:clj :cljs}}})
 
+(def analyzer-version
+  "Bump when what normalize stores for a file changes. It is part of every file
+  version key, so a new analyzer re-analyzes files instead of reusing facts made by
+  an older one (found 2026-12-20 with the delay fix, D1)."
+  3)
+
 (def edamame-opts
   {:all true :read-cond :preserve :end-location true :location? seq?
    :auto-resolve (fn [x] (if (= :current x) 'current-ns x))

@@ -79,6 +79,7 @@
    :usage/from-arity {:db/valueType :db.type/long}
    :usage/owner-kind {:db/valueType :db.type/keyword}
    :usage/unresolved? {:db/valueType :db.type/boolean}
+   :usage/delay-force? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}
@@ -203,12 +204,24 @@
     (:stats job) (assoc :job/stats (pr-str (:stats job)))))
 
 (defn put-commit-snapshot!
-  "Write an immutable commit snapshot; a no-op if it exists. Returns :created or :exists."
+  "Write an immutable commit snapshot; a no-op if it exists. Returns :created, :exists,
+  or :reanalyzed: a commit's paths never change, but a newer analyzer gives its files
+  new file-version keys, and the snapshot is re-pointed to them."
   [conn {:keys [repo snap-id commit entries job]}]
   (locking committer
-    (if (snapshot-entries (d/db conn) snap-id)
-      (do (d/transact! conn [(job-tx job)]) ; every job leaves a record (§6.4)
-          :exists)
+    (if-let [current (snapshot-entries (d/db conn) snap-id)]
+      (if (= current entries)
+        (do (d/transact! conn [(job-tx job)]) ; every job leaves a record (§6.4)
+            :exists)
+        (do (when (not= (set (keys current)) (set (keys entries)))
+              (throw (ex-info "commit snapshot paths changed" {:snap snap-id})))
+            (d/transact! conn
+                         (concat [{:db/id "snap" :snap/id snap-id :snap/indexed-at (now)} ; new version: caches refresh
+                                  (job-tx job)]
+                                 (for [[path fk] entries :when (not= fk (current path))]
+                                   {:entry/key (entry-key snap-id path) :entry/snap "snap"
+                                    :entry/path path :entry/fv [:fv/key fk]})))
+            :reanalyzed))
       (do (d/transact! conn
                        (concat [{:db/id "repo" :repo/path repo}
                                 {:db/id "snap" :snap/id snap-id :snap/kind :commit :snap/commit commit

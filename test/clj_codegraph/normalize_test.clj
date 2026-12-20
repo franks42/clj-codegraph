@@ -16,7 +16,7 @@
 (deftest vars-and-value-defs
   (let [core (get (normalized) "src/fx/core.clj")]
     (testing "var versions are keyed by file version + FQN + lang"
-      (is (= "blob-src/fx/core.clj|fx.core/uses-call|clj" (:var/key (var-by-fqn core 'fx.core/uses-call)))))
+      (is (= (str "blob-src/fx/core.clj#a" an/analyzer-version "|fx.core/uses-call|clj") (:var/key (var-by-fqn core 'fx.core/uses-call)))))
     (testing "a def with a non-fn value is a value def (design §7.3)"
       (is (true? (:var/value-def? (var-by-fqn core 'fx.core/config))))
       (is (true? (:var/value-def? (var-by-fqn core 'fx.core/m)))))
@@ -63,7 +63,7 @@
             other (get n "scripts/other_tool.clj")]
         (is (some? (var-by-fqn tool 'script.scripts.tool/shout)))
         (is (some? (var-by-fqn other 'script.scripts.other-tool/shout)))
-        (is (= "blob-scripts/tool.clj@scripts/tool.clj" (get-in tool [:fv :fv/key])))))))
+        (is (= (str "blob-scripts/tool.clj@scripts/tool.clj#a" an/analyzer-version) (get-in tool [:fv :fv/key])))))))
 
 (deftest hash-ignores-formatting
   (let [h #(-> (an/parse-forms %) :forms first :hash)]

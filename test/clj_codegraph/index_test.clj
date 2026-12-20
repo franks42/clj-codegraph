@@ -1,5 +1,6 @@
 (ns clj-codegraph.index-test
-  (:require [clj-codegraph.index :as index]
+  (:require [clj-codegraph.analyze :as an]
+            [clj-codegraph.index :as index]
             [clj-codegraph.store :as store]
             [clj-codegraph.test-util :as tu]
             [clojure.java.io :as io]
@@ -26,6 +27,17 @@
         (is (= 0 (:analyzed second-run))))
       (testing "a job record per run"
         (is (= 2 (:jobs (store/stats (d/db conn)))))))))
+
+(deftest a-new-analyzer-reanalyzes-a-commit
+  (with-fixture [repo conn]
+    (let [first-run (index/index-snapshot! conn {:repo repo :kind :commit})
+          snap (:snap first-run)
+          again (with-redefs [an/analyzer-version 999]
+                  (index/index-snapshot! conn {:repo repo :kind :commit}))
+          entries (store/snapshot-entries (d/db conn) snap)]
+      (is (= :reanalyzed (:snapshot again)))
+      (is (= (:entries first-run) (:analyzed again)) "every file analyzed again")
+      (is (every? #(str/ends-with? % "#a999") (vals entries)) "the snapshot points at the new file versions"))))
 
 (deftest worktree-snapshot-tracks-edits-without-touching-commit-snapshot
   (with-fixture [repo conn]
