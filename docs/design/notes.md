@@ -487,6 +487,8 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 
 ## Open questions
 
+- **Callbacks stored in keyword slots (raised 2026-12-20, S4 vault functions).** `signet.vault/note-use!` calls `(:on-use @(:file v))`, a hook only `signet.vault.file/on-use` ever installs (auto-lock: clock check, may save the file and clear the vault). We report `:unknown/param`; the panel label is closed-world `#{:io/fs :nondet :state/read :state/write}`. Like the delay keys (D1), a keyword slot that only ever holds functions made by known constructors could give `(:slot …)` calls those functions' effects. Not planned yet.
+
 - ~~S4 labels by a model panel (raised 2026-12-20, Frank).~~ Decided; moved to Decisions.
 
 - ~~None open here;~~ The S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
