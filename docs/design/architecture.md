@@ -481,6 +481,25 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
 
   Later: Clojure dispatch synthesizers (registries, routes, re-frame, Integrant), natural-language search. Open: which of these go into stage 1.
 
+- **O14. Var summaries: what a function does, in context (raised 2026-12-19, Frank).** A plain-language explanation of a var version, written for humans and agents. It describes what the function does as its callers use it, what it relies on, and what its effects mean, not only its own body. Neither SpannerCG nor clojure-lsp has this.
+  - **Two layers:**
+    1. **Fact card (deterministic, no model):** signature per arity (O11), docstring, effects with their why-chains (§7), callers (count, top namespaces), callees, the tests that reach it, and the namespace's role. This is assembled from stored facts at query time and is always current.
+    2. **Written summary:** a few sentences from an agent or a local model, given the source plus the fact card plus the summaries of its callees.
+  - **Bottom-up generation:** summarize callees before callers, in the SCC order effect propagation already computes (§7.4). Each summary then builds on its dependencies' summaries rather than their full source, which keeps the prompt small. Mutually recursive groups are summarized together.
+  - **Storage and staleness:** a summary is graph-only data, like annotations (§6.3). It's pinned to the var's hash and records the hashes of the callee summaries it used. It goes stale when the var's code changes, and is marked "context changed" when a callee's summary changes.
+  - **Who writes them:** any agent that reads a var can leave or refresh a summary as it works, which is the concurrent write model in action. A batch job can backfill with a local model (oMLX), cheapest first: public and most-called vars.
+  - **Uses:**
+    - `def`, `explore` and `ns` show the summary next to the source, so an agent may not need the source at all (an S5 token lever).
+    - Humans browse a namespace as prose.
+    - Comparing the summaries of two var versions explains a change.
+  - **Risks:**
+    - A wrong summary misleads with authority. Mitigations: show provenance (model, date, inputs); never show a stale summary as current; let S4-style spot checks by Frank measure accuracy.
+    - Generation costs tokens, which counts against the A/B's savings unless it's done offline or reused across many sessions.
+  - **Open:**
+    - Fact cards in M5 alongside `explore`, and written summaries in a later milestone?
+    - Which model writes the backfill?
+    - Should the A/B get a variant with summaries shown?
+
 ## 12. Instructions for reviewers (other LLMs)
 
 Please be critical. In particular:
