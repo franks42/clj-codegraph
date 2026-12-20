@@ -1,12 +1,16 @@
 #!/usr/bin/env bb
 ;; cg-daemon: run and supervise the clj-codegraph daemon (design §5, M4).
 ;;
-;; Usage: cg-daemon start|stop|status|restart|run [--db DIR] [--socket PATH]
-;;   start    run the supervisor in the background (logs in ~/.clj-codegraph/logs/)
-;;   stop     stop the supervisor and the daemon (SIGTERM: the daemon closes the db)
-;;   status   is it running, and does the socket answer?
-;;   restart  stop, then start
-;;   run      supervise in the foreground (what `start` runs; also for launchd)
+;; Usage: cg-daemon start|stop|status|restart|run|install|uninstall [--db DIR] [--socket PATH]
+;;   start     run the supervisor in the background (logs in ~/.clj-codegraph/logs/)
+;;   stop      stop the supervisor and the daemon (SIGTERM: the daemon closes the db)
+;;   status    is it running, and does the socket answer?
+;;   restart   stop, then start
+;;   run       supervise in the foreground (what `start` and launchd run)
+;;   install   install and load a launchd agent: start at login, keep running 24x7
+;;   uninstall unload and remove the launchd agent
+;; With the agent installed, start/stop/restart go through launchctl, so launchd
+;; doesn't restart a supervisor you meant to stop.
 ;;
 ;; The supervisor restarts the JVM daemon when it exits (a crash, or
 ;; -XX:+ExitOnOutOfMemoryError), with backoff: 1 s, doubling up to 60 s, reset
@@ -22,6 +26,12 @@
 (def project-dir (str (fs/parent (fs/parent (fs/absolutize *file*)))))
 (def pid-file (str home "/daemon.pid"))
 (def log-file (str home "/logs/daemon.log"))
+(def label "com.clj-codegraph.daemon")
+(def plist-file (str (System/getProperty "user.home") "/Library/LaunchAgents/" label ".plist"))
+(defn uid [] (str/trim (:out (p/shell {:out :string} "id" "-u"))))
+(defn agent-installed? [] (fs/exists? plist-file))
+(defn agent-loaded? []
+  (zero? (:exit (p/shell {:continue true :out :string :err :string} "launchctl" "print" (str "gui/" (uid) "/" label)))))
 
 (defn log [& xs]
   (let [line (str (java.time.Instant/now) " cg-daemon " (str/join " " xs) "\n")]
@@ -61,12 +71,14 @@
     db (into ["--db" db])))
 
 (def child (atom nil))
+(def stopping (atom false))
 
 (defn supervise! [opts]
   (fs/create-dirs (fs/parent log-file))
   (spit pid-file (str (.pid (java.lang.ProcessHandle/current))))
   (.addShutdownHook (Runtime/getRuntime)
                     (Thread. (fn []
+                               (reset! stopping true)
                                (when-let [c @child] (p/destroy c) (deref c 20000 nil))
                                (fs/delete-if-exists pid-file))))
   (log "supervising" (str/join " " (daemon-cmd opts)) "in" project-dir)
@@ -79,9 +91,11 @@
           {:keys [exit]} @c
           uptime (- (System/currentTimeMillis) started)
           backoff (if (> uptime 300000) 1000 backoff)]
-      (log "daemon exited with" exit "after" (quot uptime 1000) "s; restarting in" (quot backoff 1000) "s")
-      (Thread/sleep (long backoff))
-      (recur (min 60000 (* 2 backoff))))))
+      (if @stopping
+        (log "daemon stopped (exit" (str exit ")"))
+        (do (log "daemon exited with" exit "after" (quot uptime 1000) "s; restarting in" (quot backoff 1000) "s")
+            (Thread/sleep (long backoff))
+            (recur (min 60000 (* 2 backoff))))))))
 
 (defn start! [opts]
   (if (alive? (read-pid))
@@ -105,14 +119,84 @@
       (do (fs/delete-if-exists pid-file) (println "not running (stale pid file removed)")))
     (println "not running")))
 
-(let [{:keys [cmd] :as opts} (parse-args *command-line-args*)]
+;;; ---------------------------------------------------------------- launchd
+
+(defn xml-esc [s] (-> (str s) (str/replace "&" "&amp;") (str/replace "<" "&lt;") (str/replace ">" "&gt;")))
+
+(defn plist [opts]
+  (let [bb (str (fs/which "bb"))
+        java-home (or (System/getenv "JAVA_HOME") "")
+        path (str/join ":" (distinct (remove str/blank? [(str (fs/parent bb)) (str java-home "/bin")
+                                                         "/opt/homebrew/bin" "/usr/local/bin" "/usr/bin" "/bin"])))
+        args (cond-> [bb (str (fs/absolutize *file*)) "run"]
+               (:db opts) (into ["--db" (:db opts)])
+               (:socket opts) (into ["--socket" (:socket opts)]))
+        launchd-log (str home "/logs/launchd.log")]
+    (str "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+         "<plist version=\"1.0\">\n<dict>\n"
+         "  <key>Label</key><string>" label "</string>\n"
+         "  <key>ProgramArguments</key>\n  <array>\n"
+         (apply str (for [a args] (str "    <string>" (xml-esc a) "</string>\n")))
+         "  </array>\n"
+         "  <key>WorkingDirectory</key><string>" (xml-esc project-dir) "</string>\n"
+         "  <key>EnvironmentVariables</key>\n  <dict>\n"
+         "    <key>PATH</key><string>" (xml-esc path) "</string>\n"
+         "    <key>JAVA_HOME</key><string>" (xml-esc java-home) "</string>\n"
+         "  </dict>\n"
+         "  <key>RunAtLoad</key><true/>\n"
+         "  <key>KeepAlive</key><true/>\n"
+         "  <key>ThrottleInterval</key><integer>10</integer>\n"
+         "  <key>StandardOutPath</key><string>" (xml-esc launchd-log) "</string>\n"
+         "  <key>StandardErrorPath</key><string>" (xml-esc launchd-log) "</string>\n"
+         "</dict>\n</plist>\n")))
+
+(defn launchctl [& args]
+  (let [{:keys [exit out err]} (apply p/shell {:continue true :out :string :err :string} "launchctl" args)]
+    (when-not (zero? exit) (println "launchctl" (str/join " " args) "→" (str/trim (str out err))))
+    (zero? exit)))
+
+(defn install! [opts]
+  (when (alive? (read-pid))
+    (println "stopping the running supervisor first") (stop! opts))
+  (fs/create-dirs (fs/parent plist-file))
+  (fs/create-dirs (str home "/logs"))
+  (spit plist-file (plist opts))
+  (println "wrote" plist-file)
+  (when (agent-loaded?) (launchctl "bootout" (str "gui/" (uid) "/" label)))
+  (when (launchctl "bootstrap" (str "gui/" (uid)) plist-file)
+    (print "loaded; waiting for the daemon") (flush)
+    (loop [i 0]
+      (cond (ping opts) (println " up; socket" (socket-path opts))
+            (> i 180) (println " not answering after 90 s; see" log-file)
+            :else (do (print ".") (flush) (Thread/sleep 500) (recur (inc i)))))))
+
+(defn uninstall! [_opts]
+  (when (agent-loaded?) (launchctl "bootout" (str "gui/" (uid) "/" label)))
+  (fs/delete-if-exists plist-file)
+  (println "launchd agent removed"))
+
+(let [{:keys [cmd] :as opts} (parse-args *command-line-args*)
+      managed? (agent-installed?)]
   (case cmd
     "run" (supervise! opts)
-    "start" (start! opts)
-    "stop" (stop! opts)
-    "restart" (do (stop! opts) (start! opts))
+    "start" (if managed?
+              (if (agent-loaded?) (println "already loaded in launchd") (install! opts))
+              (start! opts))
+    "stop" (if managed?
+             (do (launchctl "bootout" (str "gui/" (uid) "/" label))
+                 (println "stopped (launchd agent unloaded; `cg-daemon start` loads it again)"))
+             (stop! opts))
+    "restart" (if managed?
+                (launchctl "kickstart" "-k" (str "gui/" (uid) "/" label))
+                (do (stop! opts) (start! opts)))
+    "install" (install! opts)
+    "uninstall" (uninstall! opts)
     "status" (let [pid (read-pid)]
                (println (if (alive? pid) (str "supervisor running, pid " pid) "supervisor not running")
-                        "| socket" (socket-path opts) (if (ping opts) "answers" "does not answer")))
-    (do (println "usage: cg-daemon start|stop|status|restart|run [--db DIR] [--socket PATH]")
+                        "| socket" (socket-path opts) (if (ping opts) "answers" "does not answer")
+                        "| launchd agent" (cond (not managed?) "not installed"
+                                                (agent-loaded?) "loaded"
+                                                :else "installed, not loaded")))
+    (do (println "usage: cg-daemon start|stop|status|restart|run|install|uninstall [--db DIR] [--socket PATH]")
         (System/exit 1))))

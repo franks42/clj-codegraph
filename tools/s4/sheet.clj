@@ -265,8 +265,26 @@
 
 ;;; ---------------------------------------------------------------- score
 
-(defn score [in]
-  (let [rows (parse-sheet (slurp in))
+(defn panel-labels
+  "Labels from the model panel (docs/design/s4-panel): Frank's decisions and spot
+  checks in results.md win over unanimous answers in consensus.edn. {fqn #{...}}"
+  [dir]
+  (let [consensus (edn/read-string (slurp (str dir "/consensus.edn")))
+        results (let [f (io/file dir "results.md")] (if (.exists f) (slurp f) ""))
+        unanimous (into {} (for [[f {:keys [label]}] consensus :when label] [f label]))
+        frank (into {} (for [block (rest (str/split results #"\n### "))
+                             :let [[_ fqn] (re-find #"^(\S+)" block)
+                                   [_ v] (re-find #"- (?:Decision|Check):[ \t]*(\S[^\n]*)" block)]
+                             :when (and fqn v)]
+                         [fqn (if (= "ok" (str/trim v)) (get unanimous fqn) (set (edn/read-string v)))]))]
+    (merge unanimous (into {} (remove (comp nil? val) frank)))))
+
+(defn score [in & [panel-dir]]
+  (let [panel (when panel-dir (panel-labels panel-dir))
+        rows (cond->> (parse-sheet (slurp in))
+               panel (map (fn [r] (if (or (:label r) (not (contains? panel (:fqn r))))
+                                    r
+                                    (assoc r :label (get panel (:fqn r)) :from-panel true)))))
         labeled (filter :label rows)
         n (count labeled)
         pure-inferred (filter #(= :pure (shade (:inferred %))) labeled)
@@ -282,6 +300,9 @@
                   [e tp fp fn])
         purer (filter #(seq (disj (:purer %) :none)) rows)]
     (println (format "vars: %d  labeled: %d  exact: %d (%.0f%%)" (count rows) n (count exact) (* 100.0 (/ (count exact) (max 1 n)))))
+    (when panel
+      (println (format "labels: %d from the sheet, %d from the model panel (%s)"
+                       (count (remove :from-panel labeled)) (count (filter :from-panel labeled)) panel-dir)))
     (println (format "false-pure: %d of %d labeled (%.1f%%; S4 target ≤ 2%%)" (count false-pure) n (* 100.0 (/ (count false-pure) (max 1 n)))))
     (println (format "unknown-only inferred: %d of %d (%.1f%%; S4 target ≤ 20%%)" (count unknown-only) (count rows) (* 100.0 (/ (count unknown-only) (max 1 (count rows))))))
     (println "\nshades, inferred → labeled:" (frequencies (map (juxt (comp shade :inferred) (comp shade :label)) labeled)))
@@ -299,5 +320,8 @@
 (let [[cmd path] *command-line-args*]
   (case cmd
     "make" (make (or path default-sheet))
-    "score" (score (or path default-sheet))
-    (println "usage: bb tools/s4/sheet.clj make|score [path]")))
+    "score" (let [args (rest *command-line-args*)
+                  panel (second (drop-while #(not= "--panel" %) args))
+                  sheet (or (first (remove #(or (= "--panel" %) (= panel %)) args)) default-sheet)]
+              (score sheet panel))
+    (println "usage: bb tools/s4/sheet.clj make [path] | score [path] [--panel docs/design/s4-panel]")))

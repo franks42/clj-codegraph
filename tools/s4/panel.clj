@@ -1,0 +1,270 @@
+;; S4 model panel (notes.md, decided 2026-12-20): several LLMs label the S4
+;; sheet's functions blind; unanimous answers become labels, the rest go to Frank.
+;;
+;;   bb tools/s4/panel.clj make  [sheet]   write the packet to docs/design/s4-panel/
+;;   bb tools/s4/panel.clj merge           read responses/, write consensus.edn and results.md
+;;
+;; `make` needs the daemon (bin/cg-daemon) with the sheet's commit snapshots indexed.
+;; The packet is blind: it shows each function's source and the source of the
+;; project functions it calls, never our analysis's answer.
+(require '[cheshire.core :as json]
+         '[clojure.edn :as edn]
+         '[clojure.java.io :as io]
+         '[clojure.pprint :as pp]
+         '[clojure.set :as set]
+         '[clojure.string :as str])
+(import '[java.net UnixDomainSocketAddress]
+        '[java.nio.channels Channels SocketChannel])
+
+(def home (System/getProperty "user.home"))
+(def default-sheet "docs/design/s4-labeling.md")
+(def out-dir "docs/design/s4-panel")
+(def prompt-file "tools/s4/panel-prompt.md")
+(def batch-size 15)
+(def callee-line-budget 250)   ; lines of callee source per function
+(def max-callees-with-source 25)
+
+(def vocabulary
+  #{:io/fs :io/net :io/process :io/console :io/log :state/write :state/read :state/define
+    :nondet :concurrency :eval :unknown/java :unknown/external :unknown/param :unknown/dispatch})
+
+;;; ---------------------------------------------------------------- daemon
+
+(defn socket-path []
+  (or (System/getenv "CG_SOCKET") (str home "/.clj-codegraph/cg.sock")))
+
+(defn call [req]
+  (with-open [ch (SocketChannel/open (UnixDomainSocketAddress/of ^String (socket-path)))]
+    (let [w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
+          r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
+      (.println w (pr-str (assoc req :req-id (str (random-uuid)) :client "s4-panel" :timeout-ms 60000)))
+      (.flush w)
+      (let [resp (edn/read-string (.readLine r))]
+        (if (contains? resp :ok) (:ok resp) (throw (ex-info (str (:error resp)) resp)))))))
+
+;;; ---------------------------------------------------------------- sheet
+
+(defn sheet-vars
+  "[{:n :fqn :snap-prefix :path :row}] in sheet order."
+  [text]
+  (for [block (rest (str/split text #"\n### "))
+        :let [[_ n fqn] (re-find #"^(\d+)\. (\S+)" block)
+              [_ path row] (re-find #"- Where: `([^`:]+):(\d+)`" block)
+              [_ snap] (re-find #"snapshot `(commit:[0-9a-f]+)`" block)]
+        :when (and fqn snap)]
+    {:n (parse-long n) :fqn fqn :snap-prefix snap :path path :row (parse-long row)}))
+
+(defn full-snap-ids []
+  (map :snap/id (call {:op :snapshots})))
+
+;;; ---------------------------------------------------------------- packet
+
+(defn source-of [snap fqn]
+  (try
+    (let [items (:items (call {:op :source :snap snap :args {:name fqn}}))
+          item (or (first (filter #(= :clj (:lang %)) items)) (first items))]
+      item)
+    (catch Exception _ nil)))
+
+(defn context-for
+  "Own source, project callees with source (within budget), callees without
+  source, and library callees, for one function."
+  [snap fqn]
+  (let [own (source-of snap fqn)
+        cs (:items (call {:op :callees :snap snap :args {:name fqn :depth 6 :external true :limit 2000}}))
+        internal (->> cs (filter :in-snapshot) (sort-by (juxt :depth (comp str :fqn))))
+        external (->> cs (remove :in-snapshot) (map (comp str :fqn)) (remove #(str/starts-with? % "?/")) distinct sort)
+        unresolved (->> cs (remove :in-snapshot) (map (comp str :fqn)) (filter #(str/starts-with? % "?/")) distinct sort)
+        [with-src without-src]
+        (loop [todo internal lines 0 with [] without []]
+          (if-let [c (first todo)]
+            (let [s (source-of snap (str (:fqn c)))
+                  n (count (str/split-lines (or (:source s) "")))]
+              (if (and s (< (count with) max-callees-with-source) (<= (+ lines n) callee-line-budget))
+                (recur (rest todo) (+ lines n) (conj with (assoc c :src s)) without)
+                (recur (rest todo) lines with (conj without c))))
+            [with without]))]
+    {:own own :with-src with-src :without-src without-src :external external :unresolved unresolved}))
+
+(defn render-var [i fqn {:keys [own with-src without-src external unresolved]}]
+  (str "\n---\n\n### " i ". " fqn "\n\n"
+       "Defined in `" (:path own) "`:\n\n"
+       "```clojure\n" (:source own) "\n```\n"
+       (when (seq with-src)
+         (str "\nProject functions it calls, directly or indirectly (source):\n"
+              (apply str (for [c with-src]
+                           (str "\n`" (:fqn c) "` in `" (get-in c [:src :path]) "`:\n\n```clojure\n"
+                                (get-in c [:src :source]) "\n```\n")))))
+       (when (seq without-src)
+         (str "\nMore project functions it calls (source left out for space): "
+              (str/join ", " (map #(str "`" (:fqn %) "`") without-src)) "\n"))
+       (when (seq external)
+         (str "\nLibrary functions it calls, directly or through the project functions above: "
+              (str/join ", " (map #(str "`" % "`") external)) "\n"))
+       (when (seq unresolved)
+         (str "\nCalls the static analysis couldn't resolve to a namespace: "
+              (str/join ", " (map #(str "`" (subs % 2) "`") unresolved)) "\n"))))
+
+(defn readme [batches]
+  (str "# S4 model panel packet\n\n"
+       "Generated by `bb tools/s4/panel.clj make` from `docs/design/s4-labeling.md`. See `docs/design/notes.md` (Open questions, S4 labels by a model panel) for the method.\n\n"
+       "## How to run it (Devin)\n\n"
+       "1. For each model (`gemini`, `chatgpt`, `qwen`) and each batch file below: start a **fresh conversation**, send the **whole batch file** as the message, and nothing else.\n"
+       "2. Save the model's reply **verbatim** as `responses/<model>/<batch name>.jsonl`, e.g. `responses/gemini/batch-01.jsonl`. Code fences or stray text around the JSON lines are fine; the merge script strips them.\n"
+       "3. Use the most capable model each service offers, with default settings. If a reply is cut off, ask once for \"the remaining lines\" and append them to the same file.\n"
+       "4. When all files are in, run `bb tools/s4/panel.clj merge`. It writes `consensus.edn` and `results.md`; `results.md` lists the functions for Frank to decide.\n\n"
+       "Model names are directory names: any other model works too (`responses/<name>/…`).\n\n"
+       "## Batches\n\n"
+       "| File | Functions |\n| ---- | --------- |\n"
+       (apply str (for [{:keys [file fqns]} batches] (str "| `" file "` | " (count fqns) " |\n")))
+       "\nThe packet is blind: it never shows the static analysis's answer.\n"))
+
+(defn make [sheet]
+  (let [vars (sheet-vars (slurp sheet))
+        ids (full-snap-ids)
+        snap-of (fn [prefix] (or (first (filter #(str/starts-with? % prefix) ids))
+                                 (throw (ex-info (str "snapshot not indexed in the daemon: " prefix) {}))))
+        prompt (slurp prompt-file)
+        batches (vec (map-indexed
+                      (fn [bi vs]
+                        (let [file (format "batch-%02d.md" (inc bi))]
+                          {:file file
+                           :fqns (mapv :fqn vs)
+                           :text (str prompt "\n## Functions\n"
+                                      (apply str (map-indexed
+                                                  (fn [i v]
+                                                    (binding [*out* *err*] (print ".") (flush))
+                                                    (render-var (inc i) (:fqn v) (context-for (snap-of (:snap-prefix v)) (:fqn v))))
+                                                  vs))
+                                      "\n---\n\nReply with the JSON Lines now: " (count vs) " objects, one per function, in the order above.\n")}))
+                      (partition-all batch-size vars)))]
+    (io/make-parents (io/file out-dir "x"))
+    (doseq [{:keys [file text]} batches] (spit (io/file out-dir file) text))
+    (spit (io/file out-dir "manifest.edn")
+          (with-out-str (pp/pprint {:sheet sheet :generated (str (java.time.Instant/now))
+                                    :batches (mapv #(dissoc % :text) batches)})))
+    (spit (io/file out-dir "README.md") (readme batches))
+    (doseq [m ["gemini" "chatgpt" "qwen"]] (io/make-parents (io/file out-dir "responses" m ".keep")) (spit (io/file out-dir "responses" m ".keep") ""))
+    (binding [*out* *err*] (println))
+    (println "wrote" (count batches) "batches with" (count vars) "functions to" out-dir)
+    (doseq [{:keys [file text]} batches]
+      (println " " file (count (str/split-lines text)) "lines," (quot (count text) 4) "tokens approx."))))
+
+;;; ---------------------------------------------------------------- merge
+
+(defn ->effect [s]
+  (let [k (keyword (str/replace (str/trim (str s)) #"^:" ""))]
+    (when (vocabulary k) k)))
+
+(defn parse-response
+  "JSON objects in a reply, one per line; code fences and other lines ignored."
+  [text]
+  (keep (fn [line]
+          (let [l (str/trim line)]
+            (when (str/starts-with? l "{")
+              (try (json/parse-string l true) (catch Exception _ nil)))))
+        (str/split-lines text)))
+
+(defn read-answers
+  "{model {fqn {:effects #{} :invalid [...] :confidence :reason}}}"
+  []
+  (let [dir (io/file out-dir "responses")]
+    (into {}
+          (for [mdir (sort (.listFiles dir)) :when (.isDirectory mdir)
+                :let [answers (into {}
+                                    (for [f (sort (.listFiles mdir))
+                                          :when (str/ends-with? (.getName f) ".jsonl")
+                                          o (parse-response (slurp f))
+                                          :when (:fqn o)]
+                                      (let [raw (:effects o)]
+                                        [(:fqn o) {:effects (set (keep ->effect raw))
+                                                   :invalid (vec (remove ->effect raw))
+                                                   :confidence (:confidence o)
+                                                   :reason (:reason o)}])))]
+                :when (seq answers)]
+            [(.getName mdir) answers]))))
+
+(defn inferred-of
+  "Our analysis's effect set per fqn, from the sheet (for the comparison only)."
+  [sheet]
+  (into {} (for [block (rest (str/split (slurp sheet) #"\n### "))
+                 :let [[_ fqn] (re-find #"^\d+\. (\S+)" block)
+                       inferred (some-> (re-find #"- Inferred: `([^`]*)`" block) second edn/read-string)]
+                 :when fqn]
+             [fqn (set inferred)])))
+
+(defn fmt-set [s] (if (empty? s) "`#{}` (pure)" (str "`" (pr-str (into (sorted-set-by #(compare (str %1) (str %2))) s)) "`")))
+
+(defn merge! []
+  (let [{:keys [sheet batches]} (edn/read-string (slurp (io/file out-dir "manifest.edn")))
+        fqns (mapcat :fqns batches)
+        answers (read-answers)
+        models (sort (keys answers))
+        inferred (inferred-of sheet)
+        rows (for [f fqns
+                   :let [as (into {} (for [m models :let [a (get-in answers [m f])] :when a] [m a]))
+                         sets (map :effects (vals as))
+                         freq (frequencies sets)
+                         [top n] (first (sort-by (comp - val) freq))
+                         status (cond (< (count as) (count models)) :missing
+                                      (= 1 (count freq)) :unanimous
+                                      (> n (/ (count as) 2)) :majority
+                                      :else :split)]]
+               {:fqn f :answers as :status status :label (when (= :unanimous status) top)
+                :majority (when (#{:unanimous :majority} status) top)
+                :inferred (get inferred f)})
+        by-status (group-by :status rows)
+        unanimous (:unanimous by-status)
+        rnd (java.util.Random. 20261220)
+        spot (->> unanimous (sort-by :fqn) (sort-by (fn [_] (.nextInt rnd))) (take 3))
+        cmp (fn [r] (let [inf (:inferred r) lab (:label r)
+                          known #(set (remove (comp #{"unknown"} namespace) %))]
+                      (cond (= inf lab) :exact
+                            (and (empty? inf) (seq (known lab))) :false-pure
+                            (seq (set/difference (known lab) (known inf))) :misses-effect
+                            (seq (set/difference (known inf) (known lab))) :extra-effect
+                            :else :unknowns-differ)))]
+    (spit (io/file out-dir "consensus.edn")
+          (with-out-str
+            (pp/pprint (into (sorted-map)
+                             (for [r rows]
+                               [(:fqn r) (cond-> {:status (:status r)
+                                                  :answers (into (sorted-map) (for [[m a] (:answers r)] [m (:effects a)]))}
+                                           (:label r) (assoc :label (:label r)))])))))
+    (spit (io/file out-dir "results.md")
+          (str "# S4 model panel results\n\n"
+               "Generated by `bb tools/s4/panel.clj merge` on " (java.time.LocalDate/now) ". Models: " (str/join ", " models) ".\n\n"
+               "## Summary\n\n"
+               "| Agreement | Functions |\n| --------- | --------- |\n"
+               (apply str (for [s [:unanimous :majority :split :missing]]
+                            (str "| " (name s) " | " (count (get by-status s)) " |\n")))
+               "\nUnanimous answers become S4 labels (`consensus.edn`). Everything else is for Frank below.\n\n"
+               "**Our analysis against the unanimous labels** (preliminary; the S4 score uses Frank's decisions too): "
+               (str/join ", " (for [[k v] (sort-by key (frequencies (map cmp unanimous)))] (str (name k) " " v))) ".\n\n"
+               "## For Frank: the panel disagrees\n\n"
+               "Write your answer after `Decision:` as an effect set, e.g. `#{:io/fs :state/read}` or `#{}`.\n"
+               (apply str
+                      (for [r (concat (:split by-status) (:majority by-status) (:missing by-status))]
+                        (str "\n### " (:fqn r) " (" (name (:status r)) ")\n\n"
+                             (apply str (for [[m a] (sort-by key (:answers r))]
+                                          (str "- " m ": " (fmt-set (:effects a)) " · " (:confidence a) " · " (:reason a)
+                                               (when (seq (:invalid a)) (str " · invalid names: " (str/join ", " (:invalid a))))
+                                               "\n")))
+                             "- Decision: \n")))
+               "\n## For Frank: spot checks of unanimous answers\n\n"
+               "Shared blind spots don't show up as disagreement. Please check these 3 randomly chosen unanimous answers; write `ok` or the right set after `Check:`.\n"
+               (apply str
+                      (for [r spot]
+                        (str "\n### " (:fqn r) "\n\n- Panel: " (fmt-set (:label r)) "\n"
+                             (apply str (for [[m a] (sort-by key (:answers r))] (str "  - " m ": " (:reason a) "\n")))
+                             "- Check: \n")))))
+    (println "models:" (str/join ", " models))
+    (println "agreement:" (into (sorted-map) (update-vals by-status count)))
+    (println "our analysis vs unanimous:" (frequencies (map cmp unanimous)))
+    (println "wrote" (str out-dir "/consensus.edn") "and" (str out-dir "/results.md"))))
+
+(let [[cmd arg] *command-line-args*]
+  (case cmd
+    "make" (make (or arg default-sheet))
+    "merge" (merge!)
+    (println "usage: bb tools/s4/panel.clj make [sheet] | merge")))

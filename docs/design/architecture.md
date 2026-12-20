@@ -376,7 +376,7 @@ Proposed targets. **These are exactly what should be revisited in review.**
 | S1 | Caller accuracy | 50 random vars across 3 repos, compared with clojure-lsp references | recall ≥ 98%, precision ≥ 98% |
 | S2 | Freshness | save a file, then query | index updated ≤ 1 s for a typical file |
 | S3 | Cold index | full index of the author's largest bb repo | ≤ 15 s (measure first, then set) |
-| S4 | Purity soundness | hand-labeled set of ~100 vars | false-pure ≤ 2%; `:unknown` ≤ 20% |
+| S4 | Purity soundness | ~~hand-labeled set of ~100 vars~~ ~100 vars labeled by a blind model panel (unanimous answers), Frank deciding disagreements and spot-checking unanimous ones (2026-12-20; `notes.md`) | false-pure ≤ 2%; `:unknown` ≤ 20% |
 | S5 | Agent benefit | fixed task set (10–15 tasks across 3 repos), Claude Code with vs without the tools, 3 runs each | ≥ 25% fewer tokens **and** no drop in task success |
 | S6 | Tool ergonomics | transcript review | the agent picks the tools unprompted (via CLAUDE.md guidance) in ≥ 80% of relevant moments |
 
