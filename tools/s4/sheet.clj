@@ -219,18 +219,19 @@
   (let [old (when (.isFile (io/file out)) (into {} (map (juxt :fqn identity) (parse-sheet (slurp out)))))
         snaps (into {} (for [r repos] [r (commit-snap r)]))
         cand (into {} (for [[r s] snaps] [r (candidates s)]))
-        by-fqn (into {} (for [[r cs] cand, c cs] [(first c) [r c]]))
-        forced (concat [['signet.sign/verify-edn "T6"]]
+        ;; FQNs aren't unique across repos (build/install is in signet and stroopwafel): key by repo too
+        by-key (into {} (for [[r cs] cand, c cs] [[r (first c)] [r c]]))
+        forced (concat [["signet" 'signet.sign/verify-edn "T6"]]
                        (for [[f] (get cand "bb-mcp-server")
                              :when (= "bb-mcp-server.port-registry" (namespace f))]
-                         [f "T8"]))
-        forced-fqns (set (map first forced))
-        randoms (concat (for [c (sample (get cand "signet") 30 4001)] [(first c) nil])
-                        (for [c (sample (get cand "bb-mcp-server") 40 4002)] [(first c) nil])
-                        (for [c (sample (get cand "stroopwafel") 13 4003)] [(first c) nil]))
-        picks (concat forced (remove #(forced-fqns (first %)) randoms))
-        sections (map-indexed (fn [i [f reason]]
-                                (let [[r c] (by-fqn f)]
+                         ["bb-mcp-server" f "T8"]))
+        forced-keys (set (map (juxt first second) forced))
+        randoms (concat (for [c (sample (get cand "signet") 30 4001)] ["signet" (first c) nil])
+                        (for [c (sample (get cand "bb-mcp-server") 40 4002)] ["bb-mcp-server" (first c) nil])
+                        (for [c (sample (get cand "stroopwafel") 13 4003)] ["stroopwafel" (first c) nil]))
+        picks (concat forced (remove #(forced-keys [(first %) (second %)]) randoms))
+        sections (map-indexed (fn [i [repo f reason]]
+                                (let [[r c] (by-key [repo f])]
                                   (section (inc i) (snaps r) c reason (get old (str f)))))
                               picks)
         kept (count (filter #(or (:ticked %) (:label-raw %) (:notes %) (seq (:purer %))) (vals old)))]
@@ -281,7 +282,9 @@
 
 (defn score [in & [panel-dir]]
   (let [panel (when panel-dir (panel-labels panel-dir))
-        rows (cond->> (parse-sheet (slurp in))
+        rows (cond->> (->> (parse-sheet (slurp in))           ; a FQN listed twice counts once
+                           (reduce (fn [[seen acc] r] (if (seen (:fqn r)) [seen acc] [(conj seen (:fqn r)) (conj acc r)])) [#{} []])
+                           second)
                panel (map (fn [r] (if (or (:label r) (not (contains? panel (:fqn r))))
                                     r
                                     (assoc r :label (get panel (:fqn r)) :from-panel true)))))

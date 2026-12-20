@@ -361,6 +361,8 @@ signet's unknown-only share sits just under S4's 20%. Its top sources: JDK crypt
 
 `docs/design/s4-labeling.md`: 105 vars from the pinned commit snapshots: `signet.sign/verify-edn` (T6), all 21 vars of `bb-mcp-server.port-registry` (T8), plus 30 signet, 40 bb-mcp-server and 13 stroopwafel random non-test vars. Each entry: location, snapshot, var hash, inferred effects with why-chains, `- [ ] inferred is right`, `Label:`, `Notes:`, source. `bb tools/s4/sheet.clj score` computes false-pure rate, unknown-only share, per-effect agreement and the disagreement list (tested on a scratch copy).
 
+- **Duplicate entry (found 2026-12-20, checking the first panel reply):** `build/install` is listed twice (#26 and #102). Both signet and stroopwafel define it in `build.clj`, and the sheet generator looked up picks by FQN alone, so stroopwafel's pick resolved to signet's var. No harm here: the two have the same body hash (`0a1c5a62370e`), so they are the same code, and ChatGPT gave both the same answer. Fixed: picks are keyed by repo and FQN, and `score` counts a repeated FQN once (104 vars). The sheet and packet are not regenerated, so the panel run isn't disturbed. Another case for the var-identity rule: a FQN is a name, not an identity.
+
 ### Purity survey (added to the S4 sheet)
 
 After the `verify-edn` discussion (design O10) the sheet became a labeling *and* purity survey:
