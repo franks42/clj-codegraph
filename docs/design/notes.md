@@ -409,6 +409,11 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 - Index time with the cache on: analyze phase 0.5 s (stroopwafel), 1.0 s (signet), 2.2 s (bb-mcp-server).
 - Per-arity effects (O12): 131 of 143 multi-arity non-test functions have a shorter arity that calls the same var, the pattern where defaults are filled in before calling the full arity.
 
+## Prior art (2026-12-19)
+
+- See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
+- clojure-lsp CLI `references` on an exported signet: 3.8 s cold, 1.0 s warm. It writes `.lsp/.cache` into the project, so it was run on a copy.
+
 ## Open questions
 
 - None open here; the S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
