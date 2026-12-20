@@ -167,7 +167,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{}` (pure) · high · Aliases rest-api.handlers/create-rest-router, which purely constructs and returns a Ring handler closure without invoking any handlers or callbacks.
 - swe: `#{:io/log :io/net :unknown/param}` · medium · the returned router logs via trove/log!, slurps the request body stream, and invokes caller-supplied fns (list-tools-fn, get-tool-in-module-fn, server-info-fn and the tool's stored :handler)
 - qwen (observer): `#{:io/log :unknown/param}` · medium · the returned router calls the config-supplied callbacks (list-tools-fn, get-tool-in-module-fn, and the handler inside a tool record) so its effects depend on the caller; the handlers themselves log via trove
-- Decision:
+- Decision: `#{}` (a factory: returns a Ring handler closure; logging, body reads and callbacks happen when a request arrives)
 
 ### code-browser.sources.runtime/runtime-info (majority)
 
