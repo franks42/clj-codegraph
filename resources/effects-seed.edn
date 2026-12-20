@@ -47,7 +47,8 @@
   clojure.tools.build.api/copy-dir #{:io/fs} clojure.tools.build.api/copy-file #{:io/fs}
   clojure.tools.build.api/write-pom #{:io/fs} clojure.tools.build.api/jar #{:io/fs} clojure.tools.build.api/uber #{:io/fs}
   clojure.tools.build.api/install #{:io/fs} clojure.tools.build.api/compile-clj #{:io/fs :io/process}
-  clojure.tools.build.api/pom-path #{} clojure.tools.build.api/resolve-path #{}}
+  clojure.tools.build.api/pom-path #{} clojure.tools.build.api/resolve-path #{}
+  org.httpkit.server/server-stop! #{:io/net :concurrency}}
 
  ;; Every var in these namespaces has these effects, except :pure-vars.
  :namespaces
@@ -104,6 +105,7 @@
    style foreground background append toAttributedString isEmpty split replace matches format getCause
    getData toEpochMilli plusMillis getKey getValue keySet values size
    acquire release tryAcquire availablePermits}
+ ;; D3b (2026-12-20): controlling other threads (interrupt, cancel, shutting down a pool) is :concurrency.
  ;; Reader methods (S4, 2026-12-20): read/readLine consume and advance a caller-owned reader;
  ;; what's behind it (file, pipe, socket, string) is unknown. clojure.core/read-line stays :io/console.
  :method-effects
@@ -111,5 +113,6 @@
   getAbsolutePath #{:state/read} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
   start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:nondet} pid #{:nondet}
   destroy #{:io/process} destroyForcibly #{:io/process} exec #{:io/process} directory #{:io/process}
+  interrupt #{:concurrency} cancel #{:concurrency} shutdown #{:concurrency} shutdownNow #{:concurrency}
   await #{:concurrency} countDown #{:concurrency} addShutdownHook #{:state/write} flush #{:io/console}
   write #{:io/fs} close #{:io/fs} read #{:state/read :state/write :unknown/java} readLine #{:state/read :state/write :unknown/java} println #{:io/console}}}

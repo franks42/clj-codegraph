@@ -38,6 +38,7 @@ The hosted models say `:nondet` (the answer changes over time without starting o
 The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `derive!`, `save!`).
 
 - Answer: No effect. Acquiring a lock or semaphore gives the continuation no value from another thread; "may block" is not tracked.
+- D3b (2026-12-20, from `sente-browser stop!`): controlling other threads (stopping, interrupting, cancelling them, shutting down a pool) is `:concurrency`, like "starting or controlling" processes for `:io/process`. Being blocked by other threads stays no effect.
 
 ## For Frank: the voters disagree
 
@@ -50,7 +51,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Derefs vault registry and vault metadata atoms (plus optional :on-use hook) and dispatches -has? and -hmac on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · run-op derefs vault atoms and takes the gate semaphore; -hmac/-has? are protocol calls on an unknown provider; note-use! may invoke the stored :on-use callback, whose auto-lock can swap! state and write the vault file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · run-op derefs the vault registry and metadata atoms and takes a Semaphore gate (.acquire/.release); note-use! may call the file's :on-use callback (may lock or write); the -hmac protocol call goes to an unseen provider implementation
-- Decision: `#{:io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file and clear the vault; closed world, one installer)
+- Decision: `#{:concurrency :io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file, clear the vault and interrupt its timer thread (D3b); closed world, one installer)
 
 ### signet.vault/-generate-secret! (split)
 
@@ -68,7 +69,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Calls signet.vault/hmac, which derefs vault atoms and dispatches -has? and -hmac on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · via vault/hmac's run-op: vault atom derefs, gate semaphore, -hmac protocol dispatch, and the stored :on-use callback whose auto-lock can swap! state and write the file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · vault/hmac run-op derefs vault atoms and takes the gate Semaphore; -hmac dispatches to an unseen provider
-- Decision: `#{:io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file and clear the vault; closed world, one installer)
+- Decision: `#{:concurrency :io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file, clear the vault and interrupt its timer thread (D3b); closed world, one installer)
 
 ### signet.vault/sign (split)
 
@@ -77,7 +78,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read :unknown/dispatch}` · medium · Derefs vault registry and vault metadata atoms and dispatches -has?, -alg, and -sign on the Provider protocol.
 - swe: `#{:concurrency :io/fs :state/read :state/write :unknown/dispatch :unknown/param}` · medium · run-op derefs vault atoms and takes the gate; -alg/-sign/-has? are protocol calls on an unknown provider; the :on-use callback may auto-lock, writing state and the vault file
 - qwen (observer): `#{:concurrency :state/read :unknown/dispatch}` · medium · run-op derefs vault atoms and takes the gate Semaphore (note-use! may run the file's :on-use); -alg/-sign dispatch to an unseen provider implementation
-- Decision: `#{:io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file and clear the vault; closed world, one installer)
+- Decision: `#{:concurrency :io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file, clear the vault and interrupt its timer thread (D3b); closed world, one installer)
 
 ### signet.password/derive! (split)
 
@@ -86,7 +87,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:nondet :state/read :state/write :unknown/dispatch}` · medium · Reads and mutates vault atoms (and wipes the caller's password byte array), generates random temporary entry IDs, and dispatches Provider protocol methods.
 - swe: `#{:concurrency :io/fs :nondet :state/read :state/write :unknown/dispatch :unknown/param}` · medium · swap!/swap-vals! on vault atoms and gate locking; -argon2id/-adopt!/-move!/-destroy! protocol calls on an unknown provider; new random entry ids; destroy-material! mutates secret material; note-use! may invoke the :on-use callback which can write the file
 - qwen (observer): `#{:concurrency :state/read :state/write :unknown/dispatch}` · medium · argon2id!/hmac/promote!/destroy-temp! read and write vault atoms (swap!, swap-vals!), take gate Semaphores and call protocol methods (-argon2id, -hmac, -move!, -destroy!) on unseen providers; adopt-temp! may destroy the caller's password material
-- Decision: `#{:io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file and clear the vault; closed world, one installer)
+- Decision: `#{:concurrency :io/fs :nondet :state/read :state/write}` (auto-lock via the vault file's :on-use hook: clock check, may save the file, clear the vault and interrupt its timer thread (D3b); closed world, one installer)
 
 ### bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message! (split)
 
@@ -185,7 +186,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:io/log :io/net :state/read :state/write}` · medium · Derefs and resets the !server atom, invokes the stored http-kit stop function to close the HTTP server, and logs via taoensso.trove.
 - swe: `#{:io/log :io/net :state/read :state/write}` · high · derefs and reset!s !server; calling the stored http-kit stop fn shuts down the HTTP server; trove/log!
 - qwen (observer): `#{:io/log :io/net :state/read :state/write}` · high · derefs the !server atom, calls http-kit's stop on the server (shuts down the HTTP listener), reset! to nil and trove logs
-- Decision:
+- Decision: `#{:concurrency :io/log :io/net :state/read :state/write}` (http-kit's stop closes every connection and shuts down the worker pool, cutting off handlers in flight: D3b)
 
 ## For Frank: spot checks of settled answers
 
