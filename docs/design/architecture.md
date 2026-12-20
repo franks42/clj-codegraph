@@ -467,7 +467,7 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
   - **Signatures pair with it (O11):** with both stored per arity, "this arity is pure and takes these types" becomes one answer. That's the information a caller needs to stay pure.
   - **Open:**
     - ~~Whether to add it in M3, after S4 scoring, or later.~~ _Decided 2026-12-19 (Frank):_ M3, now.
-    - Whether S4 should ask for labels per arity on multi-arity vars.
+    - ~~Whether S4 should ask for labels per arity on multi-arity vars.~~ _Decided 2026-12-19 (Frank):_ no; labels stay per var. Only 3 vars have arities that differ, and per-var labels still measure what S4 measures.
     - ~~How to handle `apply` (unknown arity: use the union).~~ Resolved: clj-kondo reports `(apply f xs)` as a reference without arity, so it reaches the union with no special case. `(map f xs ys)` reports arity 2, which is correct.
   - _Implemented 2026-12-19 (M3):_
     - **Attribution:** each usage, interop call and `:unknown/param` hit inside an arity body records `:…/from-arity` (param count, -1 = varargs), from the body spans edamame gives.
