@@ -489,6 +489,162 @@
                  :why (into (sorted-map) (for [[e ch] (:why clj)] [e (short-why ch)])))
       (and clj (not same?)) (assoc :effects-by-lang (into {} (for [e fx] [(:lang e) (:effects e)]))))))
 
+;;; ---------------------------------------------------------------- explore (M5, A/B arm B4)
+
+(def ^:private stopwords
+  #{"a" "an" "the" "how" "does" "do" "did" "what" "which" "where" "who" "why" "when" "is" "are" "was"
+    "be" "in" "of" "to" "and" "or" "for" "with" "from" "by" "on" "at" "it" "its" "this" "that" "these"
+    "those" "i" "we" "you" "can" "could" "should" "would" "use" "uses" "used" "using" "function"
+    "functions" "fn" "fns" "var" "vars" "code" "call" "calls" "called" "get" "set" "find" "show" "me"
+    "about" "work" "works" "there" "any" "all" "into" "out" "if" "not" "no" "so" "as"})
+
+(defn- terms
+  "Query → [identifier tokens, lower-case word terms] (identifier segments split on - _ . / ? ! >).
+  Tokens in skip (already resolved to a var) give no word terms."
+  [query & [skip]]
+  (let [toks (vec (distinct (re-seq #"[A-Za-z*+!?<>=_][A-Za-z0-9*+!?<>=_\-./']*" (str query))))
+        words (->> (remove (set skip) toks)
+                   (mapcat #(str/split (str/lower-case %) #"[-_./?!>*<=']+"))
+                   (remove #(or (< (count %) 3) (stopwords %)))
+                   distinct vec)]
+    [toks words]))
+
+(defn- term-hit? [term seg]
+  (or (= term seg)
+      (and (>= (count term) 4) (>= (count seg) 4)
+           (or (str/starts-with? seg term) (str/starts-with? term seg)))))
+
+(defn- explore-hits
+  "Ranked fqns: names that resolve exactly score highest; the project vars they call
+  get 30 (the call-graph neighborhood comes first); then query words (weighted by rarity, IDF) matching name segments (3), namespace segments (1) and
+  docstrings (1). Vars under test/ only when the query asks about tests."
+  [{:keys [db fvs path-of] :as ctx} query limit]
+  (let [[toks] (terms query)
+        ;; identifier-shaped tokens (verify-edn, key/kid, lock!) name vars; a plain word
+        ;; (check, vault) that happens to be a var name only counts a little
+        ident? #(boolean (re-find #"[-/?!>*<=_0-9]" %))
+        resolved (for [t toks :let [r (try (resolve-name ctx t nil) (catch Exception _ nil))]
+                       f (cond (:fqn r) [(:fqn r)]
+                               (and (:candidates r) (ident? t)) (take 3 (:candidates r))
+                               :else [])
+                       :when (var-exists? ctx f)]
+                   [f (ident? t)])
+        exact (set (map first (filter second resolved)))
+        plain (set (map first (remove second resolved)))
+        ;; an identifier that named a var has done its job: its pieces aren't search words
+        words (second (terms query (for [t toks :when (and (ident? t)
+                                                           (:fqn (try (resolve-name ctx t nil) (catch Exception _ nil))))]
+                                     t)))
+        want-tests? (some #{"test" "tests" "tested"} words)
+        near (set (for [e exact c (direct-callees ctx e) :when (:in-snapshot c)] (:fqn c)))
+        test-path? #(let [p (str %)] (or (str/starts-with? p "test/") (str/includes? p "/test/")))
+        rows (->> (d/q '[:find ?f ?doc ?fv :in $ [?fv ...]
+                         :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/macro? false] [(get-else $ ?v :var/doc "") ?doc]]
+                       db fvs)
+                  (remove (fn [[f _ fv]] (and (not want-tests?) (not (exact f))
+                                              (or (test-var? f) (test-path? (path-of fv)))))))
+        feats (fn [[f doc]]
+                {:segs (str/split (str/lower-case (name f)) #"[-_?!>*<=.]+")
+                 :nsegs (str/split (str/lower-case (namespace f)) #"[-_.]+")
+                 :ldoc (str/lower-case doc)})
+        matches (fn [w {:keys [segs nsegs ldoc]}]
+                  {:name (boolean (some #(term-hit? w %) segs))
+                   :ns (boolean (some #(term-hit? w %) nsegs))
+                   :doc (str/includes? ldoc w)})
+        fs (into {} (map (juxt first feats)) rows)
+        ;; rare words weigh more (IDF): "vault" in a vault library says little, "semaphore" a lot
+        n (max 1 (count rows))
+        idf (into {} (for [w words
+                           :let [df (count (filter (fn [[_ ft]] (some true? (vals (matches w ft)))) fs))]]
+                       [w (Math/log (/ (+ n 1.0) (+ df 1.0)))]))
+        score (fn [[f]]
+                (let [ft (fs f)]
+                  (+ (cond (exact f) 100 (plain f) 4 :else 0)
+                     (if (near f) 30 0)
+                     (reduce + (for [w words :let [m (matches w ft)]]
+                                 (* (idf w) (+ (if (:name m) 3 0) (if (:ns m) 1 0) (if (:doc m) 1 0))))))))]
+    (->> rows
+         (map (fn [r] [(first r) (score r)]))
+         (filter #(pos? (second %)))
+         (sort-by (fn [[f s]] [(- s) (count (str f)) (str f)]))
+         (map first) distinct (take limit) vec)))
+
+(defn- read-format
+  "Lines of src numbered from row, in Claude Code's Read layout (right-aligned number, tab)."
+  [src row]
+  (->> (str/split-lines src)
+       (map-indexed (fn [i l] (format "%6d\t%s" (+ row i) l)))
+       (str/join "\n")))
+
+(defn explore
+  "One budgeted call for a question or a bag of names (design §8, A/B arm B4): the
+  relevant vars' source in Read format grouped by file, the call paths among them,
+  and per var its effects, callers and the nearest tests. Returns data and :text."
+  [{:keys [db snap path-of] :as ctx} {:keys [query limit lines]}]
+  (when (str/blank? (str query)) (throw (ex-info "explore needs :query" {:type :bad-request})))
+  (let [limit (or limit 8) max-lines (or lines 400)
+        hits (explore-hits ctx query limit)
+        hitset (set hits)
+        info (into {} (for [f hits
+                            :let [v (or (first (filter #(= :clj (:var/lang %)) (var-versions ctx f)))
+                                        (first (var-versions ctx f)))]]
+                        [f {:path (path-of (get-in v [:var/fv :db/id])) :row (:var/row v)
+                            :end-row (:var/end-row v) :source (:var/source v)
+                            :card (card ctx f)}]))
+        ;; source within the line budget, in rank order
+        shown (loop [[f & more] hits used 0 acc #{}]
+                (if-not f
+                  acc
+                  (let [n (inc (- (get-in info [f :end-row] 0) (get-in info [f :row] 0)))]
+                    (if (and (get-in info [f :source]) (<= (+ used n) max-lines))
+                      (recur more (+ used n) (conj acc f))
+                      (recur more used acc)))))
+        direct (into {} (for [f hits] [f (set (map :fqn (direct-callees ctx f)))]))
+        paths (vec (concat
+                    (for [a hits b (sort-by str (direct a)) :when (and (hitset b) (not= a b))] [a b])
+                    (for [a hits m (sort-by str (direct a)) :when (and (not (hitset m)) (var-exists? ctx m))
+                          b (sort-by str (set (map :fqn (direct-callees ctx m))))
+                          :when (and (hitset b) (not= a b) (not ((direct a) b)))]
+                      [a m b])))
+        {:snap/keys [kind indexed-at] :as s}
+        (d/pull db '[:snap/kind :snap/indexed-at {:snap/repo [:repo/path]}] [:snap/id snap])
+        root (get-in s [:snap/repo :repo/path])
+        stale? (memoize (fn [path] (and (= :worktree kind) root indexed-at
+                                        (let [f (java.io.File. (str root "/" path))]
+                                          (and (.exists f) (> (.lastModified f) indexed-at))))))
+        by-file (->> hits (filter shown) (group-by #(get-in info [% :path])) (sort-by key))
+        text (str "explore " (pr-str (str query)) " · snapshot " snap
+                  " · " (count hits) " vars, source for " (count shown)
+                  ". The spans below are the files' current text at this snapshot: no need to Read them"
+                  " again to understand them (Claude Code still needs a Read before an Edit).\n"
+                  (apply str
+                         (for [[path fs] by-file]
+                           (str "\n== " path (when (stale? path) "  [changed on disk after indexing]") "\n"
+                                (str/join "\n      ⋯\n"
+                                          (for [f (sort-by #(get-in info [% :row]) fs)]
+                                            (read-format (get-in info [f :source]) (get-in info [f :row]))))
+                                "\n")))
+                  (when (seq paths)
+                    (str "\nCall paths among these vars:\n"
+                         (apply str (for [p paths] (str "  " (str/join " → " p) "\n")))))
+                  "\nVars (rank order):\n"
+                  (apply str
+                         (for [f hits :let [{:keys [path row card]} (info f)]]
+                           (str "  " f "  " path ":" row
+                                (when-not (shown f) "  (source not shown: budget)") "\n"
+                                "      effects " (pr-str (:effects card)) (when (:purity card) (str " (" (name (:purity card)) ")"))
+                                " · callers " (get-in card [:callers :total])
+                                " in " (get-in card [:callers :namespaces]) " ns"
+                                " · tests " (get-in card [:tests :total])
+                                (when-let [ts (seq (take 3 (get-in card [:tests :items])))]
+                                  (str ": " (str/join ", " ts)))
+                                "\n"))))]
+    {:query query :snap snap
+     :vars (vec (for [f hits] (merge {:fqn f :source-shown (boolean (shown f))}
+                                     (select-keys (info f) [:path :row :end-row :card]))))
+     :paths paths
+     :text text}))
+
 ;;; ---------------------------------------------------------------- diff between snapshots
 
 (defn- var-hashes
@@ -550,4 +706,4 @@
 
 (def ops
   {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
-   :effects effects :impact impact :at at})
+   :effects effects :impact impact :at at :explore explore})

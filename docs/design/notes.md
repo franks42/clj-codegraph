@@ -521,6 +521,18 @@ Follow-ups, not planned yet (Open questions): callbacks in keyword slots resolve
 
 - `impact`'s `:tests` is now `{:total :items}`, nearest first, paged by `:limit`: it listed all 200+ test names for `signet.key/kid`.
 
+### explore (A/B arm B4)
+
+`explore QUERY [--limit 8] [--lines 400]` (daemon op, `cg explore`, MCP tool, first in the tool list): ranked vars for a question or bag of names, their source in Claude Code's Read layout grouped by file (`⋯` between spans), call paths among the hits (direct and through one intermediate), and per var its effects, purity, callers and the nearest tests. Returns data plus `:text`; the CLI and MCP print the text. The text says the spans count as read for understanding, and that Claude Code still needs a Read before an Edit (its Edit tool checks).
+
+Ranking, tuned on signet and bb-mcp-server queries (each step fixed a bad result):
+1. identifier-shaped tokens (`verify-edn`, `key/kid`, `lock!`) that resolve to a var: 100; a plain word that happens to be a var name (`check`, `vault`): 4 (otherwise three test helpers named `check` topped "how does verify-edn check…");
+2. the project vars a named var calls: 30, so "how does X…" gets X's own steps next (`verify-edn` → `verify`, `expected-kid?`, `key/lookup`, `sha-256`);
+3. query words weighted by rarity (IDF) on name segments (3), namespace segments (1) and docstrings (1): "vault" says little in a vault library, "semaphore" a lot (the gate query now finds `new-gate`, `with-read`, `with-write`, `run-op`); the pieces of an identifier that already resolved don't count again;
+4. vars under `test/` only when the query mentions tests.
+
+Live: about 1.5 s for 8 vars with cards. Known limits: prefix matching only (no stemming of irregular forms: "written" misses `write-port-file!`), no semantic search, ranking constants tuned on a handful of queries; the A/B will tell whether it's good enough.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.

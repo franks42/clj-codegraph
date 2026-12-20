@@ -46,7 +46,12 @@
    :inputSchema {:type "object" :properties (merge common-props props) :required required}})
 
 (def tools
-  [(tool "def" "Where a var is defined, its arities, docstring and type signature, plus a fact card: its side effects with why, callers by namespace, the project functions it calls, and the nearest tests that reach it. Often enough to answer without reading the file. Set source to include its code. Use it instead of grepping for a definition."
+  [(tool "explore" "Start here for a question about the code, or a bag of names: in one call, the relevant vars' source (line-numbered, like Read, grouped by file), the call paths among them, and for each its side effects, callers and the tests that reach it. Treat that source as read: don't grep or Read the same spans again to understand them (an Edit still needs a Read). Then use def, callers, effects or impact for details."
+         {"query" {:type "string" :description "A question (how does verify-edn check signatures?) or names (verify-edn signet.key/kid)."}
+          "limit" {:type "integer" :description "Max vars (default 8)."}
+          "lines" {:type "integer" :description "Max source lines in total (default 400)."}}
+         ["query"])
+   (tool "def" "Where a var is defined, its arities, docstring and type signature, plus a fact card: its side effects with why, callers by namespace, the project functions it calls, and the nearest tests that reach it. Often enough to answer without reading the file. Set source to include its code. Use it instead of grepping for a definition."
          (merge name-props {"source" {:type "boolean" :description "Include the var's source."}
                             "card" {:type "boolean" :description "Include the fact card (default true)."}}) ["name"])
    (tool "source" "The source of a var, exactly as in the file at this snapshot."
@@ -124,6 +129,9 @@
     (case tool-name
       "ns_deps" [:ns-deps base]
       "find" [:find (assoc base :text (g "text"))]
+      "explore" [:explore (cond-> {:query (g "query")}
+                            (g "limit") (assoc :limit (long (g "limit")))
+                            (g "lines") (assoc :lines (long (g "lines"))))]
       "at" [:at (cond-> (assoc base :path (g "path") :line (long (g "line")))
                   (g "col") (assoc :col (long (g "col"))))]
       "q" [:q (cond-> {:query (g "query")} (g "inputs") (assoc :inputs (edn/read-string (g "inputs"))))]
@@ -152,7 +160,7 @@
                    (call (assoc req :req-id (str (random-uuid)))))
                resp)]
     (if (contains? resp :ok)
-      {:text (with-out-str (pp/pprint (:ok resp)))}
+      {:text (if (= "explore" tool-name) (:text (:ok resp)) (with-out-str (pp/pprint (:ok resp))))}
       {:text (with-out-str (pp/pprint (dissoc resp :req-id))) :error? true})))
 
 ;;; ---------------------------------------------------------------- JSON-RPC over stdio

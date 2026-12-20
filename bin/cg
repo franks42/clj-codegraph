@@ -4,6 +4,7 @@
 ;;           [--direction in|out] [--external] [--include-comments] [--snap ID]
 ;;        cg find <text> | cg q '<datalog>' [--inputs '<edn vector>']
 ;;        cg at <path> <line> [--col N] [--source]   (the var and form at a position)
+;;        cg explore <question or names…> [--limit N] [--lines N]   (prints text)
 ;;        cg index [--commit] [--rev REV] [--no-wait] | cg jobs | cg job ID
 ;;        cg diff FROM-SNAP [TO-SNAP] [--effects]   (TO defaults to this worktree)
 ;;        cg events [--id TEXT] [--since 10m|2h|1d] [--level warn] [--req ID] [--job ID]
@@ -31,7 +32,7 @@
       (cond
         (#{"--ns" "--snap" "--direction" "--inputs" "--rev" "--id" "--since" "--level" "--req" "--job" "--client"} a)
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (second args)) pos)
-        (#{"--depth" "--limit" "--offset" "--col"} a)
+        (#{"--depth" "--limit" "--offset" "--col" "--lines"} a)
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (parse-long (second args))) pos)
         (#{"--source" "--external" "--include-comments" "--commit" "--no-wait" "--effects"} a)
         (recur (next args) (assoc opts (keyword (subs a 2)) true) pos)
@@ -53,6 +54,9 @@
                (:def :source :callers :callees :effects :impact) (assoc base :name nm)
                (:ns :ns-deps) (assoc base :name nm)
                :find (assoc base :text (str/join " " pos))
+               :explore (cond-> {:query (str/join " " pos)}
+                          (:limit opts) (assoc :limit (:limit opts))
+                          (:lines opts) (assoc :lines (:lines opts)))
                :at (cond-> (assoc base :path nm :line (some-> (second pos) parse-long))
                      (:col opts) (assoc :col (:col opts)))
                :q (cond-> (assoc base :query nm) (:inputs opts) (assoc :inputs (edn/read-string (:inputs opts))))
@@ -85,13 +89,13 @@
     (.flush w)
     (edn/read-string (.readLine r))))
 
-(def known-ops #{"def" "source" "callers" "callees" "effects" "impact" "ns" "ns-deps" "find" "q" "at"
+(def known-ops #{"def" "source" "callers" "callees" "effects" "impact" "ns" "ns-deps" "find" "q" "at" "explore"
                  "index" "jobs" "job" "diff" "events" "stats" "snapshots" "ping"})
 
 (let [[opts pos] (parse-args *command-line-args*)]
   (if (or (empty? pos) (not (known-ops (first pos))))
-    (do (println "usage: cg def|source|callers|callees|effects|impact|ns|ns-deps|find|q|at|index|jobs|job|diff|events|stats|snapshots|ping ...") (System/exit 1))
+    (do (println "usage: cg def|source|callers|callees|effects|impact|ns|ns-deps|find|q|at|explore|index|jobs|job|diff|events|stats|snapshots|ping ...") (System/exit 1))
     (let [resp (call (request pos opts))]
       (if (contains? resp :ok)
-        (pp/pprint (:ok resp))
+        (if (= "explore" (first pos)) (println (:text (:ok resp))) (pp/pprint (:ok resp)))
         (do (binding [*out* *err*] (pp/pprint (dissoc resp :req-id))) (System/exit 1))))))

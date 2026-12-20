@@ -150,3 +150,23 @@
         (is (= :pure (:purity (first (filter #(= 'local-delay (:name %)) (get-in (q/ns* ctx {:name "fx.lazy"}) [:publics :items])))))))
       (testing "impact pages its tests"
         (is (map? (:tests (q/impact ctx {:name "fx.util/helper"}))))))))
+
+(deftest explore-a-question
+  (with-snapshot
+    (fn [ctx]
+      (let [r (q/explore ctx {:query "how does fx.lazy/install work"})
+            fqns (map :fqn (:vars r))]
+        (testing "the named var first, then what it calls"
+          (is (= 'fx.lazy/install (first fqns)))
+          (is (= 'fx.lazy/basis (second fqns))))
+        (testing "call paths among the hits"
+          (is (some #{'[fx.lazy/install fx.lazy/basis]} (:paths r))))
+        (testing "source in Read format, and per var effects"
+          (is (re-find #"(?m)^     8\t\(defn install" (:text r)))
+          (is (re-find #"fx.lazy/install .*\n      effects \[:io/fs\]" (:text r)))))
+      (testing "a budget of 0 lines shows no source but still lists the vars"
+        (let [r (q/explore ctx {:query "fx.lazy/install" :lines 0})]
+          (is (every? (complement :source-shown) (:vars r)))
+          (is (re-find #"source not shown: budget" (:text r)))))
+      (testing "a blank query is refused"
+        (is (thrown? clojure.lang.ExceptionInfo (q/explore ctx {:query " "})))))))
