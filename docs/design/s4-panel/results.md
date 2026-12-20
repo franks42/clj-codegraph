@@ -113,7 +113,7 @@ The models split on the signet vault functions (`hmac`, `sign`, `commitment`, `d
 - gemini: `#{:state/read}` · medium · Derives public key bytes via backend functions that read mutable guarded-memory nacljc secrets when given non-byte material.
 - swe: `#{:unknown/java}` · medium · pure for byte material, but a nacljc secret argument is read through backend Java/native interop whose effects are not fully visible
 - qwen (observer): `#{:unknown/java}` · medium · calls backend functions resolved via ns-resolve (sodium or JCA); pure for byte material but may read a nacljc secret, whose behavior is not determinable here
-- Decision:
+- Decision: `#{:state/read}` (same bytes always give the same key; a nacljc secret is read in its current state, which destroy and wipe change)
 
 ### build/install (majority)
 

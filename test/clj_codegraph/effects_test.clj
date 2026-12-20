@@ -122,3 +122,12 @@
         (is (= #{:state/read} (effs ctx "fx.lazy/bump")))
         (is (= #{:state/read} (effs ctx "fx.lazy/shadowed")) "a parameter shadows the delay def")
         (is (= #{:state/read} (effs ctx "fx.lazy/read-cell")) "a key that also holds an atom")))))
+
+(deftest calls-through-a-computed-var
+  (with-snapshot
+    (fn [ctx]
+      (testing "calling a var whose value was computed: any function could run"
+        (is (= #{:unknown/dispatch} (effs ctx "fx.facade/via-facade")))
+        (is (= #{:unknown/dispatch} (effs ctx "fx.facade/passes-facade")) "passed to a known HOF"))
+      (testing "calling literal data is a lookup"
+        (is (= #{} (effs ctx "fx.facade/via-table")))))))

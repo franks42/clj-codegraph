@@ -71,11 +71,12 @@
 ;;; ---------------------------------------------------------------- facts for one snapshot
 
 (defn- snapshot-facts [db fvs]
-  {:vars (d/q '[:find ?f ?lang ?vd ?macro ?decl ?hash ?ns ?fv
+  {:vars (d/q '[:find ?f ?lang ?vd ?macro ?decl ?hash ?ns ?fv ?lit
                 :in $ [?fv ...]
                 :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/value-def? ?vd]
                 [?v :var/macro? ?macro] [?v :var/hash ?hash] [?v :var/ns ?ns]
-                [(get-else $ ?v :var/declared-effects "") ?decl]]
+                [(get-else $ ?v :var/declared-effects "") ?decl]
+                [(get-else $ ?v :var/value-literal? false) ?lit]]
               db fvs)
    :arities (d/q '[:find ?f ?lang ?a
                    :in $ [?fv ...]
@@ -129,8 +130,8 @@
                                   :let [ks (cond-> (vec (sort (get fixed k))) (vmin k) (conj :varargs))]
                                   :when (>= (count ks) 2)]
                               [k ks]))
-        var-info (into {} (for [[f lang vd macro decl hash ns] vars]
-                            [[f lang] {:value-def? vd :macro? macro :hash hash :ns ns
+        var-info (into {} (for [[f lang vd macro decl hash ns _ lit] vars]
+                            [[f lang] {:value-def? vd :value-literal? lit :macro? macro :hash hash :ns ns
                                        :declared (when (seq decl) (edn/read-string decl))}]))
         node-of (fn [ok from lang ns fa]
                   (cond
@@ -168,6 +169,12 @@
                    (cond
                      force? acc ; forcing a delay: its body's effects sit where the delay is made (D1)
                      (and tn (:macro? (var-info [(second tn) (nth tn 2)]))) acc ; macros expand away
+                     ;; calling a var whose value was computed (not literal data): any function
+                     ;; could run, e.g. a backend facade (def f (resolve …)) (S4, 2026-12-20)
+                     (and tn (= :call kind)
+                          (let [vi (var-info [(second tn) (nth tn 2)])]
+                            (and (:value-def? vi) (not (:value-literal? vi)))))
+                     (-> acc (add-edge node tn kind) (add-effect node :unknown/dispatch {:prim (second tn)}))
                      tn (add-edge acc node tn kind)
                      :else (reduce #(add-effect %1 node %2 {:prim (core-name to)}) acc (seed-effects to))))
                  acc))

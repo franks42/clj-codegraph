@@ -28,7 +28,7 @@
   "Bump when what normalize stores for a file changes. It is part of every file
   version key, so a new analyzer re-analyzes files instead of reusing facts made by
   an older one (found 2026-12-20 with the delay fix, D1)."
-  3)
+  4)
 
 (def edamame-opts
   {:all true :read-cond :preserve :end-location true :location? seq?

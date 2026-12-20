@@ -51,6 +51,16 @@
        (not (:fixed-arities d))
        (not (:varargs-min-arity d))))
 
+(defn- literal-value-def?
+  "(def name lit) whose value is literal data (map, set, vector, keyword, string, number,
+  nil, boolean, quoted form): calling it is a lookup. Any other value is computed, and
+  a call through the var could run any function (signet.impl's backend facade)."
+  [form]
+  (let [init (when (seq? form) (last (drop 2 form)))]
+    (boolean (or (map? init) (set? init) (vector? init) (keyword? init) (string? init)
+                 (number? init) (nil? init) (boolean? init) (char? init)
+                 (and (seq? init) (= 'quote (first init)))))))
+
 (defn- body-hash
   "Hash of a (defn name …) / (def name …) form with the name replaced by _, so a
   renamed or moved var keeps it. nil for forms that don't define `nm` directly."
@@ -103,6 +113,7 @@
                                                                   (not (contains? delay-defs (:name d)))))
                                     :var/hash (or (:hash top) (an/sha256 (or src "")))}
                                    (span-attrs "var" d))
+                      (and (value-def? d) (literal-value-def? (:form top))) (assoc :var/value-literal? true)
                       (:fixed-arities d) (assoc :var/fixed-arities (set (:fixed-arities d)))
                       (:varargs-min-arity d) (assoc :var/varargs-min (:varargs-min-arity d))
                       (:doc d) (assoc :var/doc (:doc d))

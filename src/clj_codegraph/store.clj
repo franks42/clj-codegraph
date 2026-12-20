@@ -56,6 +56,7 @@
    :var/private?     {:db/valueType :db.type/boolean}
    :var/macro?       {:db/valueType :db.type/boolean}
    :var/value-def?   {:db/valueType :db.type/boolean}
+   :var/value-literal? {:db/valueType :db.type/boolean}
    :var/test?        {:db/valueType :db.type/boolean}
    :var/deprecated?  {:db/valueType :db.type/boolean}
    :var/fixed-arities {:db/valueType :db.type/long :db/cardinality :db.cardinality/many}
