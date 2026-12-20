@@ -1,6 +1,6 @@
-# Prior art: SpannerCG, clojure-lsp and clj-codegraph
+# Prior art: SpannerCG, clojure-lsp, tree-sitter and clj-codegraph
 
-Status: draft for Frank's review, 2026-12-19. Requirement (Frank): compare with Google's Spanner code graph and with clojure-lsp, and learn from their feature sets.
+Status: draft for Frank's review, 2026-12-19. Requirement (Frank): compare with Google's Spanner code graph, clojure-lsp and tree-sitter (used for Clojure before), and learn from their feature sets.
 
 Sources for SpannerCG:
 - Blog post, 2026-12-18: "Cut AI coding agent token costs with code graphs on Spanner".
@@ -116,6 +116,26 @@ It also analyzes the project's dependencies from the classpath, so references in
 
    Those are exactly what G1–G4 and the daemon add.
 
+## tree-sitter
+
+**Earlier use.** In `franks42/mcp-nrepl-joyride` (Aug 2025), Claude Code used an MCP tree-sitter server with the Clojure grammar (`sogaiu/tree-sitter-clojure`). The findings, in `docs/TREE-SITTER-*.md` and `docs/CLOJURE-TREESITTER-QUERIES.md` there:
+- Parsing worked.
+- The server's symbol, usage and dependency tools had no Clojure templates, so `get_symbols` failed.
+- The grammar is deliberately syntactic: `list_lit`, `sym_lit`, `vec_lit` and so on, with no notion of function or namespace.
+- Hand-written queries, borrowed from nvim-treesitter's `highlights.scm` (a list starting with `defn`, `ns` and so on), gave pattern matches with known false positives: macros, redefinitions, a `defn` in a quoted list.
+- Conclusion then: tree-sitter for quick syntactic patterns, clojure-lsp for semantics; don't replicate LSP features.
+
+**What has changed since.**
+- SpannerCG is built entirely on tree-sitter, and has no Clojure support. Our design doc (§1) gives the reason: aliases, `defmethod`, protocols and var-defining macros all look like plain lists to a generic parser.
+- clj-codegraph chose clj-kondo (semantics) plus edamame (forms, spans, hashes), and S1 shows that works at 99%.
+
+**Where tree-sitter could still help:**
+1. **Broken files.** tree-sitter parses incomplete code and marks the error nodes. edamame fails the whole file. M1 had 0 parse errors in the three repos, but a live worktree mid-edit will have them. Fallback today: the file version is stored with `:fv/status :parse-error`, and clj-kondo still reports what it could analyze.
+2. **Exact concrete syntax** (comments, whitespace, byte ranges) for structural edits in a later stage. For Clojure, rewrite-clj does this natively and is what clojure-lsp's refactorings use, so it's the better choice when edits come.
+3. **Mixed-language repos** (bb-mcp-server carries JS and HTML): outside stage 1's scope.
+
+**Recommendation:** no tree-sitter in stage 1. Revisit only if parse errors in live worktrees turn out to matter (M4 will show that); use rewrite-clj, not tree-sitter, for any later source edits.
+
 ## Open questions
 
 - Add `explore` (composite, budgeted, Read-format source) as an operation in M5, and arm B4 "explore only" to the A/B's front-door phase?
@@ -124,6 +144,7 @@ It also analyzes the project's dependencies from the classpath, so references in
   - Later: 6 (synthesizers), 9 (natural-language search), 10 (M4b already).
 - Add arm A2 "A + clojure-lsp CLI" to the A/B's front-door phase, as the cheapest existing alternative?
 - For M4b, start from clojure-lsp's classpath discovery and `dump` output instead of building our own?
+- tree-sitter: agree to leave it out of stage 1, with rewrite-clj as the tool for any later source edits?
 - Their headline numbers have no published task list or success rates. Should our A/B report include a SpannerCG-style headline (token and tool-call reduction) next to the success-checked results, so the two can be compared?
 
 ## Decisions

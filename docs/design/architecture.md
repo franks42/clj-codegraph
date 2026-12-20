@@ -466,7 +466,7 @@ Stage 1's schema choices that keep these doors open: ~~stable var identity~~ var
     - Whether S4 should ask for labels per arity on multi-arity vars.
     - How to handle `apply` (unknown arity: use the union).
 
-- **O13. Learning from SpannerCG (raised 2026-12-19, Frank).** Google's open-source code graph for agents (Spanner-backed, 26 languages, no Clojure) is compared in `docs/design/prior-art.md`, which also compares clojure-lsp: it suggests an A/B arm A2, baseline + clojure-lsp CLI, and reusing its classpath analysis for M4b. Its main bet is one composite tool by default, `explore`: verbatim Read-format source + call paths + blast radius in one budgeted call; the fine-grained tools are hidden. That challenges our §8 operation set. Proposed:
+- **O13. Learning from SpannerCG (raised 2026-12-19, Frank).** Google's open-source code graph for agents (Spanner-backed, 26 languages, no Clojure) is compared in `docs/design/prior-art.md`, which also compares clojure-lsp and tree-sitter (no tree-sitter in stage 1: syntactic only, as found in mcp-nrepl-joyride in 2025). clojure-lsp suggests an A/B arm A2, baseline + clojure-lsp CLI, and reusing its classpath analysis for M4b. Its main bet is one composite tool by default, `explore`: verbatim Read-format source + call paths + blast radius in one budgeted call; the fine-grained tools are hidden. That challenges our §8 operation set. Proposed:
   - an `explore` operation, plus an A/B arm B4 "explore only" (O9);
   - Read-format source output;
   - per-result staleness;
