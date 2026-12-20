@@ -491,6 +491,8 @@ Read-only code is spread thin: no single reader accounts for more than 7 vars, s
 
 - ~~None open here;~~ The S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
 
+- **`deref` of a delay, future or promise (raised 2026-12-20, from the swe panel reply).** Our seed gives `clojure.core/deref` `:state/read` whatever it derefs. swe argues that forcing a `delay` (`@basis` in `build.clj`, the fact-store index in `stroopwafel.datalog`) memoizes a value and isn't a state read; a `future` or `promise` deref blocks on another thread, closer to `:concurrency`. Where clj-kondo or a local binding shows the deref'd value comes from `delay`, `future` or `promise`, we could give that deref its own effect (none, or `:concurrency`). Wait for the panel's verdict on those functions before changing the seed.
+
 ## Decisions
 
 - 2026-12-20: S4 labels come from a blind model panel (Gemini, ChatGPT, Qwen via Devin; unanimous answer = label), with Frank deciding disagreements and spot-checking 3 unanimous answers. Why: 105 hand labels are too many for one person (5–10 is realistic); models agreeing blind is a reasonable proxy, and the spot checks estimate their shared blind spots. Packet: `docs/design/s4-panel/` (`bb tools/s4/panel.clj make|merge`; `sheet.clj score --panel docs/design/s4-panel`). The S4 report must say the labels are panel consensus, not the author's.

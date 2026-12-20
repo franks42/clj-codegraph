@@ -1,0 +1,105 @@
+{"fqn": "signet.sign/verify-edn", "effects": ["state/read", "nondet", "eval"], "confidence": "high", "reason": "key/lookup derefs the default-key-store atom (and vault atoms on the handle path); reads System/currentTimeMillis when :now is absent; secp256k1-fn may call requiring-resolve for secp256k1 keys"}
+{"fqn": "bb-mcp-server.port-registry/!instance-info", "effects": [], "confidence": "high", "reason": "var holding an atom; referencing it has no effects (the atom was allocated at load)"}
+{"fqn": "bb-mcp-server.port-registry/!registry", "effects": [], "confidence": "high", "reason": "var holding an atom; referencing it has no effects (the atom was allocated at load)"}
+{"fqn": "bb-mcp-server.port-registry/check-nickname-available!", "effects": ["io/fs", "io/log", "nondet"], "confidence": "high", "reason": "read-port-file slurps the port file and logs on error; delete-port-file! deletes it and logs; process-alive? queries the OS process table so results vary"}
+{"fqn": "bb-mcp-server.port-registry/clear-registry!", "effects": ["state/write"], "confidence": "high", "reason": "reset! on the !registry atom"}
+{"fqn": "bb-mcp-server.port-registry/default-nickname", "effects": [], "confidence": "high", "reason": "var holding a string literal; referencing it has no effects"}
+{"fqn": "bb-mcp-server.port-registry/delete-port-file!", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": "java.io.File .exists/.delete and taoensso.trove/log! on the delete path"}
+{"fqn": "bb-mcp-server.port-registry/ensure-ports-dir!", "effects": ["io/fs"], "confidence": "high", "reason": "java.io.File .exists/.mkdirs on the ports dir"}
+{"fqn": "bb-mcp-server.port-registry/get-all-ports", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": "read-port-file slurps the port file and logs on parse error"}
+{"fqn": "bb-mcp-server.port-registry/get-instance-info", "effects": ["state/read"], "confidence": "high", "reason": "derefs the !instance-info atom"}
+{"fqn": "bb-mcp-server.port-registry/get-port", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": "read-port-file slurps the port file and logs on parse error"}
+{"fqn": "bb-mcp-server.port-registry/get-registered-ports", "effects": ["state/read"], "confidence": "high", "reason": "derefs the !registry atom"}
+{"fqn": "bb-mcp-server.port-registry/list-instances", "effects": ["io/fs", "io/log", "nondet"], "confidence": "high", "reason": ".listFiles and slurp read the .ports dir; validate-port-file! may delete stale files and logs; process-alive? queries OS process state"}
+{"fqn": "bb-mcp-server.port-registry/port-file-path", "effects": [], "confidence": "high", "reason": "pure string building over path vars"}
+{"fqn": "bb-mcp-server.port-registry/ports-dir", "effects": [], "confidence": "high", "reason": "var holding a string literal; referencing it has no effects"}
+{"fqn": "bb-mcp-server.port-registry/process-alive?", "effects": ["nondet"], "confidence": "medium", "reason": "ProcessHandle/of + .isAlive reads external OS process state, so results differ between calls"}
+{"fqn": "bb-mcp-server.port-registry/read-port-file", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": ".exists check and slurp of the port file; trove/log! on parse error"}
+{"fqn": "bb-mcp-server.port-registry/register-port!", "effects": ["state/write", "io/log"], "confidence": "high", "reason": "swap! on !registry and trove/log!"}
+{"fqn": "bb-mcp-server.port-registry/set-instance-info!", "effects": ["state/write"], "confidence": "high", "reason": "reset! on !instance-info; ProcessHandle/current .pid just reads the JVM's own fixed pid"}
+{"fqn": "bb-mcp-server.port-registry/unregister-port!", "effects": ["state/write", "io/log"], "confidence": "high", "reason": "swap! on !registry and trove/log!"}
+{"fqn": "bb-mcp-server.port-registry/validate-port-file!", "effects": ["io/fs", "io/log", "nondet"], "confidence": "high", "reason": "read-port-file slurps and logs; process-alive? queries OS state; delete-port-file! deletes stale file and logs"}
+{"fqn": "bb-mcp-server.port-registry/write-port-file!", "effects": ["io/fs", "io/log", "state/read", "nondet"], "confidence": "high", "reason": "mkdirs + spit write the file; derefs !instance-info and !registry; Instant/now for the timestamp; trove/log!"}
+{"fqn": "signet.vault/hmac", "effects": ["state/read", "state/write", "io/fs", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "medium", "reason": "run-op derefs vault atoms and takes the gate semaphore; -hmac/-has? are protocol calls on an unknown provider; note-use! may invoke the stored :on-use callback, whose auto-lock can swap! state and write the vault file"}
+{"fqn": "signet.vault/public-key-record", "effects": ["unknown/java"], "confidence": "medium", "reason": "pure for byte material, but a nacljc secret argument is read through backend Java/native interop whose effects are not fully visible"}
+{"fqn": "signet.ssh/bytes->str", "effects": [], "confidence": "high", "reason": "pure String constructor over a fresh byte array"}
+{"fqn": "build/install", "effects": ["io/console", "io/fs", "io/net"], "confidence": "high", "reason": "println output; jar/clean delete and write files; b/install writes to ~/.m2 and realizing the basis delay may resolve deps over the network"}
+{"fqn": "signet.vault/lending-provider", "effects": ["unknown/param", "state/write"], "confidence": "medium", "reason": "returns a reified provider whose methods call the supplied storage functions (generate!, adopt!, with-material, etc.) and impl/destroy-material!, which wipes mutable secret material"}
+{"fqn": "signet.vault.file/lock-options", "effects": [], "confidence": "high", "reason": "pure option validation; only throws on bad input"}
+{"fqn": "signet.impl.sodium/split-bytes", "effects": [], "confidence": "high", "reason": "pure array splitting via Arrays/copyOfRange"}
+{"fqn": "signet.vault/-generate-secret!", "effects": ["unknown/dispatch", "nondet"], "confidence": "medium", "reason": "protocol method dispatching to an unseen provider implementation; the contract is to create random secret bytes, so a CSPRNG is involved"}
+{"fqn": "signet.impl.sodium/chacha20-poly1305-decrypt", "effects": ["unknown/java"], "confidence": "medium", "reason": "delegates to nacljc.core; pure for a byte-array key but a nacljc secret argument is read through native interop whose effects are not fully visible"}
+{"fqn": "signet.vault/vault", "effects": ["state/read"], "confidence": "high", "reason": "derefs the vaults registry atom"}
+{"fqn": "signet.session/map->EphemeralPublicKey", "effects": [], "confidence": "high", "reason": "record constructor; pure allocation"}
+{"fqn": "signet.session/map->EphemeralKeyPair", "effects": [], "confidence": "high", "reason": "record constructor; pure allocation"}
+{"fqn": "signet.vault/unregister-vault!", "effects": ["state/read", "state/write", "concurrency", "unknown/dispatch"], "confidence": "high", "reason": "derefs and swap!s the vaults atom; with-write acquires the gate semaphore; -kids/-destroy! are protocol calls on an unknown provider"}
+{"fqn": "signet.impl.jvm/group-order", "effects": [], "confidence": "high", "reason": "var holding a BigInteger constant computed at load; referencing it has no effects"}
+{"fqn": "signet.chain/verify", "effects": ["state/read", "nondet", "eval"], "confidence": "high", "reason": "verify-edn derefs the key-store atom and reads the clock without :now; sign/verify may requiring-resolve the secp256k1 backend"}
+{"fqn": "signet.impl.sodium/sha-256", "effects": [], "confidence": "medium", "reason": "delegates to nacljc.core/sha-256, a pure hash over bytes"}
+{"fqn": "signet.chain/open?", "effects": [], "confidence": "high", "reason": "pure predicates over the token map"}
+{"fqn": "signet.vault.file/start-timer!", "effects": ["state/read", "state/write", "io/fs", "nondet", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "medium", "reason": "derefs/swap!s the file-state atom, starts a daemon Thread that sleeps and locks; auto-lock may write the vault file and destroy secrets via provider protocol calls; reads the clock and invokes stored :on-lock/:clock callbacks"}
+{"fqn": "signet.vault.file/symbol-value", "effects": [], "confidence": "high", "reason": "pure char/lookup computation"}
+{"fqn": "signet.vault.file/nonce", "effects": [], "confidence": "high", "reason": "pure; fills a fresh local byte array"}
+{"fqn": "signet.vault/blank?", "effects": ["state/read", "unknown/dispatch"], "confidence": "high", "reason": "derefs the vault registry and the :public/:file atoms; -kids is a protocol call on an unknown provider"}
+{"fqn": "signet.shared/commitment", "effects": ["state/read", "state/write", "io/fs", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "medium", "reason": "via vault/hmac's run-op: vault atom derefs, gate semaphore, -hmac protocol dispatch, and the stored :on-use callback whose auto-lock can swap! state and write the file"}
+{"fqn": "signet.vault.file/save!", "effects": ["io/fs", "state/read", "state/write", "nondet", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "high", "reason": "write-file! draws a random salt, writes the file atomically and swap!s state; vault/provider protocol ops (-hkdf/-wrap/-aead-encrypt/-destroy!) and gate/locking synchronization; run-op's :on-use callback may fire"}
+{"fqn": "signet.impl.jvm/split-bytes", "effects": [], "confidence": "high", "reason": "pure array splitting via Arrays/copyOfRange"}
+{"fqn": "signet.impl.jvm-secp256k1/detect-sig-format", "effects": [], "confidence": "high", "reason": "pure length/byte inspection of the signature"}
+{"fqn": "signet.vault/sign", "effects": ["state/read", "state/write", "io/fs", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "medium", "reason": "run-op derefs vault atoms and takes the gate; -alg/-sign/-has? are protocol calls on an unknown provider; the :on-use callback may auto-lock, writing state and the vault file"}
+{"fqn": "signet.key/->Secp256k1KeyPair", "effects": [], "confidence": "high", "reason": "record constructor; pure allocation"}
+{"fqn": "signet.password/derive!", "effects": ["state/read", "state/write", "io/fs", "nondet", "concurrency", "unknown/dispatch", "unknown/param"], "confidence": "medium", "reason": "swap!/swap-vals! on vault atoms and gate locking; -argon2id/-adopt!/-move!/-destroy! protocol calls on an unknown provider; new random entry ids; destroy-material! mutates secret material; note-use! may invoke the :on-use callback which can write the file"}
+{"fqn": "signet.impl.jvm/bigint->le-bytes", "effects": [], "confidence": "high", "reason": "pure; mutates only a fresh local byte array"}
+{"fqn": "signet.impl.jvm/ed25519-verify", "effects": [], "confidence": "high", "reason": "pure JCA verification on fresh local objects"}
+{"fqn": "mcp-http.session/cleanup-expired-sessions!", "effects": ["state/read", "state/write", "nondet", "io/net", "io/log"], "confidence": "high", "reason": "derefs and swap!s the sessions atom; current-time-ms reads the clock; http/close closes SSE channels; trove/log!"}
+{"fqn": "calculate.engine/enhance-error-message", "effects": [], "confidence": "high", "reason": "pure regex matching and map construction"}
+{"fqn": "bb-mcp-server.protocol.router/register-handler!", "effects": ["io/log", "state/write", "state/read"], "confidence": "high", "reason": "swap! assoc-in on server-state, a later @server-state deref, and trove/log!"}
+{"fqn": "mcp-nrepl.state.results/deliver-error!", "effects": ["state/read", "state/write", "concurrency"], "confidence": "high", "reason": "derefs and swap!s connection-result-queues and delivers on a stored promise"}
+{"fqn": "mcp-nrepl.state.watchers/start-connection-watchers!", "effects": ["concurrency", "io/net", "state/read", "state/write", "io/log", "nondet"], "confidence": "high", "reason": "starts a daemon Thread that reads bencode from the socket and delivers promises; swap!/deref on watcher and connection atoms; socket streams; trove/log!; currentTimeMillis on completion"}
+{"fqn": "bb-mcp-server.registry/Transport", "effects": [], "confidence": "high", "reason": "var holding a schema literal; referencing it has no effects"}
+{"fqn": "streamable-http.util/json-rpc-error", "effects": [], "confidence": "high", "reason": "var alias for a pure response-map builder"}
+{"fqn": "http-core.core/module", "effects": [], "confidence": "high", "reason": "var holding a map of lifecycle fns; referencing it has no effects"}
+{"fqn": "bb-mcp-server.protocol.errors/format-error-data", "effects": [], "confidence": "high", "reason": "pure map building and stack-trace formatting"}
+{"fqn": "code-browser.core/!rescan-locks", "effects": [], "confidence": "high", "reason": "var holding an atom; referencing it has no effects"}
+{"fqn": "mcp-nrepl.client.socket-connection/connect", "effects": ["io/net", "state/write", "nondet", "io/log"], "confidence": "high", "reason": "opens a Socket and resolves the host via InetAddress; swap! on connection-state; uuidv7 and currentTimeMillis; trove/log!"}
+{"fqn": "clojure-lsp-cli/resolve-server", "effects": ["io/fs"], "confidence": "high", "reason": "lists .ports dir files and slurps port files to find a server"}
+{"fqn": "message-bus.teams/get-team", "effects": ["state/read"], "confidence": "high", "reason": "derefs the teams atom"}
+{"fqn": "bb-mcp-server.registry/list-tools-for-module", "effects": ["state/read"], "confidence": "high", "reason": "derefs the registry atom"}
+{"fqn": "claude-subprocess.process/process-alive?", "effects": ["state/read", "nondet"], "confidence": "medium", "reason": "derefs the :alive? atom in the proc map; Process .isAlive reads OS process state that varies over time"}
+{"fqn": "mcp-nrepl.state.results/ensure-connection-result-queue!", "effects": ["state/write"], "confidence": "high", "reason": "swap! on connection-result-queues"}
+{"fqn": "rest-api.core/create-rest-router", "effects": ["io/log", "io/net", "unknown/param"], "confidence": "medium", "reason": "the returned router logs via trove/log!, slurps the request body stream, and invokes caller-supplied fns (list-tools-fn, get-tool-in-module-fn, server-info-fn and the tool's stored :handler)"}
+{"fqn": "bb-mcp-server.modules.clojure-lsp.jsonrpc/read-message!", "effects": ["io/fs", "io/log"], "confidence": "medium", "reason": "reads headers and body from the given BufferedReader (stream I/O) and trove/log! on JSON parse failure"}
+{"fqn": "datalevin-pod.core/get-schema", "effects": ["state/read", "eval", "unknown/external"], "confidence": "medium", "reason": "derefs d-ns and conn atoms; ns-resolve resolves the datalevin fn at runtime; the resolved schema fn's effects (database read) are opaque"}
+{"fqn": "script.scripts.statechart-validate/print-result", "effects": ["io/console", "io/process"], "confidence": "high", "reason": "println output throughout; System/exit 1 on validation failure"}
+{"fqn": "code-browser.sources.directory/clojure-file?", "effects": [], "confidence": "high", "reason": "pure string suffix check"}
+{"fqn": "clojure-lsp-cli/output-value", "effects": ["io/console"], "confidence": "high", "reason": "println or pprint to stdout"}
+{"fqn": "nrepl-proxy-server.server/delete-port-file!", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": ".exists/.delete on the port file and trove/log!"}
+{"fqn": "claude-manager.registry/get-instance", "effects": ["state/read"], "confidence": "high", "reason": "derefs the instances atom"}
+{"fqn": "script.scripts.test-pod-concurrency/conn", "effects": [], "confidence": "high", "reason": "var holding a connection; referencing it has no effects (create-temp-dir and get-conn ran at load, doing fs work then)"}
+{"fqn": "code-browser.sources.runtime/runtime-info", "effects": ["unknown/dispatch", "unknown/param", "io/log"], "confidence": "medium", "reason": "defmulti dispatch on runtime-type to an unseen method; methods call the eval-fn parameter (remote code evaluation) and may log via trove"}
+{"fqn": "expert-registry.curriculum/load-curriculum-file", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": "slurps the curriculum file and trove/log! on both paths"}
+{"fqn": "mcp-nrepl.tools.nrepl-introspect-ns/format-error-response", "effects": [], "confidence": "high", "reason": "pure JSON string generation into a response map"}
+{"fqn": "bb-mcp-server.mcp-client/create-session!", "effects": ["io/net"], "confidence": "high", "reason": "babashka.http-client/post to the server's /mcp endpoint"}
+{"fqn": "calculate.core/stop", "effects": ["io/log", "state/write", "state/read", "unknown/param"], "confidence": "high", "reason": "trove/log!; unregister! swap!/derefs the registry atom and invokes the stored list-changed callback"}
+{"fqn": "bb-mcp-server.modules.clojure-lsp.core/clj-status-tool", "effects": [], "confidence": "high", "reason": "var holding a tool-definition map; referencing it has no effects (its :handler would deref watcher/client atoms only when invoked)"}
+{"fqn": "mcp-nrepl.state.local-nrepl-server/format-connection", "effects": [], "confidence": "high", "reason": "pure string concatenation"}
+{"fqn": "sente-browser.bootstrap/stop!", "effects": ["state/read", "state/write", "io/net", "io/log"], "confidence": "high", "reason": "derefs and reset!s !server; calling the stored http-kit stop fn shuts down the HTTP server; trove/log!"}
+{"fqn": "mcp-nrepl.client.connection/read-connection-file", "effects": ["io/fs"], "confidence": "high", "reason": "slurps the connection file"}
+{"fqn": "mcp-nrepl.client.socket-connection/cleanup-closed-connections", "effects": ["state/write", "nondet", "io/log"], "confidence": "high", "reason": "cleanup-old-connections! swap!s connection-state, reads currentTimeMillis for the cutoff, and logs"}
+{"fqn": "code-browser.sync/select-namespace!", "effects": ["state/write", "io/log"], "confidence": "high", "reason": "swap! on !state and trove/log!"}
+{"fqn": "script.scripts.statechart-validate/print-issues", "effects": ["io/console"], "confidence": "high", "reason": "println output for each issue"}
+{"fqn": "sente-browser.code-browser/fetch-file-content", "effects": ["io/fs", "io/log"], "confidence": "high", "reason": ".exists check and slurp of the file; trove/log! on error"}
+{"fqn": "rest-api.docs/module-toc-html", "effects": [], "confidence": "high", "reason": "pure HTML string generation"}
+{"fqn": "bb-mcp-server.main/parse-args", "effects": ["io/console"], "confidence": "high", "reason": "println on unknown or missing-argument paths"}
+{"fqn": "stroopwafel.core/check-arity", "effects": [], "confidence": "high", "reason": "pure data analysis over the token via arity-mismatches"}
+{"fqn": "stroopwafel.datalog/value=", "effects": [], "confidence": "high", "reason": "pure equality check, Arrays/equals for byte arrays"}
+{"fqn": "stroopwafel.datalog/eval-expr", "effects": [], "confidence": "high", "reason": "only applies whitelisted pure functions from built-in-fns; no resolve or I/O"}
+{"fqn": "stroopwafel.core/evaluate", "effects": [], "confidence": "medium", "reason": "pure Datalog evaluation; all listed callees are pure engine functions (forcing the internal index delay is memoization, not a state read); a few callees' source was left out"}
+{"fqn": "build/clean", "effects": ["io/console", "io/fs"], "confidence": "high", "reason": "println output and b/delete removes the target directory"}
+{"fqn": "stroopwafel.datalog/arity-mismatches", "effects": [], "confidence": "high", "reason": "pure computation over block/authorizer data"}
+{"fqn": "stroopwafel.datalog/block-states", "effects": [], "confidence": "high", "reason": "pure matching; @ on the fact-source index only forces a delay (memoization)"}
+{"fqn": "stroopwafel.datalog/visible?", "effects": [], "confidence": "high", "reason": "pure set/subset? check"}
+{"fqn": "stroopwafel.datalog/variable?", "effects": [], "confidence": "high", "reason": "pure symbol/name prefix check"}
+{"fqn": "build/install", "effects": ["io/console", "io/fs", "io/net"], "confidence": "high", "reason": "println output; jar/clean delete and write files; b/install writes to ~/.m2 and realizing the basis delay may resolve deps over the network"}
+{"fqn": "stroopwafel.datalog/derive-round", "effects": [], "confidence": "high", "reason": "pure fixpoint round over immutable store/log structures; @ only forces a delay index"}
+{"fqn": "stroopwafel.datalog/adds-origin?", "effects": [], "confidence": "high", "reason": "pure subset check over the store map"}
+{"fqn": "stroopwafel.datalog/fire-rule", "effects": [], "confidence": "high", "reason": "pure rule application: join/unify plus whitelisted built-in guard functions; @ only forces a delay index"}
