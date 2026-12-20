@@ -546,6 +546,36 @@ Headless Claude Code in signet, no snippet or skill installed, allowed `explore`
 - For `hmac` it read `:state/read` + `:unknown/param` as "writes nothing, matching the docstring". That's wrong: the auto-lock hook can write the file and clear the vault. An agent over-reads a missing effect even when told unknown ≠ absent; the keyword-slot follow-up (closed-world callbacks) matters for agents, not just for S4 numbers.
 - Output sizes: `def` with card 1.5–2 KB; `explore` capped by its line budget (default 400); `impact` caps its test list.
 
+## M6 A/B evaluation (2026-12-20, in progress: setup and dry run done)
+
+### Harness
+
+`bb tools/ab/run.clj TASK ARM N [--model claude-opus-5-5] [--max-turns 40] [--budget 5]`: one headless Claude Code session. Prompts in `tools/ab/tasks.edn`, generated from `baseline-tasks.md`. Per run:
+- a fresh `git clone` of the pinned commit under `~/.clj-codegraph/ab/work/<run-id>/`, with the remote removed and the repo's committed `.claude/` deleted (signet's pre-approves `git push`, web fetches and an MCP memory server);
+- the arm's door installed into the clone: A nothing; A2 the clojure-lsp skill; B1 the codegraph skill plus a `cg` wrapper on PATH; B2 the CLAUDE.md snippet plus the MCP server; B3 the `codegraph-q` skill (schema document) plus a `cg` wrapper that allows only `q`; B4 the B4 snippet plus the MCP server with `CG_TOOLS=explore`;
+- `--strict-mcp-config` with the arm's servers only, `--setting-sources project` (no user settings, plugins or hooks), `--permission-mode acceptEdits` with Bash, Read, Grep, Glob, Edit, Write, Skill (plus `mcp__codegraph` for B2/B4); `--bare` would isolate more but needs an API key;
+- the B arms' worktree indexed before the clock starts;
+- transcript, answer and summary in `~/.clj-codegraph/ab/runs/<run-id>/`, one summary line per run in `~/.clj-codegraph/ab/runs.edn`: turns, tool calls by tool, cost, time, tokens, codegraph / clojure-lsp / grep calls (S6), MCP servers and tools seen.
+
+Two bugs caught in the first run: the command was passed to `p/shell` as one list, so Claude got the whole command line as its prompt and ran with the user's normal config (discarded); and a check of mine ran clojure-lsp in the real signet repo, creating `.lsp/` and `.clj-kondo/imports` there (removed; clojure-lsp now runs only in clones).
+
+Not measured yet: the fixed per-turn context cost of each door (§ "Keeping the B arms comparable"). B3 can't see effects: they're computed on request, not stored, so `q` can't reach them.
+
+### Dry run: T3 in every arm (claude-opus-5-5, 1 run each)
+
+Ground truth: clj-kondo run directly on an export of the pinned commit: 31 usages in 18 functions plus the `-raw-shared-secret` multimethod (5 methods) = 19.
+
+| Arm | Turns | Tool calls | Cost $ | Secs | Output tokens | Cache read | Door calls      | Grep | Recall |
+| --- | ----- | ---------- | ------ | ---- | ------------- | ---------- | --------------- | ---- | ------ |
+| A   | 9     | 8          | 0.39   | 31   | 2930          | 298k       | –               | 4    | 19/19  |
+| A2  | 6     | 4          | 0.33   | 22   | 1593          | 171k       | clojure-lsp 2   | 2    | 18/19  |
+| B1  | 4     | 2          | 0.25   | 10   | 920           | 83k        | cg 1            | 0    | 19/19  |
+| B2  | 3     | 2          | 0.30   | 9    | 818           | 85k        | callers 1       | 0    | 19/19  |
+| B3  | 5     | 3          | 0.27   | 14   | 1404          | 121k       | cg q 2          | 0    | 19/19  |
+| B4  | 11    | 10         | 0.38   | 33   | 2911          | 399k       | explore 2       | 5    | 18/19  |
+
+A2 and B4 attributed `expected-set`'s use (encryption.cljc:162) to `box`: 18/19 is 94.7%, just under the 95% success line. B4 fell back to grep: `explore` isn't a callers tool. One run per arm says nothing statistically; it shows the arms behave as intended and what a run costs.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.

@@ -45,7 +45,7 @@
   {:name nm :description desc
    :inputSchema {:type "object" :properties (merge common-props props) :required required}})
 
-(def tools
+(def all-tools
   [(tool "explore" "Start here for a question about the code, or a bag of names: in one call, the relevant vars' source (line-numbered, like Read, grouped by file), the call paths among them, and for each its side effects, callers and the tests that reach it. Treat that source as read: don't grep or Read the same spans again to understand them (an Edit still needs a Read). Then use def, callers, effects or impact for details."
          {"query" {:type "string" :description "A question (how does verify-edn check signatures?) or names (verify-edn signet.key/kid)."}
           "limit" {:type "integer" :description "Max vars (default 8)."}
@@ -100,6 +100,12 @@
           "rev" {:type "string" :description "The commit to index (default HEAD)."}}
          [])
    (tool "snapshots" "The snapshots the graph holds (commits and live worktrees)." {} [])])
+
+;; CG_TOOLS=explore,def limits the tools offered (A/B arm B4 offers only explore)
+(def tools
+  (if-let [only (some-> (System/getenv "CG_TOOLS") str/trim not-empty)]
+    (let [keep (set (str/split only #"\s*,\s*"))] (filterv #(keep (:name %)) all-tools))
+    all-tools))
 
 ;;; ---------------------------------------------------------------- daemon calls
 

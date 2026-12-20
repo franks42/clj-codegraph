@@ -1,0 +1,3 @@
+#!/bin/sh
+# A/B arm B1: the full cg CLI.
+exec bb "$(cd "$(dirname "$0")/../../.." && pwd)/bin/cg" "$@"

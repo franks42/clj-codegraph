@@ -1,0 +1,7 @@
+#!/bin/sh
+# A/B arm B3: only `cg q` (read-only Datalog).
+if [ "$1" != "q" ]; then
+  echo "cg: only 'cg q' is available here (read-only Datalog; see the codegraph-q skill)" >&2
+  exit 2
+fi
+exec bb "$(cd "$(dirname "$0")/../../.." && pwd)/bin/cg" "$@"

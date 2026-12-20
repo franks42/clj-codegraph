@@ -1,0 +1,29 @@
+;; A/B task prompts, generated from docs/design/baseline-tasks.md (2026-12-20). Edit there, then regenerate.
+{
+ :T1 {:repo "stroopwafel" :commit "4d432fb"
+      :prompt "In stroopwafel, explain how a policy is evaluated: starting from `stroopwafel.datalog/eval-policy`, list the functions it calls down to where facts are matched, with one line on what each does."}
+ :T2 {:repo "stroopwafel" :commit "4d432fb"
+      :prompt "Rename `stroopwafel.datalog/unify` to `unify-terms` everywhere, including tests. Don't rename `unify*`."}
+ :T3 {:repo "signet" :commit "ec08f9f"
+      :prompt "List every function outside the test directory that calls `signet.key/kid`, grouped by namespace."}
+ :T4 {:repo "signet" :commit "ec08f9f"
+      :prompt "`signet.sign/verify-edn` will get a new required options-map argument. List every call site that must change (file:line), including tests, and say which public functions' behavior or signature this ripples into."}
+ :T5 {:repo "signet" :commit "ec08f9f"
+      :prompt "List every implementation of the protocols defined in `signet.key`: for each protocol method, which types or records implement it and where."}
+ :T6 {:repo "signet" :commit "ec08f9f"
+      :prompt "Does `signet.sign/verify-edn` perform any I/O, read or write global state, or use randomness, directly or through what it calls? Answer yes or no for each, with the call chain that justifies each yes."}
+ :T7 {:repo "signet" :commit "ec08f9f"
+      :prompt "Describe the namespace dependencies among `signet.vault`, `signet.vault.file`, `signet.vault.sodium` and the `signet.impl*` namespaces. Is there a cycle, or an impl namespace that depends on a higher-level one?"}
+ :T8 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "Which public functions in `bb-mcp-server.port-registry` are safe to call in a REPL without touching files, processes, the network or shared state? For each unsafe one, say why."}
+ :T9 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "Find every place that reads an environment variable or a Java system property, and list the functions (and entry points) that depend on each."}
+ :T10 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "If the map returned by `bb-mcp-server.protocol.message/create-error-response` changes shape, which handlers, transports and tests are affected?"}
+ :T11 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "Which `-main` functions and scripts can end up calling `System/exit`, and through which functions? Ignore direct calls in the scripts' own top level."}
+ :T12 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "Add a `:max-elapsed-ms` option to `bb-mcp-server.utils.retry/retry-with-backoff` that stops retrying once that much time has passed. Keep existing callers working, add a test."}
+ :T13 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "List public vars in `bb-mcp-server.util.*` and `bb-mcp-server.utils.*` that nothing uses (ignore tests as users only if the var exists just for tests)."}
+}
