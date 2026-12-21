@@ -707,6 +707,17 @@ Findings about codegraph from the answers:
 - clojure-lsp CLI `references` on an exported signet: 3.8 s cold, 1.0 s warm.
 - Seed gap found via the state and async catalog in `mcp-server-tree-sitter-clj`: 7 effectful `clojure.core` functions were missing and counted as pure, and 6 more turned up nearby, for 12 in `clojure.core` and 1 in `clojure.pprint`. They're added to the seed. Only use in the test repos: one `with-redefs` in a signet test helper. It writes `.lsp/.cache` into the project, so it was run on a copy.
 
+## Browsing page, first version (2026-12-21)
+
+- `bin/cg-browse [REPO]`: a read-only web page on 127.0.0.1 (default port 7979). Projects → a project's namespaces in dependency layers → one namespace (used by, uses, definitions with side effects) → one definition (linked source, defmethods, callers, callees, side effects with where they come from, tests) → search. Any indexed project and namespace can be picked in the page (Frank's request). Scratch copies and A/B runs are left out of the list.
+- **Structure:** `clj-codegraph.browse.model` returns plain data and `browse.web` turns it into HTML, so a terminal version can reuse the model. No daemon changes: it uses the existing operations, mostly `q`.
+- **Always current:** each page load re-indexes the worktree first (about 0.1 s when nothing changed).
+- **Speed:** median 0.2 s per page over 847 pages in the four local projects, requested four at a time. The slowest took 3.2 s.
+- **Safety:** GET only, other `Host` names refused, everything escaped, a strict content security policy, and only listed projects can be opened. The page does write to the graph database, by submitting index jobs; never to source files.
+- **Gaps:** namespaces loaded only at run time (`requiring-resolve`) look unused in the map, for example `signet.impl.jvm`; protocol implementations aren't listed on the protocol method's page, defmethods are.
+- **Found on the way:** the `ns` operation's `:purity` calls a function that only changes state `:deterministic` (`signet.key/clear-key-store!`), because it shows the first matching view. That misleads agents too. The page works from the effect set instead. Not fixed in `ns` yet.
+- **Follow-ups:** the terminal version; a trial walkthrough.
+
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.

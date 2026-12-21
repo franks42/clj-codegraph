@@ -1,0 +1,308 @@
+(ns clj-codegraph.browse.model
+  "What a person browsing a project sees, as plain data: the project's namespaces
+  in layers, one namespace, one var, search results. No HTML here, so the web page
+  and a later terminal version can share it.
+
+  Every function takes `ask`, a (fn [op args] result) that runs one daemon
+  operation against the snapshot being browsed. Runs in Babashka and on the JVM."
+  (:require [clojure.string :as str]))
+
+(def ^:private no-limit 1000000)
+
+(defn- q [ask query & inputs]
+  (:items (ask :q {:query query :inputs (vec inputs) :limit no-limit})))
+
+(defn- by-str [xs] (sort-by str xs))
+
+;;; ---------------------------------------------------------------- projects
+
+(defn projects
+  "The projects to choose from: [{:id :path}] for every indexed live worktree that
+  keep? accepts. The id is the directory name, numbered when two share it."
+  [ask keep?]
+  (->> (ask :snapshots {})
+       (filter #(= :worktree (:snap/kind %)))
+       (keep #(get-in % [:snap/repo :repo/path]))
+       distinct (filter keep?)
+       (group-by #(last (str/split % #"/")))
+       (mapcat (fn [[nm paths]]
+                 (map-indexed (fn [i path] {:id (if (zero? i) nm (str nm "-" (inc i))) :path path}) (sort paths))))
+       (sort-by :id) vec))
+
+;;; ---------------------------------------------------------------- namespaces
+
+(defn test-ns? [ns paths]
+  (boolean (or (str/ends-with? (str ns) "-test")
+               (str/includes? (str ns) ".test.")
+               (and (seq paths) (every? #(re-find #"(^|/)test/" %) paths)))))
+
+(defn- first-line [s] (some-> s str/trim str/split-lines first str/trim))
+
+(defn- namespaces
+  "{ns {:ns :paths :doc :vars :test?}} for the snapshot."
+  [ask]
+  (let [paths (q ask '[:find ?n ?p :in $ % ?snap
+                       :where [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                       [?x :ns/fv ?fv] [?x :ns/name ?n]])
+        docs (into {} (q ask '[:find ?n ?doc :in $ % ?snap
+                               :where (in-snapshot ?snap ?fv) [?x :ns/fv ?fv] [?x :ns/name ?n] [?x :ns/doc ?doc]]))
+        vars (frequencies (map second (q ask '[:find ?f ?n :in $ % ?snap
+                                               :where (in-snapshot ?snap ?fv) [?v :var/fv ?fv]
+                                               [?v :var/fqn ?f] [?v :var/ns ?n]])))]
+    (into {} (for [[n g] (group-by first paths)
+                   :let [ps (vec (sort (distinct (map second g))))]]
+               [n {:ns n :paths ps :doc (first-line (docs n)) :vars (get vars n 0) :test? (test-ns? n ps)}]))))
+
+(defn- dependencies
+  "[[from to] ...], external targets included."
+  [ask]
+  (->> (q ask '[:find ?f ?t :in $ % ?snap
+                :where (in-snapshot ?snap ?fv) [?d :nsdep/fv ?fv] [?d :nsdep/from ?f] [?d :nsdep/to ?t]])
+       (remove (fn [[f t]] (= f t)))))
+
+(defn layers
+  "Dependency layers of a graph {node #{nodes it uses}}: 0 for a node that uses
+  nothing, otherwise one above the highest node it uses. Edges that close a cycle
+  don't count, so a cycle still gets a (then arbitrary) order."
+  [uses]
+  (letfn [(visit [[done active] n]
+            (if (or (done n) (active n))
+              [done active]
+              (let [active' (conj active n)
+                    targets (by-str (uses n))
+                    done' (reduce (fn [d t] (first (visit [d active'] t))) done targets)
+                    below (keep done' targets)]
+                [(assoc done' n (if (seq below) (inc (apply max below)) 0)) active])))]
+    (reduce (fn [done n] (first (visit [done #{}] n))) {} (by-str (keys uses)))))
+
+(defn project
+  "The whole project: code namespaces in layers, top (nothing below it depends on
+  it) first, and test namespaces apart."
+  [ask]
+  (let [nss (namespaces ask)
+        edges (filter (fn [[f t]] (and (nss f) (nss t))) (dependencies ask))
+        uses (reduce (fn [m [f t]] (update m f (fnil conj #{}) t)) {} edges)
+        used-by (reduce (fn [m [f t]] (update m t (fnil conj #{}) f)) {} edges)
+        test? (comp :test? nss)
+        code (remove test? (keys nss))
+        level (layers (into {} (for [n code] [n (set (remove test? (uses n)))])))
+        view (fn [n] (assoc (nss n)
+                            :uses (vec (by-str (uses n)))
+                            :used-by (vec (by-str (remove test? (used-by n))))
+                            :tested-by (vec (by-str (filter test? (used-by n))))))]
+    {:layers (vec (for [[l ns-names] (sort-by (comp - key) (group-by level code))]
+                    {:level l :namespaces (mapv view (by-str ns-names))}))
+     :tests (mapv view (by-str (filter test? (keys nss))))
+     :totals {:namespaces (count code) :tests (count (filter test? (keys nss)))
+              :vars (reduce + (map (comp :vars nss) code))}}))
+
+;;; ---------------------------------------------------------------- effects, for people
+
+(defn effect-summary
+  "One word for a var, from its effect set: :pure, :effects (known side effects),
+  :unknown (the analysis can't tell) or nil (a macro: no data)."
+  [effects]
+  (cond (nil? effects) nil
+        (empty? effects) :pure
+        (every? #(= "unknown" (namespace %)) effects) :unknown
+        :else :effects))
+
+(defn- effects-of
+  "Effect entries per :lang, or nil for a var without effect data (macros)."
+  [ask fqn]
+  (try (:items (ask :effects {:name (str fqn)}))
+       (catch Exception e
+         (when-not (= :not-found (:type (ex-data e))) (throw e)))))
+
+(defn- all-effects [entries]
+  (when (seq entries) (vec (sort (distinct (mapcat :effects entries))))))
+
+(defn- strip-arity
+  "signet.vault/lookup:2 → signet.vault/lookup (chains name arities that way)."
+  [sym]
+  (if-let [[_ base] (re-matches #"(.+/.+?):(\d+|&)" (str sym))] (symbol base) sym))
+
+(defn- known-in [project-vars sym]
+  (let [s (strip-arity sym)] (when (project-vars s) s)))
+
+;;; ---------------------------------------------------------------- one namespace
+
+(defn- vars-in [ask ns]
+  (let [rows (q ask '[:find ?f ?p ?row ?private ?by ?lang ?doc :in $ % ?snap ?ns
+                      :where [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                      [?v :var/fv ?fv] [?v :var/ns ?ns] [?v :var/fqn ?f] [?v :var/row ?row]
+                      [(get-else $ ?v :var/private? false) ?private]
+                      [(get-else $ ?v :var/defined-by :unknown) ?by] [?v :var/lang ?lang]
+                      [(get-else $ ?v :var/doc "") ?doc]]
+                ns)]
+    (->> (group-by first rows)
+         (map (fn [[fqn g]]
+                ;; a declare before the definition isn't where the var lives
+                (let [defs (or (seq (remove #(= "declare" (name (nth % 4))) g)) g)
+                      [_ path row private? by] (first (sort-by (juxt second #(nth % 2)) defs))
+                      doc (first (remove str/blank? (map #(nth % 6) g)))]
+                  {:fqn fqn :name (symbol (name fqn)) :path path :row row :private? private?
+                   :defined-by (symbol (name by)) :langs (vec (sort (distinct (map #(nth % 5) g))))
+                   :doc (first-line doc)})))
+         ;; a record's ->X and map->X say nothing the record itself doesn't
+         (remove #(and ('#{defrecord deftype} (:defined-by %)) (re-find #"^(map)?->" (str (:name %)))))
+         (sort-by (juxt :path :row)) vec)))
+
+(defn namespace-page
+  "One namespace: its neighbours on both sides and its vars in file order."
+  [ask ns]
+  (let [ns (symbol ns)
+        info (ask :ns {:name (str ns) :limit 1})
+        nss (namespaces ask)
+        edges (dependencies ask)
+        neighbours (fn [xs] (mapv nss (by-str (distinct xs))))
+        out (distinct (for [[f t] edges :when (= f ns)] t))
+        users (neighbours (for [[f t] edges :when (and (= t ns) (nss f))] f))
+        vars (vars-in ask ns)
+        fx (into {} (pmap (fn [{:keys [fqn]}] [fqn (all-effects (effects-of ask fqn))]) vars))]
+    {:ns ns
+     :doc (:doc info)
+     :paths (:paths info)
+     :uses (neighbours (filter nss out))
+     :external (vec (by-str (remove nss out)))
+     :used-by (vec (remove :test? users))
+     :tested-by (vec (filter :test? users))
+     :vars (mapv (fn [{:keys [fqn] :as v}]
+                   (assoc v :effects (fx fqn) :summary (effect-summary (fx fqn))))
+                 vars)}))
+
+;;; ---------------------------------------------------------------- source with links
+
+(defn- line-starts
+  "Offset of the first character of each line."
+  [s]
+  (into [0] (keep-indexed (fn [i c] (when (= \newline c) (inc i))) s)))
+
+(defn- name-at
+  "The span [start end] of target's name at or just after offset, where a call's
+  offset points at its open paren. nil if the text there is something else (code a
+  macro produced, say), so a link never lands on the wrong word."
+  [source offset target]
+  (when (< -1 offset (count source))
+    (let [m (re-matcher #"[(\s@#'`~]*([^\s()\[\]{}\"@;`~^,]+)" source)]
+      (.region m (int offset) (int (count source)))
+      (when (and (.lookingAt m)
+                 (= (name target) (let [t (.group m 1) i (str/index-of t "/")]
+                                    (if (and i (pos? i) (< (inc i) (count t))) (subs t (inc i)) t))))
+        [(.start m 1) (.end m 1)]))))
+
+(defn source-links
+  "Spans of source that name a project var: [{:start :end :fqn}], in order, not
+  overlapping. usages are [target row col] in file positions; the source starts at
+  row, col of the file."
+  [source row col usages]
+  (let [starts (line-starts source)]
+    (->> usages
+         (keep (fn [[to r c]]
+                 (let [line (- r row)]
+                   (when (< -1 line (count starts))
+                     (when-let [[s e] (name-at source (+ (starts line) (- c (if (zero? line) col 1))) to)]
+                       {:start s :end e :fqn to})))))
+         distinct
+         (sort-by (juxt :start :end (comp str :fqn)))
+         (reduce (fn [acc l] (if (and (seq acc) (< (:start l) (:end (peek acc)))) acc (conj acc l))) []))))
+
+;;; ---------------------------------------------------------------- one var
+
+(defn- project-vars [ask]
+  (set (map first (q ask '[:find ?f :in $ % ?snap
+                           :where (in-snapshot ?snap ?fv) [?v :var/fv ?fv] [?v :var/fqn ?f]]))))
+
+(defn- usages-from
+  "{path [[target row col] ...]} for the code of one var, methods included."
+  [ask fqn]
+  (->> (q ask '[:find ?p ?to ?row ?col :in $ % ?snap ?from
+                :where [?u :usage/from-fqn ?from] [?u :usage/fv ?fv]
+                [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                [?u :usage/to ?to] [?u :usage/row ?row] [?u :usage/col ?col]]
+          fqn)
+       (reduce (fn [m [p & u]] (update m p (fnil conj []) (vec u))) {})))
+
+(defn- columns
+  "{[path row] col} of a var's definitions."
+  [ask fqn]
+  (into {} (for [[p r c] (q ask '[:find ?p ?row ?col :in $ % ?snap ?f
+                                  :where [?v :var/fqn ?f] [?v :var/fv ?fv]
+                                  [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                                  [?v :var/row ?row] [?v :var/col ?col]]
+                            fqn)]
+             [[p r] c])))
+
+(defn- group-callers
+  "Call sites → [{:ns :test? :vars [{:fqn :sites [{:path :row}]}]}]; code before tests."
+  [sites]
+  (->> (group-by :ns sites)
+       (map (fn [[ns g]]
+              {:ns ns :test? (test-ns? ns (distinct (map :path g)))
+               :vars (->> (group-by :from g)
+                          (map (fn [[from ss]] {:fqn (when (symbol? from) from)
+                                                :sites (vec (distinct (map #(select-keys % [:path :row]) ss)))}))
+                          (sort-by (comp str :fqn)) vec)}))
+       (sort-by (juxt :test? (comp str :ns))) vec))
+
+(defn var-page
+  "One var: definitions with linked source, methods, effects with their reasons,
+  who uses it, what it uses, and the tests that reach it. file-lines is a
+  (fn [path from-row to-row] text) on the project's files: the graph stores where a
+  defmethod is, not its text."
+  [ask file-lines fqn]
+  (let [d (ask :def {:name (str fqn) :source true})
+        fqn (:fqn d)
+        pvars (project-vars ask)
+        usages (update-vals (usages-from ask fqn) (fn [us] (filterv (fn [[to]] (and (pvars to) (not= to fqn))) us)))
+        cols (columns ask fqn)
+        sites (:items (ask :callers {:name (str fqn) :limit no-limit}))
+        callees (:items (ask :callees {:name (str fqn) :external true :limit no-limit}))
+        fx (effects-of ask fqn)
+        linked (fn [path row col source] (source-links source row col (get usages path)))
+        step (fn [sym] (let [k (known-in pvars sym)] (cond-> {:text (str sym)} (and k (not= k fqn)) (assoc :fqn k))))]
+    {:fqn fqn
+     :ns (symbol (namespace fqn))
+     :name (symbol (name fqn))
+     ;; one entry per place and text: a .cljc var is the same source for :clj and :cljs
+     :definitions (vec (for [[[path row source] g] (sort-by (comp vec (partial take 2) key)
+                                                            (group-by (juxt :path :row :source) (:items d)))
+                             :let [i (first g)]]
+                         {:path path :row row :langs (vec (sort (distinct (map :lang g))))
+                          :defined-by (some-> (:defined-by i) name symbol)
+                          :private? (boolean (:private? i))
+                          :arglists (or (:arglists (:sig i)) [])
+                          :doc (:doc i)
+                          :source source
+                          :links (linked path row (get cols [path row] 1) (str source))}))
+     :methods (vec (for [{:keys [path row]} (distinct (map #(select-keys % [:path :row])
+                                                           (filter #(= :defmethod (:kind %)) sites)))
+                         :let [{from :row to :end-row} (:form (ask :at {:path path :line row}))
+                               source (when from (file-lines path from to))]
+                         :when source]
+                     {:path path :row from :source source :links (linked path from 1 source)}))
+     :effects (vec (for [e fx]
+                     {:lang (:lang e) :declared? (= :declared (:source e)) :effects (:effects e)
+                      :why (vec (for [[k chain] (:why e)] {:effect k :chain (mapv step chain)}))}))
+     :summary (effect-summary (all-effects fx))
+     :callers {:total (count (remove #(= :defmethod (:kind %)) sites))
+               :groups (group-callers (remove #(= :defmethod (:kind %)) sites))}
+     :callees {:project (->> callees (filter :in-snapshot) (map :fqn) distinct by-str vec)
+               :external (->> callees (remove :in-snapshot) (map :fqn) distinct by-str vec)}
+     :tests (get-in d [:card :tests])}))
+
+;;; ---------------------------------------------------------------- search
+
+(defn search
+  "Namespaces and vars whose name contains text, then docstring matches."
+  [ask text]
+  (let [text (str/trim (str text))]
+    (if (str/blank? text)
+      {:text text :namespaces [] :vars [] :total 0}
+      (let [needle (str/lower-case text)
+            nss (filter #(str/includes? (str/lower-case (str (:ns %))) needle) (vals (namespaces ask)))
+            found (ask :find {:text text :limit 200})]
+        {:text text
+         :namespaces (vec (sort-by (juxt :test? (comp str :ns)) nss))
+         :vars (:items found)
+         :total (:total found)}))))

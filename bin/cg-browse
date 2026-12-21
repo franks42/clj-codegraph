@@ -1,0 +1,57 @@
+#!/usr/bin/env bb
+;; cg-browse: browse a project's code in the web browser: namespaces and their
+;; dependencies, then definitions with linked source, callers and side effects.
+;; Read-only, on 127.0.0.1; the data comes from the daemon (bin/cg-daemon).
+;;
+;; Usage: cg-browse [REPO] [--port N] [--no-open]
+;;   REPO       start at this git repo (default: the one you're in, else the project
+;;              list); every other indexed project is one click away
+;;   --port     default 7979; if it's taken, a free one
+;;   --no-open  print the address without opening the browser
+;; Pages show the files as they are now: the worktree is re-indexed when a page loads.
+(require '[babashka.classpath :as cp]
+         '[babashka.fs :as fs]
+         '[babashka.process :as p]
+         '[clojure.string :as str])
+
+(let [project (fs/parent (fs/parent (fs/canonicalize *file*)))]
+  (cp/add-classpath (str (fs/path project "src") ":" (fs/path project "resources"))))
+(require '[clj-codegraph.browse.web :as web])
+
+(defn die [& xs] (binding [*out* *err*] (println (str "cg-browse: " (str/join " " xs)))) (System/exit 1))
+
+(defn parse-args [args]
+  (loop [args args opts {:open true}]
+    (if-let [a (first args)]
+      (case a
+        "--port" (recur (nnext args) (assoc opts :port (or (some-> (second args) parse-long) (die "--port needs a number"))))
+        "--no-open" (recur (next args) (assoc opts :open false))
+        (if (str/starts-with? a "-") (die "unknown option" a) (recur (next args) (assoc opts :repo a))))
+      opts)))
+
+(defn show?
+  "Offer a project whose files are still there, except scratch copies and test runs."
+  [path]
+  (and (fs/directory? path)
+       (not-any? #(fs/starts-with? path %)
+                 [(fs/path (System/getProperty "user.home") ".clj-codegraph") "/tmp" "/private/tmp"])))
+
+(let [{:keys [repo port open]} (parse-args *command-line-args*)
+      _ (when (and repo (not (fs/directory? repo))) (die "no such directory:" repo))
+      {:keys [exit out]} (p/shell {:dir (or repo ".") :out :string :err :string :continue true}
+                                  "git" "rev-parse" "--show-toplevel")
+      root (when (zero? exit) (str/trim out))
+      _ (when (and repo (not root)) (die "not in a git repository:" repo))
+      opts {:show? show?
+            :socket (or (System/getenv "CG_SOCKET") (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock"))}
+      path (if root
+             (try (web/project-url-path opts root)
+                  (catch Exception e (die (ex-message e) "- start the daemon with: bin/cg-daemon start")))
+             "/")
+      server (try (web/start! (assoc opts :port (or port 7979)))
+                  (catch java.net.BindException _
+                    (if port (die "port" port "is already in use") (web/start! (assoc opts :port 0)))))
+      url (str "http://127.0.0.1:" (:port server) path)]
+  (println "Browsing at" url "(Ctrl-C stops it)")
+  (when open (p/shell {:continue true :out :string :err :string} (if (fs/which "open") "open" "xdg-open") url))
+  @(promise))
