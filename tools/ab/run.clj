@@ -67,7 +67,8 @@
         init (first (filter #(and (= "system" (:type %)) (= "init" (:subtype %))) msgs))
         bash-cmds (keep #(when (= "Bash" (:name %)) (str (get-in % [:input :command]))) uses)
         u (:usage result)]
-    {:turns (:num_turns result)
+    {:turns (:num_turns result) ; counts parallel tool calls one by one: compare :requests instead
+     :requests (count (distinct (keep #(when (= "assistant" (:type %)) (get-in % [:message :id])) msgs)))
      :cost-usd (:total_cost_usd result)
      :duration-ms (:duration_ms result)
      :is-error (:is_error result)
@@ -79,7 +80,7 @@
      ;; S6: did the agent use the door it was given?
      :codegraph-calls (+ (count (filter #(str/starts-with? (:name %) "mcp__codegraph__") uses))
                          (count (filter #(re-find #"(^|[\s;&|(])cg\s" %) bash-cmds)))
-     :clojure-lsp-calls (count (filter #(str/includes? % "clojure-lsp") bash-cmds))
+     :clojure-lsp-calls (count (filter #(re-find #"(^|[;&|(`\n]|time )\s*clojure-lsp\s+[a-z-]" %) bash-cmds)) ; not a path that contains the name
      :grep-calls (+ (get (frequencies (map :name uses)) "Grep" 0)
                     (count (filter #(re-find #"(^|[\s;&|(])(git grep|grep|rg)\s" %) bash-cmds)))
      :mcp-servers (mapv :name (:mcp_servers init))

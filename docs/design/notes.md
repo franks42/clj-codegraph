@@ -546,7 +546,7 @@ Headless Claude Code in signet, no snippet or skill installed, allowed `explore`
 - For `hmac` it read `:state/read` + `:unknown/param` as "writes nothing, matching the docstring". That's wrong: the auto-lock hook can write the file and clear the vault. An agent over-reads a missing effect even when told unknown ≠ absent; the keyword-slot follow-up (closed-world callbacks) matters for agents, not just for S4 numbers.
 - Output sizes: `def` with card 1.5–2 KB; `explore` capped by its line budget (default 400); `impact` caps its test list.
 
-## M6 A/B evaluation (2026-12-20, in progress: phase 1 done)
+## M6 A/B evaluation (2026-12-20, phases 1 and 2 done; go/kill decision open)
 
 ### Harness
 
@@ -620,10 +620,10 @@ Tokens are input + output + cache read + cache write per session. "Setup ms" is 
 
 What it shows:
 - **Accuracy:** every codegraph arm is at least as accurate as the baseline. The only task that separates them is T3 (who uses `signet.key/kid`): baseline and clojure-lsp missed `expected-set` in 4 of 6 runs, the codegraph arms never did (B4's one T3 miss was in the dry run).
-- **Cost:** only B3 (schema skill, `cg q` only) is clearly cheaper: −27% tokens, −18% cost, fewest turns. B1 and B4 cost about the same as baseline, B2 the most.
-- **Why B2 costs more:** not a fixed overhead. Mean first-turn context: A 30.8k, B2 31.7k, B4 31.3k (Claude Code defers MCP tool schemas behind ToolSearch). B2's agents use the tools in every run (5.1 calls) but also take more turns (11.5), and results come back as extra context. The snippet sends them to the tools; it doesn't make them stop sooner.
+- ~~**Cost:** only B3 (schema skill, `cg q` only) is clearly cheaper: −27% tokens, −18% cost, fewest turns. B1 and B4 cost about the same as baseline, B2 the most.~~ Not confirmed by phase 2: over 13 tasks B3's saving is 6% and could be chance.
+- ~~**Why B2 costs more:** not a fixed overhead. Mean first-turn context: A 30.8k, B2 31.7k, B4 31.3k (Claude Code defers MCP tool schemas behind ToolSearch). B2's agents use the tools in every run (5.1 calls) but also take more turns (11.5), and results come back as extra context. The snippet sends them to the tools; it doesn't make them stop sooner.~~ Wrong: Claude Code's turn count includes every parallel tool call. Counted as model requests, B2 makes 6.2 per session against A's 5.4 (all 13 tasks).
 - **Grep:** all B arms grep less (1.8–3.5 against 4.2); B2 and B3 the least.
-- **Unprompted use:** B2 and B4 15/15 (MCP), B1 10/15, B3 9/15, A2 7/15.
+- **Unprompted use:** B2 and B4 15/15 (MCP), B1 10/15, B3 9/15, ~~A2 7/15~~ (A2's count included paths that contain `clojure-lsp`; corrected counts are under phase 2).
 - **T12** (an edit plus a test) doesn't separate the arms: all 18 pass, the cost spread is noise.
 
 Checker fixes after the batch (all were checker faults, not agent faults; every run rechecked with the final version):
@@ -640,6 +640,67 @@ Surprises:
 
 Best B arm by the hand-off's rule (most token savings without lower success; tie → more unprompted use): **B3**. Caveats: B3's door can't show effects or fact cards (T8 passed anyway, from source), it used its door in only 9 of 15 runs, and 3 runs per cell can't separate B1, B2 and B4 from each other on success.
 
+### Phase 2: 13 tasks × A, A2, B1, B2, B3 × 3 runs (claude-opus-5-5, 2026-12-20)
+
+195 sessions: 120 new ones plus phase 1's runs of its five tasks; $104 for all of them. 16 sessions were cut off by a usage limit and rerun (the originals are in `~/.clj-codegraph/ab/runs-cutoff/`). Tables: `bb tools/ab/report.clj A A2 B1 B2 B3`.
+
+Ratio to the baseline: per task, the arm's mean over A's mean, then the geometric mean over the 13 tasks. The interval covers run-to-run noise only.
+
+| Arm | Cost             | Tokens           | Requests         | Time             |
+| --- | ---------------- | ---------------- | ---------------- | ---------------- |
+| A2  | 0.98 (0.93-1.04) | 0.96 (0.87-1.06) | 1.02 (0.93-1.10) | 0.96 (0.85-1.05) |
+| B1  | 0.98 (0.92-1.04) | 1.01 (0.91-1.11) | 1.05 (0.95-1.16) | 1.03 (0.85-1.15) |
+| B2  | 1.00 (0.95-1.06) | 1.08 (0.98-1.19) | 1.12 (1.00-1.22) | 0.89 (0.81-0.97) |
+| B3  | 0.94 (0.89-0.99) | 0.91 (0.83-1.00) | 0.95 (0.88-1.04) | 0.94 (0.85-1.03) |
+
+| Arm | Success | Cost $ | Tokens | Requests | Median s | Greps | Tool calls | Used tool | Setup ms |
+| --- | ------- | ------ | ------ | -------- | -------- | ----- | ---------- | --------- | -------- |
+| A   | 38/39   | 0.54   | 294k   | 5.4      | 29       | 4.8   | 0.0        | 0/39      | 0        |
+| A2  | 37/39   | 0.49   | 263k   | 5.7      | 25       | 4.2   | 0.6        | 14/39     | 2096     |
+| B1  | 39/39   | 0.49   | 267k   | 5.6      | 27       | 4.2   | 1.6        | 29/39     | 173      |
+| B2  | 39/39   | 0.50   | 292k   | 6.2      | 26       | 2.9   | 7.2        | 37/39     | 173      |
+| B3  | 39/39   | 0.47   | 240k   | 4.9      | 33       | 3.2   | 1.6        | 30/39     | 175      |
+
+"Requests" are model round trips (distinct assistant messages). Claude Code's own turn count is not used: it counts parallel tool calls one by one (B2 on T9: 51–67 "turns").
+
+Mean cost $ by task:
+
+| Task | A    | A2   | B1   | B2   | B3   |
+| ---- | ---- | ---- | ---- | ---- | ---- |
+| T1   | 0.22 | 0.26 | 0.22 | 0.25 | 0.30 |
+| T10  | 0.97 | 0.90 | 0.84 | 0.79 | 0.96 |
+| T11  | 0.65 | 0.46 | 0.80 | 0.73 | 0.37 |
+| T12  | 0.56 | 0.69 | 0.61 | 0.68 | 0.53 |
+| T13  | 0.25 | 0.30 | 0.29 | 0.26 | 0.27 |
+| T2   | 0.23 | 0.18 | 0.22 | 0.23 | 0.23 |
+| T3   | 0.36 | 0.34 | 0.31 | 0.30 | 0.27 |
+| T4   | 0.47 | 0.48 | 0.49 | 0.46 | 0.49 |
+| T5   | 0.35 | 0.35 | 0.34 | 0.36 | 0.32 |
+| T6   | 0.70 | 0.70 | 0.68 | 0.65 | 0.81 |
+| T7   | 0.36 | 0.37 | 0.41 | 0.35 | 0.41 |
+| T8   | 0.20 | 0.24 | 0.21 | 0.27 | 0.20 |
+| T9   | 1.64 | 1.14 | 0.94 | 1.21 | 0.94 |
+
+What it shows:
+
+- **S5 is not met.** The target was at least 25% fewer tokens. B3 is at 9% fewer, B1 at 1% more, B2 at 8% more. Under the 10% line of design §9's kill criterion.
+- **No arm is reliably cheaper than the baseline.** If the 13 tasks are treated as a sample too, every cost interval includes 1.0 (B3: 0.80–1.08). B3's 6% drops to 2% without T11.
+- **Success hardly differs:** A 38/39, A2 37/39, codegraph arms 39/39. All three misses are T3, each one function short of 19. That is too few to call a quality gain.
+- **S6 (≥ 80% unprompted use):** met by B2 (37/39), not by B1 (29/39) or B3 (30/39), counted over all sessions, not only the relevant moments.
+- **A pattern worth testing, not a result:** on the four wide-search tasks (T3, T9, T10, T11) tokens against A are A2 0.80, B1 0.77, B2 0.79, B3 0.62; on the other nine 1.05, 1.14, 1.25, 1.08. This split was made after seeing the data, and clojure-lsp gains about as much as B1 and B2.
+
+Limits:
+
+- Several checkers were loosened after reading answers (T1, T6, T7, T8, T9, T10, T11). Each change has a reason in the code, but a 100% pass rate on the eight new tasks also means these tasks are too easy to separate the arms on quality.
+- Not checked: T1's one-line descriptions, T4's ripple list, T9's dependent-function lists.
+- Three small to medium repos, one model, 3 runs per cell.
+- Sessions could read the whole disk. Two T4 sessions searched `~/Development`; one (A2 run 3) saw this repo's task prompts and checker source, no answer lists. T4 passes in every arm.
+
+Findings about codegraph from the answers:
+
+- **T6:** agents found that `verify-edn` can change JVM-wide state: `requiring-resolve` loads `signet.impl.jvm-secp256k1`, which calls `Security/addProvider`. The S4 label (`:eval`) doesn't say so, and neither does our output.
+- **T7:** agents found runtime namespace loads that `ns_deps` doesn't show, including a runtime cycle between `signet.vault` and `signet.vault.sodium`.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
@@ -647,6 +708,10 @@ Best B arm by the hand-off's rule (most token savings without lower success; tie
 - Seed gap found via the state and async catalog in `mcp-server-tree-sitter-clj`: 7 effectful `clojure.core` functions were missing and counted as pure, and 6 more turned up nearby, for 12 in `clojure.core` and 1 in `clojure.pprint`. They're added to the seed. Only use in the test repos: one `with-redefs` in a signet test helper. It writes `.lsp/.cache` into the project, so it was run on a copy.
 
 ## Open questions
+
+- **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
+
+- **Should `:eval` inherit load-time effects? (raised 2026-12-20, A/B T6)** When `requiring-resolve` or `require` names a namespace of the same project as a literal, its load-time effects could be added to the caller, and the load shown as a runtime edge in `ns_deps` (T7).
 
 - **Closures are attributed to the function that defines them (raised 2026-12-20, S4 `lending-provider`).** A call inside a function literal counts for the enclosing var, as if the closure ran when the var is called: `(defn make-handler [] (fn [] (println "x")))` gets `:io/console`. `signet.vault/lending-provider` gets `:unknown/param` from its `store!` helper calling the `adopt!` parameter, though calling the constructor runs nothing. Safe (extra unknowns or effects, never a false pure) but imprecise. Escape analysis would fix it: a closure that's only returned or stored, never called in the body, contributes nothing to the definer; its effects belong to whoever calls it. Not planned yet. Also S4 `create-rest-router` (a Ring handler factory). Frank's follow-up: the returned closure is as pure as what it captures: `(defn make [f] (fn [x] (f x)))` is pure, and the fn it returns has `f`'s effects. Escape analysis alone would lose that; the full model gives a var a second set, the latent effects of the function it returns (its own body's effects plus those of the captured parameters), so `((make println) 1)` gets `:io/console` at the call site.
 
