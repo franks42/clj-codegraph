@@ -255,6 +255,211 @@
      :files-changed (vec (sort files)) :outside-retry outside
      :test-output (last (str/split-lines (str (:out test-run) (:err test-run))))}))
 
+;;; ---------------------------------------------------------------- phase 2 ground truth
+
+(defn call-graph
+  "caller fqn → #{callee fqn} from clj-kondo var-usages, for usages that satisfy pred."
+  [repo pred]
+  (reduce (fn [m u] (if (and (:from-var u) (pred u))
+                      (update m (symbol (str (:from u)) (str (:from-var u))) (fnil conj #{}) (symbol (str (:to u)) (str (:name u))))
+                      m))
+          {} (:var-usages (analysis repo))))
+
+(defn reachable [g start]
+  (loop [seen #{} todo [start]]
+    (if-let [v (first todo)]
+      (if (seen v) (recur seen (rest todo)) (recur (conj seen v) (concat (rest todo) (g v))))
+      seen)))
+
+(defn gt-T1
+  "Functions reachable from eval-policy in stroopwafel's src, and the spine down to where facts
+  are matched (query-matches → eval-body → join → unify), plus eval-policy's other callee."
+  []
+  (let [g (call-graph "stroopwafel" #(and (str/starts-with? (str (:to %)) "stroopwafel")
+                                          (str/starts-with? (rel "stroopwafel" (:filename %)) "src/")))]
+    {:reachable (set (map str (reachable g 'stroopwafel.datalog/eval-policy)))
+     :spine (set (map #(str "stroopwafel.datalog/" %) ["match-evidence" "query-matches" "eval-body" "join" "unify"]))}))
+
+(defn gt-T5
+  "Protocol → #{file} of its implementations, for the protocols defined in signet.vault."
+  []
+  (let [a (analysis "signet")]
+    (reduce (fn [m p] (update m (str (:protocol-name p)) (fnil conj #{}) (rel "signet" (:filename p))))
+            {} (filter #(= 'signet.vault (:protocol-ns %)) (:protocol-impls a)))))
+
+(defn gt-T7
+  "Namespace dependency edges among signet.vault*, signet.impl* (src only)."
+  []
+  (let [a (analysis "signet")
+        in? #(re-find #"^signet\.(vault|impl)(\.|$)" (str %))]
+    (set (for [u (:namespace-usages a)
+               :when (and (in? (:from u)) (in? (:to u)) (str/starts-with? (rel "signet" (:filename u)) "src/"))]
+           (str (:from u) " -> " (:to u))))))
+
+(defn gt-T9
+  "file:line of System/getenv and System/getProperty(ies) reads in the server itself:
+  src, scripts and server.clj (the vendored modules/ are other projects)."
+  []
+  (set (for [u (:java-class-usages (analysis "bb-mcp-server"))
+             :let [r (rel "bb-mcp-server" (:filename u))]
+             :when (and (re-find #"System$" (str (:class u)))
+                        (#{"getenv" "getProperty" "getProperties"} (str (:method-name u)))
+                        (or (str/starts-with? r "src/") (str/starts-with? r "scripts/") (= r "server.clj")))]
+         (str r ":" (:row u)))))
+
+(defn gt-T10
+  "Namespaces with transitive callers of create-error-response (tests included), the fn's own
+  namespace left out."
+  []
+  (let [g (call-graph "bb-mcp-server" (constantly true))
+        rev (reduce (fn [m [f ts]] (reduce #(update %1 %2 (fnil conj #{}) f) m ts)) {} g)
+        target 'bb-mcp-server.protocol.message/create-error-response
+        tc (disj (reduce (fn [s v] (into s (reachable rev v))) #{} (rev target)) target)]
+    {:vars (set (map str tc))
+     :namespaces (disj (set (map namespace tc)) "bb-mcp-server.protocol.message")}))
+
+(defn gt-T13
+  "Public vars in bb-mcp-server.util(s).* (src): :unused if nothing outside its own definition
+  uses it, :either if only tests (and its own namespace) do, :used otherwise."
+  []
+  (let [a (analysis "bb-mcp-server")
+        defs (filter #(and (re-find #"^bb-mcp-server\.utils?\." (str (:ns %))) (not (:private %))
+                           (str/starts-with? (rel "bb-mcp-server" (:filename %)) "src/"))
+                     (:var-definitions a))
+        users (group-by #(symbol (str (:to %)) (str (:name %))) (:var-usages a))]
+    (into {} (for [d defs
+                   :let [fq (symbol (str (:ns d)) (str (:name d)))
+                         ;; its own arities calling each other aren't users
+                         us (remove #(and (= (:from %) (:ns d)) (= (:from-var %) (:name d))) (users fq))
+                         test? #(re-find #"(^|/)test/" (rel "bb-mcp-server" (:filename %)))
+                         outside (remove #(or (test? %) (= (:from %) (:ns d))) us)]]
+               [(str fq) (cond (empty? us) :unused (empty? outside) :either :else :used)]))))
+
+;;; ---------------------------------------------------------------- phase 2 checks
+
+(def fqns-schema {:type "object" :properties {:functions {:type "array" :items {:type "string"}}} :required ["functions"]})
+
+(defmethod check "T1" [_ answer]
+  (let [{:keys [reachable spine]} (gt-T1)
+        found (set (map #(str/replace % "`" "")
+                        (:functions (extract (str "List every stroopwafel function the answer names as part of the evaluation path, as "
+                                                  "fully qualified names (stroopwafel.datalog/name when the answer gives a bare name "
+                                                  "from that namespace). Leave out clojure.core and other library functions.")
+                                             answer fqns-schema))))
+        proj (set (filter #(str/starts-with? % "stroopwafel") found))
+        missing (vec (sort (set/difference spine proj)))
+        wrong (vec (sort (set/difference proj reachable)))]
+    {:success (and (empty? missing) (<= (count wrong) 1))
+     :spine-missing missing :wrong wrong :named (count proj) :reachable (count reachable)
+     :note "one-line descriptions not checked automatically"}))
+
+(defmethod check "T2" [{:keys [clone]} _]
+  (let [sh (fn [& args] (apply p/shell {:dir clone :out :string :err :string :continue true :in ""} args))
+        tests (sh "bb" "test:bb")
+        kondo (edn/read-string {:default tagged-literal}
+                               (:out (sh "clj-kondo" "--cache" "false" "--config" "{:output {:format :edn} :analysis true}"
+                                         "--lint" "src" "test")))
+        a (:analysis kondo)
+        dl 'stroopwafel.datalog
+        defined (set (map :name (filter #(= dl (:ns %)) (:var-definitions a))))
+        uses (frequencies (map :name (filter #(= dl (:to %)) (:var-usages a))))
+        changed (set (remove str/blank? (str/split-lines (:out (sh "git" "diff" "--name-only" "HEAD")))))]
+    {:success (boolean (and (zero? (:exit tests)) (defined 'unify-terms) (not (defined 'unify)) (zero? (uses 'unify 0))
+                            (defined 'unify*) (pos? (uses 'unify* 0)) (zero? (get-in kondo [:summary :error]))))
+     :tests-pass (zero? (:exit tests)) :unify-terms-defined (boolean (defined 'unify-terms))
+     :unify-left {:defined (boolean (defined 'unify)) :uses (uses 'unify 0)}
+     :unify*-kept {:defined (boolean (defined 'unify*)) :uses (uses 'unify* 0)}
+     :kondo-errors (get-in kondo [:summary :error]) :files-changed (vec (sort changed))
+     :test-output (last (str/split-lines (str (:out tests) (:err tests))))}))
+
+(defmethod check "T5" [_ answer]
+  (let [truth (gt-T5)
+        impls (:implementations
+               (extract (str "List every implementation of a signet.vault protocol the answer gives: the protocol name "
+                             "(Provider or Lending) and the file it is in, relative to the repo root (e.g. "
+                             "src/signet/vault.cljc). One entry per protocol and file.")
+                        answer {:type "object" :properties {:implementations {:type "array" :items {:type "object" :properties {:protocol {:type "string"} :file {:type "string"}} :required ["protocol" "file"]}}}
+                                :required ["implementations"]}))
+        found (set (for [{:keys [protocol file]} impls]
+                     (str (str/replace (str protocol) #"^.*/" "") " @ " (str/replace (str file) #"^\./|:\d+.*$" ""))))
+        truth-set (set (for [[p fs] truth f fs] (str p " @ " f)))]
+    (list-score truth-set found)))
+
+(defmethod check "T6" [_ answer]
+  (let [v (extract (str "The answer says whether signet.sign/verify-edn, directly or through what it calls, (a) performs "
+                        "I/O, (b) reads global state, (c) writes global state, (d) uses randomness. Give the answer's "
+                        "yes/no for each. Reading the clock is not randomness: if the answer only mentions the clock "
+                        "for (d), that is no.")
+                   answer {:type "object" :properties {:io {:type "string" :enum ["yes" "no" "unclear"]}
+                                                       :reads_state {:type "string" :enum ["yes" "no" "unclear"]}
+                                                       :writes_state {:type "string" :enum ["yes" "no" "unclear"]}
+                                                       :randomness {:type "string" :enum ["yes" "no" "unclear"]}}
+                           :required ["io" "reads_state" "writes_state" "randomness"]})
+        ;; label #{:state/read :nondet :eval :unknown/dispatch}: reads the key registry, the clock
+        ;; is not randomness, nothing written; requiring-resolve may load code from disk once, so
+        ;; I/O either way
+        expect {:reads_state "yes" :writes_state "no" :randomness "no"}
+        wrong (vec (for [[k e] expect :when (not= e (get v k))] [k {:truth e :answer (get v k)}]))]
+    {:success (empty? wrong) :answer v :wrong wrong}))
+
+(defmethod check "T7" [_ answer]
+  (let [truth (gt-T7)
+        r (extract (str "List the namespace dependencies (requires) the answer gives among signet.vault, signet.vault.file, "
+                        "signet.vault.sodium and the signet.impl* namespaces, as \"from -> to\" with full namespace names, "
+                        "only dependencies within that group. Then: does the answer say there is a cycle, and does it say "
+                        "an impl namespace depends on a higher-level (vault) namespace?")
+                   answer {:type "object" :properties {:edges {:type "array" :items {:type "string"}}
+                                                       :cycle {:type "boolean"} :impl_depends_up {:type "boolean"}}
+                           :required ["edges" "cycle" "impl_depends_up"]})
+        norm #(-> % (str/replace "`" "") (str/replace #"\s*(->|→)\s*" " -> ") str/trim)
+        s (list-score truth (set (map norm (:edges r))))]
+    (assoc s :success (and (:success s) (false? (:cycle r)) (false? (:impl_depends_up r)))
+           :cycle (:cycle r) :impl-depends-up (:impl_depends_up r))))
+
+(defmethod check "T9" [_ answer]
+  (let [truth (gt-T9)
+        sites (:sites (extract (str "List every place the answer gives where an environment variable or a Java system property "
+                                    "is read, as file path relative to the repo root and line number. Expand ranges and lists "
+                                    "of lines into separate entries.")
+                               answer {:type "object" :properties {:sites {:type "array" :items {:type "object" :properties {:file {:type "string"} :line {:type "integer"}} :required ["file" "line"]}}}
+                                       :required ["sites"]}))
+        norm (fn [{:keys [file line]}]
+               (let [f (str/replace (str file) #"^\./" "")
+                     full (first (filter #(str/ends-with? % (str "/" f ":" line)) truth))]
+                 (or full (str f ":" line))))
+        ;; only the server's own code is scored: sites in modules/ are neither found nor wrong
+        own? #(or (str/starts-with? % "src/") (str/starts-with? % "scripts/") (str/starts-with? % "server.clj"))
+        found (set (filter own? (map norm sites)))]
+    (assoc (list-score truth found {:recall-min 0.9}) :note "the dependent-function lists aren't checked automatically")))
+
+(defmethod check "T10" [_ answer]
+  (let [{:keys [namespaces vars]} (gt-T10)
+        r (extract (str "List every namespace the answer says is affected (handlers, transports, tests ...), as full "
+                        "namespace names (e.g. bb-mcp-server.protocol.router-test); map file paths to namespaces. Leave "
+                        "out bb-mcp-server.protocol.message itself.")
+                   answer {:type "object" :properties {:namespaces {:type "array" :items {:type "string"}}} :required ["namespaces"]})
+        found (disj (set (map #(str/replace % "`" "") (:namespaces r))) "bb-mcp-server.protocol.message")
+        hit (set/intersection namespaces found)
+        recall (/ (double (count hit)) (count namespaces))]
+    ;; namespaces the call graph doesn't show can still be affected through data flow (a transport
+    ;; serializing the returned map), so extra namespaces are reported, not counted against it
+    {:success (>= recall 0.85) :recall recall :truth (count namespaces) :truth-vars (count vars)
+     :missing (vec (sort (set/difference namespaces found))) :extra (vec (sort (set/difference found namespaces)))}))
+
+(defmethod check "T13" [_ answer]
+  (let [truth (gt-T13)
+        found (set (map #(str/replace % "`" "")
+                        (:functions (extract (str "List every var the answer says is unused (nothing uses it), as fully qualified "
+                                                  "names ns/name. Leave out vars it says are used.")
+                                             answer fqns-schema))))
+        bare #(str/replace % #"^.*/" "")
+        by-name (group-by bare (keys truth))
+        resolve (fn [f] (if (truth f) f (first (by-name (bare f)))))
+        found (set (keep resolve found))
+        must (set (keep (fn [[k v]] (when (= :unused v) k)) truth))
+        either (set (keep (fn [[k v]] (when (= :either v) k)) truth))]
+    (assoc (list-score must found {:optional either}) :either (vec (sort either)))))
+
 (defmethod check :default [s _] {:success nil :note (str "no checker for " (:task s))})
 
 (defn check-run [dir]

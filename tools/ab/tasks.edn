@@ -9,7 +9,7 @@
  :T4 {:repo "signet" :commit "ec08f9f"
       :prompt "`signet.sign/verify-edn` will get a new required options-map argument. List every call site that must change (file:line), including tests, and say which public functions' behavior or signature this ripples into."}
  :T5 {:repo "signet" :commit "ec08f9f"
-      :prompt "List every implementation of the protocols defined in `signet.key`: for each protocol method, which types or records implement it and where."}
+      :prompt "List every implementation of the protocols defined in `signet.vault`: for each protocol, which types, records or `reify` forms implement it, and where (file:line)."}
  :T6 {:repo "signet" :commit "ec08f9f"
       :prompt "Does `signet.sign/verify-edn` perform any I/O, read or write global state, or use randomness, directly or through what it calls? Answer yes or no for each, with the call chain that justifies each yes."}
  :T7 {:repo "signet" :commit "ec08f9f"

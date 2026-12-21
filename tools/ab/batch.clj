@@ -1,5 +1,5 @@
 ;; A/B batch driver (M6): runs task × arm × n with a few sessions at a time, then checks each.
-;;   bb tools/ab/batch.clj phase1 [--parallel 3] [--model claude-opus-5-5]
+;;   bb tools/ab/batch.clj phase1|phase2 [--parallel 3] [--model claude-opus-5-5]
 ;; Runs already recorded in ~/.clj-codegraph/ab/runs.edn (same task, arm, n) are skipped,
 ;; so an interrupted batch can be restarted. The order is shuffled with a fixed seed,
 ;; so arms are spread over time instead of running one after another.
@@ -13,7 +13,10 @@
 (def ab-dir (str home "/.clj-codegraph/ab"))
 
 (def phases
-  {"phase1" {:tasks ["T3" "T4" "T8" "T11" "T12"] :arms ["A" "A2" "B1" "B2" "B3" "B4"] :runs [1 2 3]}})
+  {"phase1" {:tasks ["T3" "T4" "T8" "T11" "T12"] :arms ["A" "A2" "B1" "B2" "B3" "B4"] :runs [1 2 3]}
+   ;; all 13 tasks; phase 1's runs of its five tasks count (same model, doors and setup) and are skipped
+   "phase2" {:tasks ["T1" "T2" "T3" "T4" "T5" "T6" "T7" "T8" "T9" "T10" "T11" "T12" "T13"]
+             :arms ["A" "A2" "B1" "B2" "B3"] :runs [1 2 3]}})
 
 (defn done []
   (let [f (fs/file ab-dir "runs.edn")]

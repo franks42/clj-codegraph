@@ -53,7 +53,7 @@
 | T2  | stroopwafel   | edit + impact     | Rename `stroopwafel.datalog/unify` everywhere                   |
 | T3  | signet        | callers           | Who calls `signet.key/kid` (outside tests)?                     |
 | T4  | signet        | impact            | Change the signature of `signet.sign/verify-edn`                |
-| T5  | signet        | protocols         | List implementations of the `signet.key` protocols              |
+| T5  | signet        | protocols         | List implementations of the `signet.vault` protocols            |
 | T6  | signet        | effects           | Does `signet.sign/verify-edn` do I/O or touch global state?     |
 | T7  | signet        | ns structure      | Namespace dependencies of `signet.vault*`; any layering issue?  |
 | T8  | bb-mcp-server | effects           | Which `port-registry` functions are safe to call in a REPL?     |
@@ -89,8 +89,8 @@
 
 ### T5. Protocol implementations (signet, protocols)
 
-- **Prompt:** "List every implementation of the protocols defined in `signet.key`: for each protocol method, which types or records implement it and where."
-- **Check:** equals clj-kondo `:protocol-impls` for the `signet.key` protocols (run directly, not through codegraph).
+- **Prompt:** ~~"List every implementation of the protocols defined in `signet.key`: for each protocol method, which types or records implement it and where."~~ "List every implementation of the protocols defined in `signet.vault`: for each protocol, which types, records or `reify` forms implement it, and where (file:line)." (2026-12-20: `signet.key` defines no protocols, only records; signet's protocols `Provider` and `Lending` are in `signet.vault`. Changed before any T5 run.)
+- **Check:** equals clj-kondo `:protocol-impls` for the `signet.vault` protocols (run directly, not through codegraph): `Provider` in `vault.cljc` (`lending-provider`'s `reify`) and two test doubles, `Lending` in `vault.cljc`.
 - **Why:** dispatch is hard to grep (`extend-protocol`, `extend-type`, `defrecord` bodies).
 
 ### T6. Is `verify-edn` side-effect free? (signet, effects)
