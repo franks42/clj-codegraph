@@ -22,7 +22,7 @@
   (let [f (fs/file ab-dir "runs.edn")]
     (if (fs/exists? f)
       (set (for [l (str/split-lines (slurp f)) :when (not (str/blank? l))
-                 :let [r (edn/read-string l)] :when (and (:turns r) (not= 0 (:n r)))]
+                 :let [r (edn/read-string l)] :when (and (:turns r) (not= 0 (:n r)) (not (:is-error r)))]
              [(:task r) (:arm r) (:n r)]))
       #{})))
 

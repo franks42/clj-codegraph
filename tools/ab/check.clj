@@ -273,12 +273,13 @@
 
 (defn gt-T1
   "Functions reachable from eval-policy in stroopwafel's src, and the spine down to where facts
-  are matched (query-matches → eval-body → join → unify), plus eval-policy's other callee."
+  are matched (query-matches → eval-body → join → unify)."
   []
   (let [g (call-graph "stroopwafel" #(and (str/starts-with? (str (:to %)) "stroopwafel")
                                           (str/starts-with? (rel "stroopwafel" (:filename %)) "src/")))]
     {:reachable (set (map str (reachable g 'stroopwafel.datalog/eval-policy)))
-     :spine (set (map #(str "stroopwafel.datalog/" %) ["match-evidence" "query-matches" "eval-body" "join" "unify"]))}))
+     ;; match-evidence is eval-policy's other callee, but only for explanations: not on the way to facts
+     :spine (set (map #(str "stroopwafel.datalog/" %) ["query-matches" "eval-body" "join" "unify"]))}))
 
 (defn gt-T5
   "Protocol → #{file} of its implementations, for the protocols defined in signet.vault."
@@ -347,10 +348,14 @@
                                                   "from that namespace). Leave out clojure.core and other library functions.")
                                              answer fqns-schema))))
         proj (set (filter #(str/starts-with? % "stroopwafel") found))
+        ;; real functions above or beside the path (decide, run-policies) are context, not errors:
+        ;; only functions that don't exist count against the answer
+        exists (set (for [d (:var-definitions (analysis "stroopwafel"))] (str (:ns d) "/" (:name d))))
         missing (vec (sort (set/difference spine proj)))
-        wrong (vec (sort (set/difference proj reachable)))]
+        wrong (vec (sort (remove exists proj)))]
     {:success (and (empty? missing) (<= (count wrong) 1))
      :spine-missing missing :wrong wrong :named (count proj) :reachable (count reachable)
+     :off-path (vec (sort (set/difference (set (filter exists proj)) reachable)))
      :note "one-line descriptions not checked automatically"}))
 
 (defmethod check "T2" [{:keys [clone]} _]
@@ -398,7 +403,10 @@
         ;; label #{:state/read :nondet :eval :unknown/dispatch}: reads the key registry, the clock
         ;; is not randomness, nothing written; requiring-resolve may load code from disk once, so
         ;; I/O either way
-        expect {:reads_state "yes" :writes_state "no" :randomness "no"}
+        ;; writes: the first secp256k1 envelope loads signet.impl.jvm-secp256k1 through requiring-resolve,
+        ;; and loading it runs Security/addProvider (JVM-wide), so "yes, once" is right and so is "no"
+        ;; for the everyday path
+        expect {:reads_state "yes" :randomness "no"}
         wrong (vec (for [[k e] expect :when (not= e (get v k))] [k {:truth e :answer (get v k)}]))]
     {:success (empty? wrong) :answer v :wrong wrong}))
 
@@ -411,9 +419,18 @@
                    answer {:type "object" :properties {:edges {:type "array" :items {:type "string"}}
                                                        :cycle {:type "boolean"} :impl_depends_up {:type "boolean"}}
                            :required ["edges" "cycle" "impl_depends_up"]})
-        norm #(-> % (str/replace "`" "") (str/replace #"\s*(->|→)\s*" " -> ") str/trim)
-        s (list-score truth (set (map norm (:edges r))))]
-    (assoc s :success (and (:success s) (false? (:cycle r)) (false? (:impl_depends_up r)))
+        ;; an edge string may carry notes ("(dynamic)") or alternatives ("a -> b or c"): take the
+        ;; namespaces in it, the first as from
+        edges (set (for [e (:edges r)
+                         :let [nss (re-seq #"signet(?:\.[a-z0-9-]+)*" (str/replace (str e) "`" ""))]
+                         :when (>= (count nss) 2)
+                         to (rest nss)]
+                     (str (first nss) " -> " to)))
+        ;; loaded at run time, not in the ns form: signet.impl requires its backend; signet.vault
+        ;; requiring-resolves signet.vault.sodium (which requires signet.vault: a runtime cycle)
+        runtime #{"signet.impl -> signet.impl.jvm" "signet.impl -> signet.impl.sodium" "signet.vault -> signet.vault.sodium"}
+        s (list-score truth edges {:optional runtime})]
+    (assoc s :success (and (:success s) (false? (:impl_depends_up r)))
            :cycle (:cycle r) :impl-depends-up (:impl_depends_up r))))
 
 (defmethod check "T9" [_ answer]
@@ -428,7 +445,8 @@
                      full (first (filter #(str/ends-with? % (str "/" f ":" line)) truth))]
                  (or full (str f ":" line))))
         ;; only the server's own code is scored: sites in modules/ are neither found nor wrong
-        own? #(or (str/starts-with? % "src/") (str/starts-with? % "scripts/") (str/starts-with? % "server.clj"))
+        own? #(and (or (str/starts-with? % "src/") (str/starts-with? % "scripts/") (str/starts-with? % "server.clj"))
+                   (re-find #"\.(clj[cs]?|bb|edn):\d+$" %))
         found (set (filter own? (map norm sites)))]
     (assoc (list-score truth found {:recall-min 0.9}) :note "the dependent-function lists aren't checked automatically")))
 
@@ -439,6 +457,8 @@
                         "out bb-mcp-server.protocol.message itself.")
                    answer {:type "object" :properties {:namespaces {:type "array" :items {:type "string"}}} :required ["namespaces"]})
         found (disj (set (map #(str/replace % "`" "") (:namespaces r))) "bb-mcp-server.protocol.message")
+        ;; test-harness only registers handle-tools-call as a handler and never touches the map
+        namespaces (disj namespaces "bb-mcp-server.test-harness")
         hit (set/intersection namespaces found)
         recall (/ (double (count hit)) (count namespaces))]
     ;; namespaces the call graph doesn't show can still be affected through data flow (a transport
@@ -470,7 +490,7 @@
         ;; times and the majority verdict wins (T12 runs the repo's tests: once is enough)
         r (if (= "T12" (:task summary))
             (once)
-            (let [rs (repeatedly 3 once)
+            (let [rs (mapv deref (doall (repeatedly 3 #(future (once))))) ; three reads at the same time
                   verdict (->> rs (map :success) frequencies (sort-by (comp - val)) ffirst)]
               (assoc (first (filter #(= verdict (:success %)) rs))
                      :votes (mapv :success rs))))
