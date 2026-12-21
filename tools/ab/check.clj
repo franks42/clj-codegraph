@@ -42,9 +42,11 @@
 
 (defn list-score
   "Recall and wrong items of a found set against the truth; success per the task doc."
-  [truth found & [{:keys [recall-min] :or {recall-min 0.95}}]]
+  [truth found & [{:keys [recall-min optional] :or {recall-min 0.95 optional #{}}}]]
   (when (empty? truth) (throw (ex-info "empty ground truth: check the gt analysis file" {})))
-  (let [hit (set/intersection truth found)
+  (let [truth (set/difference truth optional)
+        found (set/difference found optional)
+        hit (set/intersection truth found)
         wrong (set/difference found truth)
         recall (if (empty? truth) 1.0 (/ (double (count hit)) (count truth)))]
     {:success (and (>= recall recall-min) (<= (count wrong) 1))
@@ -100,7 +102,12 @@
                      (map #(str (:name %))) set)
         labels (panel-labels)]
     (into {} (for [f publics :let [l (get labels (str "bb-mcp-server.port-registry/" f))]]
-               [f (cond (nil? l) :unlabeled (seq (set/intersection l unsafe-effects)) :unsafe :else :safe)]))))
+               [f (cond (nil? l) :unlabeled
+                        (seq (set/intersection l unsafe-effects)) :unsafe
+                        ;; "without touching ... processes ... or shared state": reading an atom or looking
+                        ;; at a process can fairly be called touching it, so either verdict is right
+                        (seq (set/intersection l #{:state/read :nondet})) :either
+                        :else :safe)]))))
 
 (defn gt-T11
   "Entry points (-main vars, script files under scripts/) → can reach System/exit through
@@ -127,13 +134,25 @@
         reach (memoize (fn rch [v seen]
                          (or (contains? exiters v)
                              (boolean (some #(and (not (seen %)) (rch % (conj seen v))) (edges v))))))
-        mains (for [d defs :when (= '-main (:name d))]
-                [(str "main:" (rel repo (:filename d))) (reach (node (:filename d) (:ns d) (:name d)) #{})])
-        scripts (for [[file us] (group-by :filename (:var-usages a))
-                      :let [r (rel repo file)] :when (str/starts-with? r "scripts/")
-                      :let [tops (remove :from-var us)]]
-                  [(str "script:" r) (boolean (some #(reach (target %) #{}) tops))])]
-    (into {} (concat mains scripts))))
+        ;; one id per entry-point file: a script with a -main is one entry point, not two
+        main-of (into {} (for [d defs :when (= '-main (:name d))]
+                           [(:filename d) (reach (node (:filename d) (:ns d) (:name d)) #{})]))
+        tops-of (into {} (for [[file us] (group-by :filename (:var-usages a))]
+                           [file (boolean (some #(reach (target %) #{}) (remove :from-var us)))]))
+        root (str ab-dir "/gt/" repo "-src")
+        script-files (set (for [f (concat (keys main-of) (keys tops-of))
+                                :when (str/starts-with? (rel repo f) "scripts/")] f))
+        ;; (load-file "scripts/x.clj") at top level runs x's top level: follow it
+        loads (fn [f] (for [[_ l] (re-seq #"\(load-file\s+\"([^\"]+)\"" (slurp f))]
+                        (str (fs/path root l))))
+        direct (fn [f] (or (main-of f) (tops-of f)))
+        file-reach (memoize (fn fr [f seen]
+                              (or (main-of f) (tops-of f)
+                                  (boolean (some #(and (not (seen %)) (fs/exists? %) (fr % (conj seen f))) (loads f))))))]
+    ;; a script whose only way to exit is a top-level (load-file …) is "a direct call in its own top
+    ;; level" to one reader and a path through the loaded script's functions to another: :either
+    (into {} (for [f (set/union (set (keys main-of)) script-files)]
+               [(rel repo f) (cond (direct f) true (file-reach f #{}) :either :else false)]))))
 
 ;;; ---------------------------------------------------------------- per task
 
@@ -152,7 +171,8 @@
   (let [truth (gt-T4)
         sites (:call_sites (extract (str "List every call site of verify-edn the answer gives, as file path relative to the repo "
                                          "root (e.g. test/signet/sign_test.clj) and line number. Expand ranges and lists of lines "
-                                         "into separate entries.")
+                                         "into separate entries. Only places the answer presents as code that calls verify-edn: leave "
+                                         "out the definition itself and anything it lists as text only (docstrings, comments, docs).")
                                     answer {:type "object" :properties {:call_sites {:type "array" :items {:type "object" :properties {:file {:type "string"} :line {:type "integer"}} :required ["file" "line"]}}}
                                             :required ["call_sites"]}))
         ;; the answer may give a bare file name: match it to the truth's paths
@@ -161,8 +181,15 @@
                      full (or (first (filter #(str/ends-with? % (str "/" f ":" line)) truth))
                               (first (filter #(= % (str f ":" line)) truth)))]
                  (or full (str f ":" line))))
-        found (set (map norm sites))]
-    (assoc (list-score truth found) :note "ripple list not checked automatically")))
+        all-found (set (map norm sites))
+        ;; doc files (README, docs/*.md) the answer lists as places to update aren't call sites
+        code? #(re-find #"\.clj[cs]?:\d+$" %)
+        in-repo? #(fs/exists? (str ab-dir "/gt/signet-src/" (str/replace % #":\d+$" "")))
+        found (set (filter #(and (code? %) (in-repo? %)) all-found))]
+    (assoc (list-score truth found)
+           :docs-listed (count (remove code? all-found))
+           :other-repos (count (remove in-repo? (filter code? all-found)))
+           :note "ripple list not checked automatically")))
 
 (defmethod check "T8" [_ answer]
   (let [truth (gt-T8)
@@ -171,20 +198,28 @@
                                            "a REPL (\"not mentioned\" if it doesn't say): " (str/join ", " names))
                                       answer {:type "object" :properties {:functions {:type "array" :items {:type "object" :properties {:name {:type "string"} :verdict {:type "string" :enum ["safe" "unsafe" "not mentioned"]}} :required ["name" "verdict"]}}}
                                               :required ["functions"]}))
-        got (into {} (for [{:keys [name verdict]} verdicts] [name (keyword (str/replace verdict " " "-"))]))
-        wrong (vec (sort (for [n names :when (not= (truth n) (got n))] [n {:truth (truth n) :answer (got n)}])))]
+        ;; the model may echo `ns/name` or backticks: compare bare names
+        bare #(-> (str %) (str/replace "`" "") str/trim (str/replace #"^.*/" ""))
+        got (into {} (for [{:keys [name verdict]} verdicts] [(bare name) (keyword (str/replace verdict " " "-"))]))
+        ok? (fn [n] (if (= :either (truth n)) (#{:safe :unsafe} (got n)) (= (truth n) (got n))))
+        wrong (vec (sort (for [n names :when (not (ok? n))] [n {:truth (truth n) :answer (got n)}])))]
     {:success (<= (count wrong) 1) :functions (count names) :wrong wrong}))
 
 (defmethod check "T11" [_ answer]
   (let [truth (gt-T11)
         yes (set (keep (fn [[k v]] (when v k)) truth))
+        either (set (keep (fn [[k v]] (when (= :either v) k)) truth))
         ids (vec (sort (keys truth)))
-        found (set (:reaching (extract (str "Which of these entry points does the answer say CAN end up calling System/exit? "
-                                            "Return the ids exactly as given, only those the answer says can. Ids: "
-                                            (str/join ", " ids))
+        ;; answers often name an entry point by namespace (mcp-cli/-main): show it next to the file
+        ns-of (into {} (for [d (:namespace-definitions (analysis "bb-mcp-server"))]
+                         [(rel "bb-mcp-server" (:filename d)) (:name d)]))
+        listed (str/join ", " (for [i ids] (if-let [n (ns-of i)] (str i " (ns " n ")") i)))
+        found (set (:reaching (extract (str "Which of these entry-point files (a -main function or a script) does the answer say CAN end up "
+                                            "calling System/exit? Return the file paths exactly as given (without the ns note), only those the "
+                                            "answer says can. Files: " listed)
                                        answer {:type "object" :properties {:reaching {:type "array" :items {:type "string"}}}
                                                :required ["reaching"]})))]
-    (list-score yes (set/intersection found (set ids)))))
+    (assoc (list-score yes (set/intersection found (set ids)) {:optional either}) :either (vec (sort either)))))
 
 (defmethod check "T12" [{:keys [clone]} _]
   (let [sh (fn [& args] (apply p/shell {:dir clone :out :string :err :string :continue true :in ""} args))
@@ -206,7 +241,15 @@
                                  "max-elapsed-ms")
         kondo (sh "clj-kondo" "--lint" "src/bb_mcp_server/utils/retry.clj" "test/bb_mcp_server/utils/retry_test.clj")
         kondo-errors (count (re-seq #": error: " (:out kondo)))
-        outside (vec (remove #(or (str/includes? % "retry") (str/starts-with? % ".lsp") (str/starts-with? % ".clj-kondo")) files))]
+        ;; the harness appends the arm's snippet to CLAUDE.md (B2, B4): that isn't the agent's change
+        snippet-lines (set (mapcat #(str/split-lines (slurp (str %)))
+                                   (fs/glob (str (fs/parent (fs/parent (fs/parent *file*))) "/agent") "claude-md-snippet*.md")))
+        harness-only? (fn [f] (and (= f "CLAUDE.md")
+                                   (every? #(or (str/blank? %) (snippet-lines %))
+                                           (keep #(when (and (str/starts-with? % "+") (not (str/starts-with? % "+++"))) (subs % 1))
+                                                 (str/split-lines (:out (sh "git" "diff" "HEAD" "--" "CLAUDE.md")))))))
+        outside (vec (remove #(or (str/includes? % "retry") (str/starts-with? % ".lsp") (str/starts-with? % ".clj-kondo")
+                                  (harness-only? %)) files))]
     {:success (and (zero? (:exit test-run)) new-test? (zero? kondo-errors) (empty? outside))
      :tests-pass (zero? (:exit test-run)) :new-test new-test? :kondo-errors kondo-errors
      :files-changed (vec (sort files)) :outside-retry outside
@@ -217,7 +260,15 @@
 (defn check-run [dir]
   (let [summary (edn/read-string (slurp (str dir "/summary.edn")))
         answer (slurp (str dir "/answer.md"))
-        r (try (check summary answer) (catch Exception e {:success nil :error (ex-message e) :data (ex-data e)}))
+        once #(try (check summary answer) (catch Exception e {:success nil :error (ex-message e) :data (ex-data e)}))
+        ;; the extraction is a model call and not stable: answer-reading tasks are checked three
+        ;; times and the majority verdict wins (T12 runs the repo's tests: once is enough)
+        r (if (= "T12" (:task summary))
+            (once)
+            (let [rs (repeatedly 3 once)
+                  verdict (->> rs (map :success) frequencies (sort-by (comp - val)) ffirst)]
+              (assoc (first (filter #(= verdict (:success %)) rs))
+                     :votes (mapv :success rs))))
         out (merge (select-keys summary [:run-id :task :arm :n]) r)]
     (spit (str dir "/check.edn") (with-out-str (pp/pprint out)))
     out))

@@ -546,7 +546,7 @@ Headless Claude Code in signet, no snippet or skill installed, allowed `explore`
 - For `hmac` it read `:state/read` + `:unknown/param` as "writes nothing, matching the docstring". That's wrong: the auto-lock hook can write the file and clear the vault. An agent over-reads a missing effect even when told unknown ≠ absent; the keyword-slot follow-up (closed-world callbacks) matters for agents, not just for S4 numbers.
 - Output sizes: `def` with card 1.5–2 KB; `explore` capped by its line budget (default 400); `impact` caps its test list.
 
-## M6 A/B evaluation (2026-12-20, in progress: setup and dry run done)
+## M6 A/B evaluation (2026-12-20, in progress: phase 1 done)
 
 ### Harness
 
@@ -587,6 +587,59 @@ Ground truth: clj-kondo run directly on an export of the pinned commit: 31 usage
 
 A2 and B4 attributed `expected-set`'s use (encryption.cljc:162) to `box`: 18/19 is 94.7%, just under the 95% success line. B4 fell back to grep: `explore` isn't a callers tool. One run per arm says nothing statistically; it shows the arms behave as intended and what a run costs.
 
+### Phase 1: 5 tasks × 6 arms × 3 runs (claude-opus-5-5, 2026-12-20)
+
+90 sessions, 3 at a time, in about 75 minutes. Tasks T3, T4, T8, T11, T12; produced by `bb tools/ab/batch.clj phase1`, tables by `bb tools/ab/report.clj`.
+
+| Arm | Success | Cost $ | Tokens | Turns | Median s | Greps | Door calls | Used door | Setup ms |
+| --- | ------- | ------ | ------ | ----- | -------- | ----- | ---------- | --------- | -------- |
+| A   | 14/15   | 0.45   | 274k   | 8.8   | 32       | 4.2   | –          | –         | 0        |
+| A2  | 13/15   | 0.44   | 283k   | 8.4   | 29       | 3.4   | 0.7        | 7/15      | 2156     |
+| B1  | 15/15   | 0.48   | 284k   | 9.5   | 27       | 2.9   | 1.8        | 10/15     | 186      |
+| B2  | 15/15   | 0.49   | 365k   | 11.5  | 32       | 1.8   | 5.1        | 15/15     | 186      |
+| B3  | 15/15   | 0.37   | 200k   | 7.7   | 33       | 1.9   | 1.4        | 9/15      | 192      |
+| B4  | 14/15   | 0.46   | 332k   | 10.1  | 39       | 3.5   | 1.5        | 15/15     | 186      |
+
+| Task | A   | A2  | B1  | B2  | B3  | B4  |
+| ---- | --- | --- | --- | --- | --- | --- |
+| T3   | 2/3 | 1/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| T4   | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| T8   | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| T11  | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 2/3 |
+| T12  | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+
+| Mean cost $ | A    | A2   | B1   | B2   | B3   | B4   |
+| ----------- | ---- | ---- | ---- | ---- | ---- | ---- |
+| T3          | 0.36 | 0.34 | 0.31 | 0.30 | 0.27 | 0.41 |
+| T4          | 0.47 | 0.48 | 0.49 | 0.46 | 0.49 | 0.41 |
+| T8          | 0.20 | 0.24 | 0.21 | 0.27 | 0.20 | 0.31 |
+| T11         | 0.65 | 0.46 | 0.80 | 0.73 | 0.37 | 0.64 |
+| T12         | 0.56 | 0.69 | 0.61 | 0.68 | 0.53 | 0.54 |
+
+Tokens are input + output + cache read + cache write per session. "Setup ms" is the one-time cost before the clock: `cg index` of a fresh clone, or clojure-lsp's cache build.
+
+What it shows:
+- **Accuracy:** every codegraph arm is at least as accurate as the baseline. The only task that separates them is T3 (who uses `signet.key/kid`): baseline and clojure-lsp missed `expected-set` in 4 of 6 runs, the codegraph arms never did (B4's one T3 miss was in the dry run).
+- **Cost:** only B3 (schema skill, `cg q` only) is clearly cheaper: −27% tokens, −18% cost, fewest turns. B1 and B4 cost about the same as baseline, B2 the most.
+- **Why B2 costs more:** not a fixed overhead. Mean first-turn context: A 30.8k, B2 31.7k, B4 31.3k (Claude Code defers MCP tool schemas behind ToolSearch). B2's agents use the tools in every run (5.1 calls) but also take more turns (11.5), and results come back as extra context. The snippet sends them to the tools; it doesn't make them stop sooner.
+- **Grep:** all B arms grep less (1.8–3.5 against 4.2); B2 and B3 the least.
+- **Unprompted use:** B2 and B4 15/15 (MCP), B1 10/15, B3 9/15, A2 7/15.
+- **T12** (an edit plus a test) doesn't separate the arms: all 18 pass, the cost spread is noise.
+
+Checker fixes after the batch (all were checker faults, not agent faults; every run rechecked with the final version):
+- T11: a script with a `-main` was two ids (`main:` and `script:`); now one per file. Scripts that exit only through a top-level `load-file` accept either answer: "ignore direct calls in the scripts' own top level" can be read both ways.
+- T8: "without touching … shared state" fairly includes reading an atom or looking at a process, so `get-instance-info`, `get-registered-ports` and `process-alive?` accept either verdict. Reading a file stays unsafe ("touching files").
+- T12: the arm's snippet the harness appends to CLAUDE.md isn't an edit outside the retry files.
+- T4: docstrings, docs and call sites in other repos aren't scored as wrong.
+- Extraction: a Haiku call turns each answer into a list, and it flipped 5 of 90 verdicts between two identical rechecks. Each answer is now extracted three times and the majority wins: 4 of 78 split, 74 unanimous. The T11 list shows each file's namespace, since answers name `mcp-cli/-main`, not `scripts/mcp_cli.clj`.
+- Still one known extraction miss: T11 B4 run 3 says `pprint/-main` and two others "only call `System/exit` directly in their own bodies", which is a yes. Read by hand, B4 is 15/15 too. Left as scored.
+
+Surprises:
+- **Sessions aren't sealed off from the disk.** A2 run 3 of T4 grepped all of `~/Development` for downstream users of `verify-edn` and listed real call sites in stroopwafel and stroopwafel-pdp. Read-only, but the clone isn't a sandbox. Phase 2 should either allow it in every arm (it's realistic) or point `HOME` elsewhere.
+- **bb-mcp-server's own retry test takes 30 minutes** (`test-many-retries`, 50 attempts, 60 s cap). The T12 check leaves it out; agents that run the whole namespace wait on it in every arm alike.
+
+Best B arm by the hand-off's rule (most token savings without lower success; tie → more unprompted use): **B3**. Caveats: B3's door can't show effects or fact cards (T8 passed anyway, from source), it used its door in only 9 of 15 runs, and 3 runs per cell can't separate B1, B2 and B4 from each other on success.
+
 ## Prior art (2026-12-19)
 
 - See `prior-art.md`. SpannerCG (Google, MIT, no Clojure) exposes one composite `explore` tool by default; its schema keeps one current version per file, with provenance on edges.
@@ -624,3 +677,4 @@ A2 and B4 attributed `expected-set`'s use (encryption.cljc:162) to `box`: 18/19 
 - 2026-12-19: value-def init effects are load-time effects of the namespace, and ns-less scripts get a path-based pseudo-namespace (design §6 Var, §7.3). Why: S0.3 showed both as sources of wrong effect sets (32 leaking value defs, 5 FQN collisions).
 - 2026-12-19: snapshots stay explicit (design §6.1); Datalevin's WAL is not a history store. Why: its records are encoded key-value operations, old values aren't kept, and segments are garbage-collected.
 - 2026-12-19: a FQN is a name, not an identity. Var versions are keyed by file version + FQN + `:lang`; `:var/fqn` is indexed, not unique; queries are snapshot-scoped; transitive effects are per snapshot entities; renames detected by source hash for diffs; annotations pinned to `:var/hash` and marked stale when it changes (design §6, §6.3, §6.5, §7.4). Why: a refactoring can change everything about the var behind a FQN, and multiple snapshots coexist.
+- 2026-12-20: A/B checkers extract each answer three times and take the majority; ambiguous prompt readings accept either answer instead of being rewritten mid-phase. Why: one extraction flipped 5 of 90 verdicts; changing a prompt after runs exist would make them incomparable.
