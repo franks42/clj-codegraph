@@ -304,6 +304,15 @@
       (and (seq unk) (empty? known)) (conj :unknown)
       (seq known) (conj :impure))))
 
+(defn purity
+  "One label for a var, for a listing or a fact card: :pure, :pure-modulo-logging,
+  :read-only, :unknown or :impure. Not the first of `views`: :deterministic says
+  nothing about side effects (a function that only writes state is deterministic),
+  so as a one-word label it would pass for harmless."
+  [effs]
+  (let [vs (set (views effs))]
+    (some #(when (vs %) %) [:pure :pure-modulo-logging :read-only :unknown :impure])))
+
 (defn node-label
   "fqn for a var or load node; fqn:arity for an arity node, readable as one EDN
   symbol: signet.vault/lookup:2, and name:& for the variadic arity."

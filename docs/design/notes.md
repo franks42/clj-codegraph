@@ -715,13 +715,21 @@ Findings about codegraph from the answers:
 - **Speed:** median 0.2 s per page over 847 pages in the four local projects, requested four at a time. The slowest took 3.2 s.
 - **Safety:** GET only, other `Host` names refused, everything escaped, a strict content security policy, and only listed projects can be opened. The page does write to the graph database, by submitting index jobs; never to source files.
 - **Gaps:** namespaces loaded only at run time (`requiring-resolve`) look unused in the map, for example `signet.impl.jvm`; protocol implementations aren't listed on the protocol method's page, defmethods are.
-- **Found on the way:** the `ns` operation's `:purity` calls a function that only changes state `:deterministic` (`signet.key/clear-key-store!`), because it shows the first matching view. That misleads agents too. The page works from the effect set instead. Not fixed in `ns` yet.
+- **Found on the way:** the `ns` operation's `:purity` calls a function that only changes state `:deterministic` (`signet.key/clear-key-store!`), because it shows the first matching view. That misleads agents too. The page works from the effect set instead. _Fixed the same day:_ `ns` and fact cards now use `effects/purity` (`:pure`, `:pure-modulo-logging`, `:read-only`, `:unknown`, `:impure`), so `clear-key-store!` is `:impure`.
 - **Follow-ups:** the terminal version; a trial walkthrough.
 
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
     - _Answer (Frank, 2026-12-21):_ "Keep going - one use case is for humans to be able to browse the code thru namespaces and dependencies, and get helpful walkthroughs of code." See Decisions.
+
+- **Explanations for people: a story one level above the code (raised 2026-12-21, Frank).** Frank's ask, after trying the page: without reading the code, get a summary of each namespace, function or macro that says how it fits the bigger picture and what it contributes. Not only who depends on it, but _how_: how this function is used to build the ones that call it. Tell it as a story: who the players are, what each is responsible for, what it is for.
+    - **Levels:** let the reader choose 101, 201 or 301. Proposal: 101 is the role in plain words, no code; 201 is how it works, the common path, and how callers use it, with a short example; 301 adds the branches, edge cases, side effects and the assumptions it relies on, with code.
+    - **Thread of work:** how execution flows from an entry point. Usually there is a common path; some conditions send it down another branch. Show the common path first, and each branch as "usually X; when this condition holds, Y". Branch conditions come from the source (`cond`, `case`, `if`, multimethod dispatch values); see the selection criteria question below.
+    - **Ingredients the graph already has:** callers and callees, namespace layers, effects with reasons, tests, docstrings. A model writes the prose from these plus the source, bottom-up as in O14 (design §11): callees before callers, so each explanation builds on the ones below it.
+    - **Trust:** an explanation is pinned to the code it describes (`:var/hash`), says which model wrote it and when, cites lines, and shows as out of date when the code changes.
+    - **First step (proposal):** a trial on one namespace (`signet.vault`): its story, and a few of its functions at all three levels, shown in the page. Frank judges whether it helps before anything is generated automatically.
+    - **To settle:** which model writes them (local or Claude), and whether agents get them too.
 
 - **What does the first version for human readers look like? (raised 2026-12-21, after Frank's go)** Proposal, not started:
     - **Browse:** a read-only local web page: namespaces and their dependencies, then a namespace's vars, then one var with source, callers, callees and effects, all linked. Served by a Babashka client on 127.0.0.1 that queries the daemon, so the daemon stays on its Unix socket. This lifts the "no UI work" rule (design §3, `HANDOFF.md`) for this page only.

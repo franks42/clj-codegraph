@@ -1,5 +1,6 @@
 (ns clj-codegraph.effects-test
-  (:require [clj-codegraph.index :as index]
+  (:require [clj-codegraph.effects :as fx]
+            [clj-codegraph.index :as index]
             [clj-codegraph.query :as q]
             [clj-codegraph.store :as store]
             [clj-codegraph.test-util :as tu]
@@ -131,6 +132,12 @@
         (is (= #{:unknown/dispatch} (effs ctx "fx.facade/passes-facade")) "passed to a known HOF"))
       (testing "calling literal data is a lookup"
         (is (= #{} (effs ctx "fx.facade/via-table")))))))
+
+(deftest purity-label
+  (testing "a function that only changes state isn't labelled deterministic (it was, in ns and cards)"
+    (is (= :impure (fx/purity [:state/write]))))
+  (is (= [:pure :pure-modulo-logging :read-only :unknown :impure :impure]
+         (map fx/purity [[] [:io/log] [:state/read] [:unknown/java] [:io/fs :unknown/java] [:nondet :state/write]]))))
 
 (deftest fact-cards
   (with-snapshot

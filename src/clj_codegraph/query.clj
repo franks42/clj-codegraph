@@ -275,7 +275,7 @@
   [ctx fqn]
   (let [{:keys [result]} (snapshot-effects ctx)
         r (or (get result [:var fqn :clj]) (get result [:var fqn :cljs]))]
-    (when r (first (fx/views (keys (:effects r)))))))
+    (when r (fx/purity (keys (:effects r))))))
 
 (defn ns* [{:keys [db path-of] :as ctx} {:keys [name] :as opts}]
   (let [ns (symbol name)
@@ -485,7 +485,7 @@
              :callees {:project (vec (take 12 project)) :more (max 0 (- (count project) 12))
                        :external (count (remove :in-snapshot (:items ce)))}
              :tests (:tests imp)}
-      clj (assoc :effects (:effects clj) :purity (first (:views clj))
+      clj (assoc :effects (:effects clj) :purity (fx/purity (:effects clj))
                  :why (into (sorted-map) (for [[e ch] (:why clj)] [e (short-why ch)])))
       (and clj (not same?)) (assoc :effects-by-lang (into {} (for [e fx] [(:lang e) (:effects e)]))))))
 
