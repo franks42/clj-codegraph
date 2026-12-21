@@ -30,7 +30,7 @@ Clojure has an unusually good foundation for building this ourselves:
 ## 3. Non-goals (for stage 1)
 
 - No editing of code through the tool. Files and git stay the single source of truth for code. Agents can write graph-only data (effect overrides, notes, labels, checkpoints, index jobs) concurrently through the daemon (§6.3).
-- No UI work beyond what's needed for debugging. The earlier Mermaid viewer stays in `code-expert` (v1).
+- No UI work beyond what's needed for debugging. The earlier Mermaid viewer stays in `code-expert` (v1). _Exception (Frank, 2026-12-21): a read-only local browsing page for people; see `notes.md`._
 - No runtime tracing, REPL-state capture or "staleness of the live image" tracking. That was clj-surveyor's scope; see §4.
 - No macroexpansion engine. Macros are handled through clj-kondo configuration (`:lint-as`, hooks) and declared effect annotations.
 - No cloud deployment. In stage 1 the daemon serves local clients only: it binds to a Unix domain socket or 127.0.0.1, and the MCP adapter uses stdio. The daemon is built as a long-running multi-client service so that network access (opt-in, authenticated) can be added later without a redesign (§6.2).
