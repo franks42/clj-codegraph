@@ -753,14 +753,29 @@ Findings about codegraph from the answers:
 - 2026-12-19: a FQN is a name, not an identity. Var versions are keyed by file version + FQN + `:lang`; `:var/fqn` is indexed, not unique; queries are snapshot-scoped; transitive effects are per snapshot entities; renames detected by source hash for diffs; annotations pinned to `:var/hash` and marked stale when it changes (design §6, §6.3, §6.5, §7.4). Why: a refactoring can change everything about the var behind a FQN, and multiple snapshots coexist.
 - 2026-12-20: A/B checkers extract each answer three times and take the majority; ambiguous prompt readings accept either answer instead of being rewritten mid-phase. Why: one extraction flipped 5 of 90 verdicts; changing a prompt after runs exist would make them incomparable.
 
-## Harder tasks: first pass, unfinished (2026-12-21)
+## Harder tasks: results (2026-12-21)
 
-72 sessions started (`tools/ab/batch.clj hard`, log in `~/.clj-codegraph/ab/hard.log`). The usage limit hit near the end. **No verdict yet: H1, H2 and H8 aren't scored reliably.** `bb tools/ab/report_hard.clj` prints the tables.
+72 sessions, $60: eight tasks (`harder-tasks.md`) × grep (`PA`), `cg` (`PB1`), `cg q` (`PB3`) × 3, all with a pruned start and sandboxed. Tables: `bb tools/ab/report_hard.clj`.
 
-- 6 sessions were cut off and must be rerun: H1 PB1 1, H2 PB1 2 and 3, H3 PB3 3, H6 PB1 1, H7 PA 3. Rerunning the batch picks up only these.
-- 3 sessions finished but their check failed at the limit: H1 PA 1, H3 PB1 3, H8 PB3 3. Rerun `check.clj` on them.
-- H8: 6 of the 8 checked runs fail with every call `nil`, and the three reads of one answer disagree. That looks like the checker not matching call names, not wrong answers; not looked into yet.
-- H1: every checked run in every arm lists the same extra functions reached through protocols and registries (`ai-orchestrator.core/ask`, `code-browser.core/init!`, …): the key's known gap. They need checking by hand and, if right, adding for all arms. PB3 runs 2 and 3 also list many more (`-main`, module loading).
-- H2: grep misses `calculate.analytics/log-calculation` and `calculate.core/calculate-handler` in all 3 runs; no checked `cg` or `q` run misses anything. Two `q` runs list extra `code-browser` functions, to be checked by hand.
-- H3 to H7: every session that finished and was checked passes, in every arm, so these don't separate the arms.
-- No transcript mentions the keys, the task doc or the hidden test.
+| Arm | Success | Missed items | Tokens vs grep | Cost vs grep | Cost, tasks resampled | Time vs grep |
+| --- | ------- | ------------ | -------------- | ------------ | --------------------- | ------------ |
+| PA  | 24/24   | 1            | 1.00           | 1.00         | -                     | 1.00         |
+| PB1 | 24/24   | 1            | 0.96           | 0.90         | 0.80–1.02             | 0.94         |
+| PB3 | 24/24   | 0            | 0.98           | 0.89         | 0.80–0.99             | 1.13         |
+
+**Verdict: no quality gain.** Grep missed 1 item in 18 list answers, so "at most half as many missed" has nothing to measure. `cg` fails it (1 against 1); `q` passes it only on paper (0 against 1). Tokens and H6/H7 success are within the mark for both. Token savings of 2–4% are also below the design's 10% kill line.
+
+- **Why grep kept up:** in all 6 grep runs of H1 and H2 the agent wrote its own call graph from clj-kondo's analysis, then read the source for multimethods and protocols. What codegraph offers is a graph the agent can rebuild when it needs one.
+- **Where codegraph is cheaper:** on those two tasks, cost was 20–33% lower and tokens 20–45% lower. A lead only: picked after the fact, two tasks, one repo.
+- **Limits:** three small repos, one strong model, clj-kondo installed and on the PATH. A weaker model, no clj-kondo, or a repo too big to analyse on the spot wasn't tested.
+- **codegraph gaps seen:** `cg diff --effects` misses H3's `read-message!`, because `SecureRandom` is `:unknown/java`; Java constructors aren't indexed (two `q` runs noted it or worked around it).
+
+Corrections made after reading answers, for all arms:
+
+- H1's key grew from 35 to 46: 11 functions that connect through a multimethod or protocol, confirmed in the source. Only an answer's main list counts; functions it sets apart as conditional (subprocess, DNS, whichever tool is registered) are left out.
+- H2: `log-calculation` and `calculate-handler` became optional, because an end-to-end test reaches them over HTTP. Grep had set them aside for that reason, so the first pass's "grep misses two" was my key's mistake. Eight functions that write database files through Datalevin became optional too.
+- H8: the checker matched calls by their code instead of file and line. No answer was wrong.
+
+These corrections decide the outcome: under the first keys and checkers most H1, H2 and H8 runs failed, in every arm.
+
+Run notes: 6 sessions cut off by the usage limit were rerun (originals in `runs-cutoff/`). No transcript mentions the keys or this repo's docs. Sessions shared `/tmp` and reused some file names; each wrote its files before reading them.

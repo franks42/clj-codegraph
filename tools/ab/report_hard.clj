@@ -34,3 +34,13 @@
          [a (format "%d/%d" (count (filter (comp true? :success :check) rs)) (count rs))
           (str (reduce + (map (comp count :missing :check) ls))) (str (reduce + (map (comp count :wrong :check) ls)))
           (with-interval tokens a) (with-interval :cost-usd a) (with-interval :duration-ms a) (format "%.2f" (reduce + (map :cost-usd rs)))]))
+;; the same ratios with the tasks resampled too: would another choice of tasks give the same answer?
+(println "Tasks resampled as well (95%)\n")
+(table ["Arm" "Tokens vs PA" "Cost vs PA"]
+       (for [a ["PB1" "PB3"]]
+         (into [a] (for [f [tokens :cost-usd]
+                         :let [rnd (java.util.Random. 42)
+                               pick (fn [xs] (let [v (vec xs)] (doall (repeatedly (count v) #(v (.nextInt rnd (count v)))))))
+                               one (fn [] (Math/exp (mean (for [t (pick tasks)] (Math/log (/ (mean (map f (pick (cell [t a])))) (mean (map f (pick (cell [t "PA"]))))))))))
+                               xs (vec (sort (repeatedly 1000 one)))]]
+                     (format "%.2f-%.2f" (xs 25) (xs 974))))))

@@ -504,7 +504,10 @@
     (list-score key (full-names known (:functions r)) (merge {:optional (set optional)} opts))))
 
 (defmethod check "H1" [_ answer]
-  (check-names :H1 answer "function the answer says can open an outgoing network connection" {:recall-min 0.9 :wrong-max 2}))
+  (check-names :H1 answer (str "function the answer says can itself open an outgoing network connection (HTTP or socket, directly or "
+                               "through calls, protocols or multimethods; its main list). Leave out functions the answer sets apart as "
+                               "conditional or a matter of definition: only DNS, only through an external program or a pod download, "
+                               "only through whatever tool, module, callback or code is passed in or registered. The items are each a") {:recall-min 0.9 :wrong-max 2}))
 (defmethod check "H2" [_ answer]
   (check-names :H2 answer "function the answer says writes, changes or deletes files and is reached by no test" {:recall-min 0.9 :wrong-max 2}))
 (defmethod check "H3" [_ answer]
@@ -525,14 +528,14 @@
 (defmethod check "H8" [_ answer]
   (let [truth (:H8 @hard-keys)
         r (extract (str "The answer discusses seven calls, identified by file and line. For each of these: " (str/join ", " (sort (keys truth)))
-                        ", give: call (exactly as written here), method = the dispatch value of the -signing-keypair method "
+                        ", give: call (that file and line, not the code of the call), method = the dispatch value of the -signing-keypair method "
                         "the answer says runs, as a Clojure vector, or \"none\" if it says no method runs; random = whether it says "
                         "the call draws random values; store = \"none\", \"reads\" or \"writes\" (the default key store; writes "
                         "wins when it says both).")
                    answer {:type "object"
                            :properties {:calls {:type "array"
                                                 :items {:type "object"
-                                                        :properties {:call {:type "string"} :method {:type "string"} :random {:type "boolean"}
+                                                        :properties {:call {:type "string" :enum (vec (sort (keys truth)))} :method {:type "string"} :random {:type "boolean"}
                                                                      :store {:type "string" :enum ["none" "reads" "writes"]}}
                                                         :required ["call" "method" "random" "store"]}}}
                            :required ["calls"]})

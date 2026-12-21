@@ -1,6 +1,6 @@
 # Harder A/B tasks, with answer keys
 
-Status: reviewed by Frank 2026-12-21; keys, checkers and pass mark fixed before the first run. The first A/B (`baseline-tasks.md`, results in `notes.md`) was too easy to separate the arms on quality: every new task of phase 2 passed in every arm.
+Status: reviewed by Frank 2026-12-21; keys, checkers and pass mark fixed before the first run. Run the same day: every arm passed every task; results and key corrections in `notes.md`. The keys below are the original ones; `tools/ab/hard_keys.edn` has the corrected ones. The first A/B (`baseline-tasks.md`, results in `notes.md`) was too easy to separate the arms on quality: every new task of phase 2 passed in every arm.
 
 ## Rules
 
@@ -152,4 +152,4 @@ Status: reviewed by Frank 2026-12-21; keys, checkers and pass mark fixed before 
 
 ## Open questions
 
-- None right now. Go or kill for codegraph is in `notes.md` and waits for these results.
+- None right now. Go or kill for codegraph is in `notes.md` and waits for Frank; these results are in.
