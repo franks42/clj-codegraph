@@ -180,6 +180,25 @@ Its README reports 25–100× faster analysis through a persistent nREPL connect
 - **Runtime as a source.** clj-surveyor reads the live REPL. That's the missing piece named in O11 and in §7.3's runtime note: the REPL can resolve what static analysis can't. That covers which function a registry key holds (`:unknown/param`), the actual types of arguments and returns, and dynamically created vars. A later stage could import REPL observations as another fact source, with provenance `:runtime`, pinned to the var hash like annotations.
 - **Hub, bridge and leaf roles** come cheaply from our caller and callee counts. They could go into `def` or `ns` output to help agents rank what matters.
 
+## Published comparisons (2026-12-20)
+
+Looked up after the A/B (`notes.md`, phase 2) to see whether others found the same. "Read" says how much of the source was checked; most are preprints or vendor posts.
+
+| Source | Setup | Result | Read |
+| ------ | ----- | ------ | ---- |
+| [Does a Language Server Save Tokens for Coding Agents?](https://arxiv.org/html/2608.13568v1) (preprint, small samples) | grep vs LSP, three Claude models, Python and TypeScript | finding code: LSP +6% tokens on Opus, +118% on Sonnet, −26% on Haiku; references: precision 1.00 vs 0.76 at about 19% more tokens; multi-file renames: grep did best | abstract, main results |
+| [Code Isn't Memory](https://arxiv.org/abs/2606.22417) (preprint) | structural index on or off inside one agent, plus a separate grep agent; SWE-PolyBench Verified, SWE-bench Pro, Opus 4.7 | with the index: more issues resolved, no cost penalty; no worse than the grep agent | abstract |
+| [Codebase-Memory](https://arxiv.org/abs/2603.27277) (preprint by the tool's authors) | tree-sitter graph over MCP vs a file-exploring agent, 31 repos | 10× fewer tokens, answer quality 83% vs 92% | abstract |
+| [MCP vs. CLI](https://labs.scale.com/blog/mcp-vs-cli) (Scale Labs) | the same tools through MCP or CLI, 50 long tasks | newest models succeed about equally; MCP cheaper with Opus 4.8 in Claude Code, CLI cheaper with GPT-5.5 | most of the post |
+| [We removed 80% of our agent's tools](https://vercel.com/blog/we-removed-80-percent-of-our-agents-tools) (Vercel) | many special tools vs shell + SQL | 37% fewer tokens, 5/5 vs 4/5 correct; five queries only | whole post |
+| [SM3-Text-to-Query](https://arxiv.org/html/2411.05521) (NeurIPS 2024) | the same questions in four query languages, 2024 models | best model with schema only: SQL 47%, Cypher 34%, MongoDB 22%, SPARQL 3%; tracks how common a language is online; examples help the rare ones | abstract, that result |
+| [Natural Language Access to Domain-Specific Metadata](https://arxiv.org/html/2607.18029) (preprint) | text to SPARQL vs SQL on one metadata set | SPARQL 100% (21 questions), SQL 57%; removing the schema's comments costs SPARQL 19 points | parts; the SQL figure from a search summary |
+
+What we take from it:
+
+- The LSP study's explanation fits our result: structure helps when names are noisy, whatever the language. With distinctive names grep was already precise and LSP added nothing; on a repo with names like `html` and `stream` LSP was more accurate and used 12% fewer tokens. Our repos have mostly distinctive names.
+- Not found: a controlled study of a raw query language against dedicated tools, or any comparison of LLMs writing SQL and Datalog. In our A/B `q` was cheapest, but the difference could be chance.
+
 ## Open questions
 
 - ~~Add `explore` (composite, budgeted, Read-format source) as an operation in M5, and arm B4 "explore only" to the A/B's front-door phase?~~ Yes, see Decisions.
