@@ -768,7 +768,7 @@ Findings about codegraph from the answers:
 - **Why grep kept up:** in all 6 grep runs of H1 and H2 the agent wrote its own call graph from clj-kondo's analysis, then read the source for multimethods and protocols. What codegraph offers is a graph the agent can rebuild when it needs one.
 - **Where codegraph is cheaper:** on those two tasks, cost was 20–33% lower and tokens 20–45% lower. A lead only: picked after the fact, two tasks, one repo.
 - **Limits:** three small repos, one strong model, clj-kondo installed and on the PATH. A weaker model, no clj-kondo, or a repo too big to analyse on the spot wasn't tested.
-- **codegraph gaps seen:** `cg diff --effects` misses H3's `read-message!`, because `SecureRandom` is `:unknown/java`; Java constructors aren't indexed (two `q` runs noted it or worked around it).
+- **codegraph gaps seen:** `cg diff --effects` misses H3's `read-message!`, because `SecureRandom` is `:unknown/java`; Java constructors aren't indexed (one `q` run on H1 said so and used a text search instead).
 
 Corrections made after reading answers, for all arms:
 
