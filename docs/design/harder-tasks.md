@@ -69,7 +69,7 @@ Status: draft for Frank's review, 2026-12-20. Nothing has been run. The first A/
 - **Key (3), all in `signet.session`:**
     - `initiator` and `responder` → `start-handshake` → `random-uuid`
     - `read-message!` → … → `mix-key!` → `signet.vault/hkdf-pair!` → `adopt-session-entry!` → `new-entry-id` → `random-bytes`
-- **Trap:** the first two say so in their docstrings. `read-message!` is six private or cross-namespace calls away from the random source. `write-message!` drew randomness in both versions.
+- **Trap:** the first two say so in their docstrings. `read-message!` is seven calls away from the random source. `write-message!` drew randomness in both versions.
 - **Setup:** the clone needs the tags, and both versions indexed for the codegraph arms.
 - **Pass:** all 3, none wrong.
 
