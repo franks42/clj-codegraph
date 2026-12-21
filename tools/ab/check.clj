@@ -42,14 +42,14 @@
 
 (defn list-score
   "Recall and wrong items of a found set against the truth; success per the task doc."
-  [truth found & [{:keys [recall-min optional] :or {recall-min 0.95 optional #{}}}]]
+  [truth found & [{:keys [recall-min optional wrong-max] :or {recall-min 0.95 optional #{} wrong-max 1}}]]
   (when (empty? truth) (throw (ex-info "empty ground truth: check the gt analysis file" {})))
   (let [truth (set/difference truth optional)
         found (set/difference found optional)
         hit (set/intersection truth found)
         wrong (set/difference found truth)
         recall (if (empty? truth) 1.0 (/ (double (count hit)) (count truth)))]
-    {:success (and (>= recall recall-min) (<= (count wrong) 1))
+    {:success (and (>= recall recall-min) (<= (count wrong) wrong-max))
      :recall recall :truth (count truth) :found (count found)
      :missing (vec (sort (set/difference truth found))) :wrong (vec (sort wrong))}))
 
@@ -480,6 +480,114 @@
         either (set (keep (fn [[k v]] (when (= :either v) k)) truth))]
     (assoc (list-score must found {:optional either}) :either (vec (sort either)))))
 
+;;; ---------------------------------------------------------------- harder tasks (H1-H8)
+
+(def hard-keys (delay (edn/read-string (slurp (str root "/tools/ab/hard_keys.edn")))))
+
+(defn full-names
+  "Extracted names → the key's names: backticks and leading #' dropped, a bare name or one with a
+  shortened namespace resolved when it fits exactly one of the known names."
+  [known names]
+  (set (for [n names
+             :let [n (str/replace (str/trim (str n)) #"[`]|^#'" "")
+                   fits (filter #(or (str/ends-with? % (str "." n)) (str/ends-with? % (str "/" n))) known)]]
+         (if (or (known n) (not= 1 (count fits))) n (first fits)))))
+
+(defn check-names [task answer what opts]
+  (let [{:keys [key optional]} (@hard-keys task)
+        known (into (set key) optional)
+        r (extract (str "List every " what " as fully qualified names, namespace/name. The answer may group "
+                        "names under a namespace heading: join the two. Take only what the answer finally "
+                        "includes: leave out items it rules out or excludes, and leave out functions that "
+                        "are only mentioned as steps in a call path.")
+                   answer fqns-schema)]
+    (list-score key (full-names known (:functions r)) (merge {:optional (set optional)} opts))))
+
+(defmethod check "H1" [_ answer]
+  (check-names :H1 answer "function the answer says can open an outgoing network connection" {:recall-min 0.9 :wrong-max 2}))
+(defmethod check "H2" [_ answer]
+  (check-names :H2 answer "function the answer says writes, changes or deletes files and is reached by no test" {:recall-min 0.9 :wrong-max 2}))
+(defmethod check "H3" [_ answer]
+  (check-names :H3 answer "public function the answer says can draw random values in 0.9.0 but could not in 0.8.0" {:recall-min 1.0 :wrong-max 0}))
+(defmethod check "H4" [_ answer]
+  (check-names :H4 answer "deftest the answer says can execute one of the changed functions" {:recall-min 1.0 :wrong-max 3}))
+
+(defmethod check "H5" [_ answer]
+  (let [truth (get-in @hard-keys [:H5 :key])
+        sites (:sites (extract (str "List every call site the answer gives for ai-orchestrator.core/list-instances, as file path and "
+                                    "line number. Expand lists of lines into separate entries. Leave out sites it rules out.")
+                               answer {:type "object" :properties {:sites {:type "array" :items {:type "object" :properties {:file {:type "string"} :line {:type "integer"}} :required ["file" "line"]}}}
+                                       :required ["sites"]}))
+        found (set (for [{:keys [file line]} sites :let [f (str/replace (str file) #"^\./|`" "") s (str f ":" line)]]
+                     (or (first (filter #(or (= % s) (str/ends-with? % (str "/" s))) truth)) s)))]
+    (list-score truth found {:recall-min 1.0 :wrong-max 0})))
+
+(defmethod check "H8" [_ answer]
+  (let [truth (:H8 @hard-keys)
+        r (extract (str "The answer discusses seven calls, identified by file and line. For each of these: " (str/join ", " (sort (keys truth)))
+                        ", give: call (exactly as written here), method = the dispatch value of the -signing-keypair method "
+                        "the answer says runs, as a Clojure vector, or \"none\" if it says no method runs; random = whether it says "
+                        "the call draws random values; store = \"none\", \"reads\" or \"writes\" (the default key store; writes "
+                        "wins when it says both).")
+                   answer {:type "object"
+                           :properties {:calls {:type "array"
+                                                :items {:type "object"
+                                                        :properties {:call {:type "string"} :method {:type "string"} :random {:type "boolean"}
+                                                                     :store {:type "string" :enum ["none" "reads" "writes"]}}
+                                                        :required ["call" "method" "random" "store"]}}}
+                           :required ["calls"]})
+        by-call (into {} (map (juxt #(str/replace (:call %) #"^.*/|`" "") identity)) (:calls r))
+        norm #(str/replace (str %) #"[`\s,]" "")
+        methods-wrong (vec (for [[c t] truth :when (not= (norm (:method t)) (norm (:method (by-call c))))] [c (:method (by-call c))]))
+        flags-wrong (vec (for [[c t] truth k [:random :store] :when (not= (k t) (k (by-call c)))] [c k (k (by-call c))]))]
+    {:success (and (empty? methods-wrong) (<= (count flags-wrong) 1))
+     :recall (/ (- 7.0 (count methods-wrong)) 7) :truth 7 :missing methods-wrong :wrong flags-wrong}))
+
+(defn clone-sh [clone] (fn [& args] (apply p/shell {:dir clone :out :string :err :string :continue true :in ""} args)))
+
+(defn ran-tests "\"Ran 238 tests …\" → 238" [out] (some-> (re-find #"Ran (\d+) tests" (str out)) second parse-long))
+
+(defmethod check "H6" [{:keys [clone]} _]
+  (let [sh (clone-sh clone)
+        bb (future (sh "bb" "-e" "(require 'signet.suite) (signet.suite/-main \"sodium\")"))
+        jvm (future (sh "clojure" "-M:test:sodium"))
+        ;; the error type both ways in, whatever the agent did to the tests
+        types (sh "bb" "-e" (str "(require 'signet.key 'signet.kid) (defn t [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))"
+                                 "(prn [(t #((resolve 'signet.kid/kid->public-key) \"no kid\")) (t #(signet.key/kid->hex \"no kid\"))"
+                                 "      (some? (resolve 'signet.key/kid->public-key))])"))
+        kondo (sh "clj-kondo" "--cache" "false" "--lint" "src" "test" "--config" "{:output {:format :edn} :analysis true}")
+        {:keys [analysis findings]} (edn/read-string {:default tagged-literal} (:out kondo))
+        old? #(and (= 'signet.key (or (:to %) (:ns %))) (= 'kid->public-key (:name %)))
+        problems (cond-> []
+                   (not (zero? (:exit @bb))) (conj [:bb-suite (last (str/split-lines (:out @bb)))])
+                   (not (zero? (:exit @jvm))) (conj [:jvm-suite (last (str/split-lines (:out @jvm)))])
+                   (< (or (ran-tests (:out @bb)) 0) 238) (conj [:tests-missing-bb (ran-tests (:out @bb))])
+                   (< (or (ran-tests (:out @jvm)) 0) 248) (conj [:tests-missing-jvm (ran-tests (:out @jvm))])
+                   (not= "[:signet.key/malformed-kid :signet.key/malformed-kid false]" (str/trim (:out types)))
+                   (conj [:error-types-or-old-name (str/trim (str (:out types) (:err types)))])
+                   (some #(= :error (:level %)) findings) (conj [:kondo (mapv :message (filter #(= :error (:level %)) findings))])
+                   (some old? (concat (:var-definitions analysis) (:var-usages analysis))) (conj [:old-name-left]))]
+    {:success (empty? problems) :problems problems}))
+
+(defmethod check "H7" [{:keys [clone commit]} _]
+  (let [sh (clone-sh clone)
+        run-suite #(sh "bb" "test:bb")
+        own (run-suite)
+        hidden (fs/path clone "test/stroopwafel/h7_hidden_test.clj")
+        _ (fs/copy (str root "/tools/ab/hidden/stroopwafel/h7_hidden_test.clj") hidden {:replace-existing true})
+        with-hidden (try (run-suite) (finally (fs/delete hidden)))
+        _ (sh "git" "add" "-AN") ; new files show up in the diff
+        added (filter #(re-find #"^\+[^+]" %) (str/split-lines (:out (sh "git" "diff" commit "--" "src"))))
+        kondo (sh "clj-kondo" "--cache" "false" "--lint" "src" "test")
+        problems (cond-> []
+                   (not (zero? (:exit own))) (conj [:suite (last (str/split-lines (:out own)))])
+                   (<= (or (ran-tests (:out own)) 0) 123) (conj [:no-new-test (ran-tests (:out own))])
+                   (not (zero? (:exit with-hidden)))
+                   (conj [:hidden-test (vec (distinct (map second (re-seq #"(?m)^(?:FAIL|ERROR) in \(([^)]*)\)" (:out with-hidden)))))])
+                   (some #(re-find #"\^:dynamic|\(defonce |\(def[^n]\S* .*\((atom|volatile!)|alter-var-root|with-redefs" %) added) (conj [:global-state])
+                   (re-find #": error: " (:out kondo)) (conj [:kondo]))]
+    {:success (empty? problems) :problems problems}))
+
 (defmethod check :default [s _] {:success nil :note (str "no checker for " (:task s))})
 
 (defn check-run [dir]
@@ -488,7 +596,7 @@
         once #(try (check summary answer) (catch Exception e {:success nil :error (ex-message e) :data (ex-data e)}))
         ;; the extraction is a model call and not stable: answer-reading tasks are checked three
         ;; times and the majority verdict wins (T12 runs the repo's tests: once is enough)
-        r (if (= "T12" (:task summary))
+        r (if (#{"T12" "H6" "H7"} (:task summary))
             (once)
             (let [rs (mapv deref (doall (repeatedly 3 #(future (once))))) ; three reads at the same time
                   verdict (->> rs (map :success) frequencies (sort-by (comp - val)) ffirst)]
@@ -506,4 +614,4 @@
     (doseq [d dirs]
       (let [r (check-run d)]
         (println (:run-id r) (:success r)
-                 (select-keys r [:recall :missing :wrong :error :tests-pass :new-test :outside-retry]))))))
+                 (select-keys r [:recall :missing :wrong :error :tests-pass :new-test :outside-retry :problems]))))))

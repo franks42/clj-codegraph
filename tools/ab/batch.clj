@@ -16,7 +16,10 @@
   {"phase1" {:tasks ["T3" "T4" "T8" "T11" "T12"] :arms ["A" "A2" "B1" "B2" "B3" "B4"] :runs [1 2 3]}
    ;; all 13 tasks; phase 1's runs of its five tasks count (same model, doors and setup) and are skipped
    "phase2" {:tasks ["T1" "T2" "T3" "T4" "T5" "T6" "T7" "T8" "T9" "T10" "T11" "T12" "T13"]
-             :arms ["A" "A2" "B1" "B2" "B3"] :runs [1 2 3]}})
+             :arms ["A" "A2" "B1" "B2" "B3"] :runs [1 2 3]}
+   ;; docs/design/harder-tasks.md; room for long lists and refactorings, the same for every arm
+   "hard" {:tasks ["H1" "H2" "H3" "H4" "H5" "H6" "H7" "H8"] :arms ["PA" "PB1" "PB3"] :runs [1 2 3]
+           :run-opts ["--max-turns" "120" "--budget" "8"]}})
 
 (defn done []
   (let [f (fs/file ab-dir "runs.edn")]
@@ -35,9 +38,9 @@
 
 (defn log [& xs] (locking *out* (apply println (.format (java.text.SimpleDateFormat. "HH:mm:ss") (java.util.Date.)) xs) (flush)))
 
-(defn run-one [[task arm n] model]
-  (let [r (p/shell {:dir root :out :string :err :string :continue true :in ""}
-                   "bb" "tools/ab/run.clj" task arm (str n) "--model" model)
+(defn run-one [[task arm n] model run-opts]
+  (let [r (apply p/shell {:dir root :out :string :err :string :continue true :in ""}
+                 "bb" "tools/ab/run.clj" task arm (str n) "--model" model run-opts)
         run-id (second (re-find #":run-id \"([^\"]+)\"" (:out r)))
         cost (second (re-find #":cost-usd ([0-9.]+)" (:out r)))]
     (if-not run-id
@@ -50,12 +53,12 @@
       opts (apply hash-map more)
       parallel (parse-long (get opts "--parallel" "3"))
       model (get opts "--model" "claude-opus-5-5")
-      {:keys [tasks arms runs]} (or (phases phase) (throw (ex-info (str "unknown phase " phase) {})))
+      {:keys [tasks arms runs run-opts]} (or (phases phase) (throw (ex-info (str "unknown phase " phase) {})))
       all (for [t tasks a arms n runs] [t a n])
       todo (vec (remove (done) (shuffle-with (java.util.Random. 42) all)))]
   (log phase ":" (count all) "runs," (count todo) "to do," parallel "at a time, model" model)
   (let [q (java.util.concurrent.LinkedBlockingQueue. ^java.util.Collection todo)
         workers (doall (for [_ (range parallel)]
-                         (future (loop [] (when-let [job (.poll q)] (run-one job model) (recur))))))]
+                         (future (loop [] (when-let [job (.poll q)] (run-one job model run-opts) (recur))))))]
     (run! deref workers)
     (log phase "finished")))

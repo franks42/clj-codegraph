@@ -17,7 +17,7 @@ The project is indexed by codegraph: a graph of its Clojure vars, kept current a
 - **Side effects:** `cg effects signet.vault/hmac` before you evaluate anything in a REPL or call it from a test. Empty means pure. `unknown/*` means the analysis can't see (a callback, a protocol, a library): not proven absent.
 - **From a line number to a var** (a stack trace, a diff hunk): `cg at src/signet/vault.cljc 857`.
 - **Namespaces:** `cg ns signet.vault` (publics with purity), `cg ns-deps signet.vault --direction in`.
-- **Since a commit:** `cg diff commit:<sha> --effects`.
+- **Since a commit, or between two:** `cg diff commit:<sha> [commit:<sha>] --effects`. Any query takes `--snap commit:<sha>` for an indexed commit. Full shas; for a tag, `git rev-parse 'v1.2^{commit}'`.
 - Unqualified names work with `--ns` (`cg def kid --ns signet.sign`); long results page with `--limit` and `--offset`.
 
 ## Don't

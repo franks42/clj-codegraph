@@ -17,7 +17,49 @@
 (def claude-bin (str home "/.local/bin/claude")) ; not the shell alias
 (def repos-dir (str home "/Development"))
 (def tasks (edn/read-string (slurp (str root "/tools/ab/tasks.edn"))))
-(def arms #{"A" "A2" "B1" "B2" "B3" "B4"})
+;; PA, PB1, PB3: the harder tasks' arms (docs/design/harder-tasks.md). Same pruned start for all
+;; (short system prompt, four tools, the repo's CLAUDE.md), the skill text in the prompt, and a
+;; sandbox that hides this repo, the ground truth and the other runs
+(def pruned #{"PA" "PB1" "PB3"})
+(def arms (into #{"A" "A2" "B1" "B2" "B3" "B4"} pruned))
+(def short-prompt
+  (str "You are a coding agent working in a Clojure repository, in the current directory. "
+       "Do the task you are given with the tools you have, without asking questions. "
+       "Finish with a complete answer: when a list is asked for, give every item, with full names."))
+
+(defn skill-body [dir] (str/trim (nth (str/split (slurp (str dir "/SKILL.md")) #"(?m)^---\n" 3) 2)))
+
+(defn system-prompt [arm]
+  (case arm
+    "PA" short-prompt
+    "PB1" (str short-prompt "\n\n" (skill-body (str root "/agent/skills/codegraph")))
+    "PB3" (str short-prompt "\n\n" (skill-body (str root "/agent/b3/skills/codegraph-q")))))
+
+(defn cg-copy!
+  "The sandbox hides this repo, so the cg client is copied next to the clone. Returns the PATH entry."
+  [arm work]
+  (let [dir (str work "/bin")
+        q? (= "PB3" arm)]
+    (fs/create-dirs dir)
+    (fs/copy (str root "/bin/cg") (str dir "/cg-client"))
+    (spit (str dir "/cg")
+          (str "#!/bin/sh\n"
+               (when q? (str "if [ \"$1\" != \"q\" ]; then\n"
+                             "  echo \"cg: only 'cg q' is available here (read-only Datalog)\" >&2\n  exit 2\nfi\n"))
+               "exec bb \"$(dirname \"$0\")/cg-client\" \"$@\"\n"))
+    (fs/set-posix-file-permissions (str dir "/cg") "rwxr-xr-x")
+    dir))
+
+(defn sandbox-profile
+  "macOS sandbox: everything allowed except reading or writing the user's repos, the A/B data and
+   this project's sessions; the run's own work directory is open."
+  [work]
+  (str "(version 1)\n(allow default)\n(deny file-read-data file-write*\n"
+       "  (subpath \"" repos-dir "\")\n  (subpath \"" ab-dir "\")\n"
+       ;; other sessions' scratch directories that exist now; the run may make its own
+       (str/join (for [d (sort (map str (fs/glob "/private/tmp/claude-501/s" "*")))] (str "  (subpath \"" d "\")\n")))
+       "  (regex #\"^" home "/\\.claude/projects/-Users-[^/]*-Development\"))\n"
+       "(allow file-read-data file-write* (subpath \"" work "\"))\n"))
 
 (defn sh! [opts & args]
   (let [r (apply p/shell (merge {:out :string :err :string :continue true} opts) args)]
@@ -45,6 +87,8 @@
   (let [mcp (fn [env] {"codegraph" {"command" "bb" "args" [(str root "/bin/cg-mcp")]
                                     "env" (merge {"CG_REPO" clone} env)}})]
     (case arm
+      "PA" {:mcp {}}
+      ("PB1" "PB3") {:mcp {} :path-prefix (cg-copy! arm (str (fs/parent clone)))}
       "A" {:mcp {}}
       "A2" (do (copy-skill! clone (str root "/agent/a2/skills/clojure-lsp")) {:mcp {}})
       "B1" (do (copy-skill! clone (str root "/agent/skills/codegraph"))
@@ -89,7 +133,7 @@
      :answer (:result result)}))
 
 (defn run-one! [task-id arm n {:keys [model max-turns budget]}]
-  (let [{:keys [repo commit prompt] :as task} (get tasks (keyword task-id))
+  (let [{:keys [repo commit prompt index-revs] :as task} (get tasks (keyword task-id))
         _ (when-not task (throw (ex-info (str "unknown task " task-id) {})))
         _ (when-not (arms arm) (throw (ex-info (str "unknown arm " arm) {})))
         stamp (.format (java.text.SimpleDateFormat. "yyyyMMdd-HHmmss") (java.util.Date.))
@@ -110,22 +154,31 @@
           ;; clojure-lsp's cache built; both before the clock, both recorded
           setup-t0 (System/currentTimeMillis)
           _ (cond
-              (str/starts-with? arm "B") (sh! {:dir clone} "bb" (str root "/bin/cg") "index")
+              (re-find #"^P?B" arm) (do (sh! {:dir clone} "bb" (str root "/bin/cg") "index")
+                                        (doseq [rev index-revs]
+                                          (sh! {:dir clone} "bb" (str root "/bin/cg") "index" "--commit" "--rev" rev)))
               (= "A2" arm) (p/shell {:dir clone :out :string :err :string :continue true}
                                     "clojure-lsp" "diagnostics" "--raw"))
           setup-ms (- (System/currentTimeMillis) setup-t0)
           allowed (cond-> ["Bash" "Read" "Grep" "Glob" "Edit" "Write" "Skill" "TodoWrite"]
                     (seq mcp) (conj "mcp__codegraph"))
+          tools (if (pruned arm) ["Bash" "Read" "Edit" "Write"] allowed)
+          profile (str out-dir "/sandbox.sb")
+          _ (when (pruned arm) (spit profile (sandbox-profile work)))
           cmd [claude-bin "-p" prompt
                "--model" model
                "--output-format" "stream-json" "--verbose"
-               "--strict-mcp-config" "--mcp-config" mcp-file
+               "--strict-mcp-config" "--mcp-config" (if (pruned arm) "{\"mcpServers\":{}}" mcp-file) ; the sandbox hides out-dir
                "--setting-sources" "project"
                "--permission-mode" "acceptEdits"
-               "--allowedTools" (str/join "," allowed)
+               "--allowedTools" (str/join "," tools)
                "--max-turns" (str max-turns)
                "--max-budget-usd" (str budget)
                "--no-session-persistence"]
+          cmd (if (pruned arm)
+                (vec (concat ["sandbox-exec" "-f" profile] cmd
+                             ["--system-prompt" (system-prompt arm) "--tools" (str/join "," tools)]))
+                cmd)
           env (cond-> {} path-prefix (assoc "PATH" (str path-prefix ":" (System/getenv "PATH"))))
           t0 (System/currentTimeMillis)
           r (apply p/shell {:dir clone :out :string :err :string :continue true

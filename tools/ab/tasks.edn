@@ -26,4 +26,21 @@
       :prompt "Add a `:max-elapsed-ms` option to `bb-mcp-server.utils.retry/retry-with-backoff` that stops retrying once that much time has passed. Keep existing callers working, add a test."}
  :T13 {:repo "bb-mcp-server" :commit "638abc0"
       :prompt "List public vars in `bb-mcp-server.util.*` and `bb-mcp-server.utils.*` that nothing uses (ignore tests as users only if the var exists just for tests)."}
+ ;; harder tasks, from docs/design/harder-tasks.md (2026-12-21); :index-revs are commits indexed for the cg arms
+ :H1 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "List every public function under `src/` and `modules/` (Clojure and Babashka code, not ClojureScript, not tests) that can open an outgoing network connection, directly or through what it calls. Give the call path for each."}
+ :H2 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "List every public function under `src/` and `modules/` (not ClojureScript, not tests) that can create, change or delete a file, directly or through what it calls, and that no `deftest` in the repo reaches, directly or indirectly."}
+ :H3 {:repo "signet" :commit "ec08f9f" :index-revs ["v0.8.0" "v0.9.0"]
+      :prompt "Between tags `v0.8.0` and `v0.9.0`: which public functions exist in both versions and can draw random values in 0.9.0 but could not in 0.8.0, directly or through what they call? Give the call path for each."}
+ :H4 {:repo "signet" :commit "ec08f9f"
+      :prompt "I changed the private functions `signet.shared/commitment`, `signet.ssh/read-uint32` and `signet.vault.file/unlock-slots`. List every `deftest` that can execute at least one of them."}
+ :H5 {:repo "bb-mcp-server" :commit "638abc0"
+      :prompt "List every call site (file:line) of `ai-orchestrator.core/list-instances`, tests included. Other namespaces define functions with the same name; leave those out."}
+ :H6 {:repo "signet" :commit "ec08f9f"
+      :prompt "Move `signet.key/kid->public-key` to a new namespace `signet.kid` and update every use, tests included. Leave nothing behind under the old name. Behavior, including error types, must not change."}
+ :H7 {:repo "stroopwafel" :commit "4d432fb"
+      :prompt "Add an option `:on-match` to `stroopwafel.core/evaluate`: a function called with `{:pattern … :fact …}` each time a pattern matches a fact, whether for a rule, a check or a policy. Pass it as an argument; no dynamic vars or global state. Without the option nothing changes. Add tests."}
+ :H8 {:repo "signet" :commit "ec08f9f"
+      :prompt "For each of these calls in signet's tests, name the `-signing-keypair` method that runs (its dispatch value), or say that none does. Say whether the call draws random values, and whether it reads or writes the default key store: `seams_test.clj:106`, `key_test.clj:54`, `key_test.clj:62`, `key_test.clj:75`, `key_test.clj:448`, `secp256k1_test.clj:109`, and `(key/signing-keypair seed)` in `key_test.clj:555`."}
 }

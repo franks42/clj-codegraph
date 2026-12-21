@@ -46,6 +46,8 @@ What a namespace requires: `cg q '[:find ?to :in $ % ?snap :where [?d :nsdep/fro
 
 A var's source by name: `cg q '[:find ?f ?src :in $ % ?snap :where [?v :var/name hmac] [?v :var/fv ?fv] (in-snapshot ?snap ?fv) [?v :var/fqn ?f] [?v :var/source ?src]]'`
 
+Another version of the code: `cg q --snap commit:<full sha> '<query>'` runs the same query on an indexed commit (`git rev-parse 'v1.2^{commit}'` gives the sha of a tag).
+
 Callers of callers: join `:usage/to` on the `:usage/from-fqn` of the first level, or run the query again with those names. Functions allowed in `:where`: comparisons, `str`, `subs`, `name`, `namespace`, `re-find`, `clojure.string/includes?` and similar read-only ones.
 
 ## Don't

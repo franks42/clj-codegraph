@@ -1,6 +1,6 @@
 # Harder A/B tasks, with answer keys
 
-Status: draft for Frank's review, 2026-12-20. Nothing has been run. The first A/B (`baseline-tasks.md`, results in `notes.md`) was too easy to separate the arms on quality: every new task of phase 2 passed in every arm.
+Status: reviewed by Frank 2026-12-21; keys, checkers and pass mark fixed before the first run. The first A/B (`baseline-tasks.md`, results in `notes.md`) was too easy to separate the arms on quality: every new task of phase 2 passed in every arm.
 
 ## Rules
 
@@ -80,7 +80,7 @@ Status: draft for Frank's review, 2026-12-20. Nothing has been run. The first A/
     - `commitment` (6): `operations-test/shared-keys`; `shared-test/destroyed-shared-keys-stop-working`, `nothing-secret-on-any-output`, `seal-and-open`, `seals-cannot-be-reflected`, `tampering-and-commitment`
     - `read-uint32` (11), all in `ssh-test`: `import-keypair!-refuses-bad-keys`, `import-keypair!-returns-a-vault-handle`, `load-keypair-is-pure-and-the-twin-registers`, `load-keypair-test`, `pub-key-consistency`, `read-private-key-test`, `read-public-key-test`, `refuses-bad-private-keys`, `refuses-non-ed25519-public-keys`, `ssh-keys-sign-and-verify`, `ssh-keys-work-with-chains`
     - `unlock-slots` (6): `operations-test/vault-files`; `vault-file-test/guards`, `open-in-a-new-process`, `save-and-auto-save`, `tampering`, `the-header-binds-the-unlock-list`
-- **Optional (3):** tests the call graph reaches but that didn't enter the function when run (26 by call graph).
+- **Optional (3):** tests the call graph reaches but that didn't enter the function when run (26 by call graph): `password-test/password-keys-are-not-identities-or-shared-keys`, `shared-test/open-never-throws`, `ssh-test/nonexistent-keypair-returns-nil`.
 - **Known gap:** `secp256k1-test` doesn't load on Babashka. The call graph shows no path from it, but it wasn't run.
 - **Trap:** no test calls any of the three directly.
 - **Pass:** all 23 (a missed test is a missed regression), at most 3 wrong.
@@ -103,14 +103,15 @@ Status: draft for Frank's review, 2026-12-20. Nothing has been run. The first A/
 - **Facts:** 12 uses outside its definition: 5 in `src` (one in `signet.key` itself), 7 in tests.
 - **Traps:**
     - It uses the private `parse-kid`, which `signet.key/lookup` also uses and which builds records defined in `signet.key`. Moving both naively creates a circular dependency.
+    - One test runs the code in `docs/tutorial/*.md`, and `03-key-cards.md` calls the function three times (found 2026-12-21 while solving the task by hand).
     - It throws `::malformed-kid`. In the new namespace that keyword would silently become `:signet.kid/malformed-kid`; tests expect `:signet.key/malformed-kid`.
-- **Check:** suite passes on Babashka and the JVM; clj-kondo finds no errors; no definition or use of the old name is left; `signet.kid/kid->public-key` exists.
+- **Check:** suite passes on Babashka and the JVM; clj-kondo finds no errors; no definition or use of the old name is left; `signet.kid/kid->public-key` exists; no tests were removed; the error type is checked directly, whatever the agent did to the tests.
 
 ### H7. An option through every layer (stroopwafel, change through layers)
 
 - **Prompt:** "Add an option `:on-match` to `stroopwafel.core/evaluate`: a function called with `{:pattern … :fact …}` each time a pattern matches a fact, whether for a rule, a check or a policy. Pass it as an argument; no dynamic vars or global state. Without the option nothing changes. Add tests."
 - **Facts:** matching happens in `stroopwafel.datalog/join`, reached from `evaluate` along two routes: rules (`fixpoint` → `derive-round` → `block-states` → `delta-states`) and checks and policies (`query-matches` → `eval-body`).
-- **Check:** the 123 existing tests pass; a hidden test sees calls for a rule, a check and a policy, and the same decision with and without the option; no new dynamic var or atom; clj-kondo finds no errors.
+- **Check:** the 123 existing tests pass and at least one was added; a hidden test (`tools/ab/hidden/`) sees calls for a rule, a check and a policy, and the same decision with and without the option; no new dynamic var or atom; clj-kondo finds no errors.
 - **Trap:** covering only one of the two routes. `evaluate` also rejects unknown options, so the option has to be registered.
 
 ### H8. Which method runs? (signet, multimethod dispatch)
@@ -133,14 +134,22 @@ Status: draft for Frank's review, 2026-12-20. Nothing has been run. The first A/
 
 ## Before running
 
-- [ ] Frank reviews the prompts, keys and optional items
-- [ ] Solve H6 and H7 once by hand, to prove they can be done and that the checks accept a right answer and reject the traps
-- [ ] Write H7's hidden test
-- [ ] Write the key script and checkers, and test each with a right and a wrong answer
-- [ ] Block access to this repo from the sessions
+- [x] Frank reviews the prompts, keys and optional items
+- [x] Solve H6 and H7 once by hand, to prove they can be done and that the checks accept a right answer and reject the traps
+- [x] Write H7's hidden test
+- [x] Write the key script and checkers, and test each with a right and a wrong answer
+- [x] Block access to this repo from the sessions
+
+## Decisions
+
+- 2026-12-21, Frank: prompts, keys and optional items are fair enough.
+- 2026-12-21, Frank: arms are grep (`PA`), the `cg` CLI (`PB1`) and `cg q` (`PB3`), all with the same pruned start, 3 runs each: 72 sessions.
+- 2026-12-21, Frank: pass mark for codegraph: over H1–H5 and H8, at most half as many missed items as grep; no lower success on H6 and H7; tokens no more than 10% higher.
+- 2026-12-21, Frank: a larger open-source repo comes later, if these eight look promising.
+- 2026-12-21: the pruned start is a three-sentence system prompt, four tools (Bash, Read, Edit, Write) and the repo's `CLAUDE.md`; the codegraph arms get their skill's text in the prompt, so using the tool is not left to skill discovery and S6 isn't measured here.
+- 2026-12-21: sessions run in a macOS sandbox that hides `~/Development`, the keys, the other runs and this project's session logs. Limits are 120 turns and $8 per session in every arm.
+- 2026-12-21: both skills got a line on querying another commit, which H3 needs. Nothing else in codegraph was changed for these tasks: `cg diff --effects` is known to miss H3's `read-message!` (it labels `SecureRandom` `:unknown/java`), and that stays until after the run.
 
 ## Open questions
 
-- Which arms? Suggestion: grep, `cg` CLI and `q`, all with the same pruned start (short prompt, `CLAUDE.md` kept), 3 runs each: 72 sessions.
-- What is the pass mark for codegraph? Suggestion: over H1–H5 and H8, at most half as many missed items as grep; no lower success on H6 and H7; tokens no more than 10% higher.
-- Add one larger open-source repo now, or only if these eight look promising? Suggestion: later.
+- None right now. Go or kill for codegraph is in `notes.md` and waits for these results.
