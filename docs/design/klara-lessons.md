@@ -21,7 +21,7 @@ Comparing the two effect analyses turned up false "pure" results in ours. They m
 | **P1-a** | Pin declarations to what the function calls, not only its own source | closes the stale-declaration error |
 | **P1-b** | State what `:pure` does and doesn't promise | reordering and caching need more than purity |
 | **P1-c** | Effects for the libraries the repos use most | most `:unknown/external` comes from about six libraries |
-| **P2** | Per-parameter effects; a marker for dynamic code | only if the data asks for it |
+| **P2** | Effects by path (normal or error); per-parameter effects; a marker for dynamic code | useful to readers, but small gains in the current repos |
 
 Do P0-a, P0-b and P0-c as one change, after Frank has reviewed the draft table. None of this affects the S5 token result. It makes the effect labels on the browsing page and in the fact cards trustworthy.
 
@@ -116,6 +116,7 @@ The pin covers only the source of `f`. The declaration also drops its call edges
 - Give macros their own short list (`let`, `when`, `->`, …), so they don't flood the results with `:unknown/core`.
 - Do the same for `java.util.Arrays`: drop it from `:pure-classes` and list `copyOf`, `copyOfRange`, `equals`, `hashCode` and `toString` as pure statics.
 - Check the other whole-namespace entries too. `cheshire.core` and `clojure.walk` are wrong today; `malli.core`, `clojure.test` and `edamame.core` weren't checked.
+- **Unknown taints callers** (Frank, 2026-12-22). A function that can reach an unlisted or unanalysed one is unknown too, however far away. Propagation already does this; the core default was the hole.
 - Bring `params.clj` in line with §7.3: a parameter passed to a core function that isn't on the pure, non-calling list adds `:unknown/param`.
 - Bump `analyze/analyzer-version` for the `params.clj` change: that evidence is stored in the file versions. Seed effects are computed on demand, but the daemon caches them, so restart it.
 
@@ -226,6 +227,23 @@ This is a small part of M4b: a fixed list of libraries, without classpath resolu
 
 ### P2. Only if measurements ask for it
 
+- **Effects by path** (Frank, 2026-12-22). A function may be pure in normal processing and reach an effect or an unknown only when something fails. Showing that is more useful than one label for both.
+  - **Model:** keep two effect sets per var. `all` is today's set. `normal` leaves out calls that run only on the way to an exception or after catching one: `catch` bodies, the arguments of `throw`, and forms before a `throw` that ends the same body. Error-only effects are `all` minus `normal`.
+  - **Propagation:** run the existing SCC pass twice. A call in an error region adds the callee's effects to `all` only. Any other call adds `all` to `all` and `normal` to `normal`. No path conditions have to be solved.
+  - **Safety rule: `:pure` keeps meaning `all` is empty.** Which path runs isn't known beforehand, so only `all` may decide whether a call needs approval (O6). `normal` is for people reading the code, and for refactoring and tests. Show it as "pure, except on errors: logs", with the why-chain.
+  - **`finally` is normal code,** since it always runs. A `catch` that returns a fallback value is still labelled an error path, though callers may see it as an ordinary result.
+  - **Measured** with the draft core table, by replacing error-only code with `nil` in copies of the repos:
+
+    | Repo | Vars | Narrower set on the normal path | Pure on the normal path only |
+    | ---- | ---- | ------------------------------- | ---------------------------- |
+    | bb-mcp-server | 1,982 | 84 | 29 |
+    | signet | 553 | 6 | 0 |
+    | stroopwafel | 71 | 0 | 0 |
+
+    Of the 84, 70 lose `:io/log`: logging in a `catch`. Only one var in the three repos stops being unknown. So this mostly says "logs only on errors", which `:pure-modulo-logging` already covers in part. The unknowns sit on the normal path.
+  - **Not covered:** errors handled without exceptions, such as `(if (valid? x) … (log-and-return-error …))`. Telling an error branch from an ordinary one there is a guess.
+  - **Other branches** (`(if dry-run? plan (write! plan))`): don't classify them. Show the condition next to the effect ("only when `dry-run?` is false") in the 201/301 explanations, which already plan to describe branches. Splitting by argument count exists already (O12).
+  - **Suggestion:** build it for the browsing page if Frank finds the label helpful, after P0 and P1. It won't shrink the unknown share; P1-c does that.
 - **Per-parameter effects.** Klara records *which* parameters a function calls (`:relative #{0}`), so a caller passing `inc` can still be pure. §7.3 already describes this refinement. After P0-a, count the vars that are unknown only because of `:unknown/param`, then decide. As I read it, Klara doesn't carry this through a second user function either, so it isn't a solution to copy.
 - **Dynamic code marker.** When code can load or look up anything at run time, Klara gives up on a precise dependency set and uses the whole world. Ours could mark `callers`, `impact` and the browsing page as "may be incomplete" for code reached through `requiring-resolve`. That covers the known gap where `signet.impl.jvm` looks unused.
 
