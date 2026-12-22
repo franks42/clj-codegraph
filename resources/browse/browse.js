@@ -30,3 +30,26 @@ document.addEventListener("keydown", (e) => {
     document.querySelector("input[type=search]").select();
   }
 });
+// Reading level: one choice for every explanation, kept across pages. A block
+// that lacks the chosen level shows the nearest one it has.
+document.documentElement.classList.add("js");
+const order = ["101", "201", "301", "ai"];
+const nearest = (have, want) =>
+  [...order].sort((a, b) => Math.abs(order.indexOf(a) - order.indexOf(want)) - Math.abs(order.indexOf(b) - order.indexOf(want))
+                            || order.indexOf(b) - order.indexOf(a))
+            .find((l) => have.includes(l));
+const showLevel = (want) => {
+  document.querySelectorAll(".explain").forEach((block) => {
+    const level = nearest(block.dataset.levels.split(" "), want);
+    block.querySelectorAll(".level").forEach((p) => p.classList.toggle("shown", p.dataset.level === level));
+    block.querySelectorAll(".levels button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.level === level)));
+  });
+};
+let level = "201";
+try { level = localStorage.getItem("cg-level") || level; } catch (_) {}
+showLevel(level);
+document.querySelectorAll(".levels button").forEach((b) =>
+  b.addEventListener("click", () => {
+    try { localStorage.setItem("cg-level", b.dataset.level); } catch (_) {}
+    showLevel(b.dataset.level);
+  }));

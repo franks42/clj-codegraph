@@ -8,6 +8,7 @@
   Request:  {:op kw :args map :repo path? :snap id? :req-id str}
   Response: {:ok result :ms n :snap id :req-id str} or {:error msg :type kw :data map :req-id str}"
   (:require [clj-codegraph.effects :as fx]
+            [clj-codegraph.explain :as explain]
             [clj-codegraph.git :as git]
             [clj-codegraph.index :as index]
             [clj-codegraph.jobs :as jobs]
@@ -131,6 +132,10 @@
              (throw (ex-info (str "no such job: " (:id args)) {:type :not-found})))
     :jobs (let [js (jobs/jobs queue)]
             {:total (count js) :items (mapv job-view (take (or (:limit args) 20) js))})
+    ;; explanations (graph-only data): small writes straight through the single committer
+    :explain-add (explain/add! conn (full-context (d/db conn) (snapshot-for req)) args)
+    :explain-review (explain/review! conn (d/db conn) args)
+    :explain (explain/explanations (full-context (d/db conn) (snapshot-for req)) args)
     :diff (let [db (d/db conn)]
             (query/diff (full-context db (or (:from args) (throw (ex-info "diff needs :from" {:type :bad-request}))))
                         (full-context db (or (:to args) (snapshot-for req)))

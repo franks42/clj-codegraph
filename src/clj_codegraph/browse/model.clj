@@ -125,6 +125,34 @@
 (defn- known-in [project-vars sym]
   (let [s (strip-arity sym)] (when (project-vars s) s)))
 
+;;; ---------------------------------------------------------------- explanations
+
+(def level-order ["101" "201" "301" "ai"])
+
+(defn explanations
+  "Stored explanations of a namespace or var, as {aspect {level item}}: per aspect
+  (:overview, :thread) and level, the newest one written for the code as it is now,
+  else the newest one at all (then :current? is false)."
+  [ask kind target]
+  (let [items (:items (ask :explain {:target-kind kind :target (str target)}))]
+    (->> (group-by (juxt :expl/aspect :expl/level) items)
+         (reduce (fn [m [[aspect level] xs]]
+                   (let [x (or (first (filter :current? xs)) (first xs))]
+                     (assoc-in m [aspect level]
+                               {:key (:expl/key x) :text (:expl/text x) :author (:expl/author x)
+                                :basis (:expl/basis x) :created-at (:expl/created-at x)
+                                :current? (:current? x) :reviews (:reviews x)})))
+                 {}))))
+
+(defn- explained-vars
+  "The vars of ns that have explanations in this repo."
+  [ask ns]
+  (set (map first (q ask '[:find ?t :in $ % ?snap ?ns
+                           :where [?s :snap/id ?snap] [?s :snap/repo ?r] [?r :repo/path ?p]
+                           [?e :expl/repo ?p] [?e :expl/target-kind :var] [?e :expl/target ?t]
+                           [(namespace ?t) ?n] [(= ?n ?ns)]]
+                     (str ns)))))
+
 ;;; ---------------------------------------------------------------- one namespace
 
 (defn- vars-in [ask ns]
@@ -159,16 +187,18 @@
         out (distinct (for [[f t] edges :when (= f ns)] t))
         users (neighbours (for [[f t] edges :when (and (= t ns) (nss f))] f))
         vars (vars-in ask ns)
-        fx (into {} (pmap (fn [{:keys [fqn]}] [fqn (all-effects (effects-of ask fqn))]) vars))]
+        fx (into {} (pmap (fn [{:keys [fqn]}] [fqn (all-effects (effects-of ask fqn))]) vars))
+        explained (explained-vars ask ns)]
     {:ns ns
      :doc (:doc info)
+     :explanations (explanations ask :ns ns)
      :paths (:paths info)
      :uses (neighbours (filter nss out))
      :external (vec (by-str (remove nss out)))
      :used-by (vec (remove :test? users))
      :tested-by (vec (filter :test? users))
      :vars (mapv (fn [{:keys [fqn] :as v}]
-                   (assoc v :effects (fx fqn) :summary (effect-summary (fx fqn))))
+                   (assoc v :effects (fx fqn) :summary (effect-summary (fx fqn)) :explained? (contains? explained fqn)))
                  vars)}))
 
 ;;; ---------------------------------------------------------------- source with links
@@ -264,6 +294,7 @@
     {:fqn fqn
      :ns (symbol (namespace fqn))
      :name (symbol (name fqn))
+     :explanations (explanations ask :var fqn)
      ;; one entry per place and text: a .cljc var is the same source for :clj and :cljs
      :definitions (vec (for [[[path row source] g] (sort-by (comp vec (partial take 2) key)
                                                             (group-by (juxt :path :row :source) (:items d)))

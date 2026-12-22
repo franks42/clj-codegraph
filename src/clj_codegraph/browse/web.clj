@@ -67,6 +67,9 @@
 (def ^:private ^:dynamic *base*
   "Path prefix of the project being shown, /p/<id>. Bound while a page renders."
   "")
+(def ^:private ^:dynamic *here*
+  "The namespace of the page being rendered: links into it show the short name."
+  nil)
 (defn- ns-url [n] (str *base* "/ns?name=" (enc n)))
 (defn- var-url [f] (str *base* "/var?name=" (enc f)))
 
@@ -172,6 +175,99 @@
                        :aria-label "Search names and docs"}]])]
           [:main body]]])))
 
+;;; ---------------------------------------------------------------- explanations
+
+(def ^:private inline-re
+  #"`[^`\n]+`|\*\*[^*\n]+\*\*|\[\[[^\]\n]+\]\]|(?<![\w`])_[^_\n]+_(?![\w`])")
+
+(defn- inline
+  "Markdown inline text: `code`, **bold**, _italic_, and [[target]] or [[target|text]]
+  links to a var (with a /) or a namespace."
+  [s]
+  (let [m (re-matcher inline-re s)]
+    (loop [pos 0 out []]
+      (if (.find m)
+        (let [t (.group m) b (.start m)
+              node (case (first t)
+                     \` [:code (subs t 1 (dec (count t)))]
+                     \* [:strong (inline (subs t 2 (- (count t) 2)))]
+                     \_ [:em (inline (subs t 1 (dec (count t))))]
+                     \[ (let [[target label] (str/split (subs t 2 (- (count t) 2)) #"\|" 2)]
+                          [:a.mono {:href (if (str/includes? target "/") (var-url target) (ns-url target))}
+                           (or label (let [[n v] (str/split target #"/" 2)] (if (and v (= n (str *here*))) v target)))]))]
+          (recur (.end m) (cond-> out (< pos b) (conj (subs s pos b)) true (conj node))))
+        (seq (cond-> out (< pos (count s)) (conj (subs s pos))))))))
+
+(defn- table-row [line] (map str/trim (str/split (str/replace line #"^\s*\||\|\s*$" "") #"\|")))
+
+(defn markdown
+  "The Markdown explanations are written in: paragraphs, headings, lists, tables
+  and fenced code. Everything goes through hiccup, so it is escaped."
+  [text]
+  (loop [lines (str/split-lines text) out []]
+    (if-let [l (first lines)]
+      (cond
+        (str/blank? l) (recur (rest lines) out)
+        (str/starts-with? l "```")
+        (let [[body more] (split-with #(not (str/starts-with? % "```")) (rest lines))]
+          (recur (rest more) (conj out [:pre.snippet [:code (code (str/join "\n" body) [])]])))
+        (re-find #"^#{1,4} " l)
+        (recur (rest lines) (conj out [:h4 (inline (str/replace l #"^#+ " ""))]))
+        (str/starts-with? l "|")
+        (let [[rows more] (split-with #(str/starts-with? % "|") lines)
+              [head _ & body] rows]
+          (recur more (conj out [:div.wide [:table [:thead [:tr (for [c (table-row head)] [:th (inline c)])]]
+                                            [:tbody (for [row body] [:tr (for [c (table-row row)] [:td (inline c)])])]]])))
+        (re-find #"^(- |\d+\. )" l)
+        (let [ordered? (re-find #"^\d" l)
+              [items more] (split-with #(re-find #"^(- |\d+\. |  )" %) lines)
+              ;; an indented line continues the item above it
+              grouped (reduce (fn [acc x] (if (re-find #"^  " x) (conj (pop acc) (str (peek acc) " " (str/trim x))) (conj acc x))) [] items)]
+          (recur more (conj out [(if ordered? :ol :ul) (for [i grouped] [:li (inline (str/replace i #"^(- |\d+\. )" ""))])])))
+        :else
+        (let [[para more] (split-with #(not (or (str/blank? %) (re-find #"^(```|#{1,4} |\||- |\d+\. )" %))) lines)]
+          (recur more (conj out [:p (inline (str/join " " para))]))))
+      (seq out))))
+
+(def ^:private level-names {"101" "101 · the idea" "201" "201 · how it works" "301" "301 · in depth" "ai" "for AI agents"})
+
+(defn- date [ms] (str (.toLocalDate (.atZone (java.time.Instant/ofEpochMilli ms) (java.time.ZoneId/systemDefault)))))
+
+(defn- provenance [{:keys [author created-at current? reviews basis]}]
+  (list
+   (when-not current?
+     [:p.stale "Written for an earlier version of this code: it may no longer be right."])
+   [:p.prov {:title (or basis "")}
+    (str "Written by " author " on " (date created-at) ". ")
+    (if (seq reviews)
+      (str "Reviewed " (counted (count reviews) "time") ": "
+           (str/join ", " (for [[v n] (frequencies (map :review/verdict reviews))] (str n " " (str/replace (name v) "-" " ")))) ".")
+      "Not reviewed yet.")]))
+
+(defn- explanation-block
+  "One aspect's explanations with a level switch. Without JavaScript every level shows."
+  [title by-level]
+  (when (seq by-level)
+    [:section.explain {:data-levels (str/join " " (filter by-level ["101" "201" "301" "ai"]))}
+     [:div.explain-head
+      [:h2 title]
+      [:div.levels {:role "group" :aria-label "Reading level"}
+       (for [l ["101" "201" "301" "ai"] :when (by-level l)]
+         [:button {:type "button" :data-level l :aria-pressed "false"} (if (= l "ai") "AI" l)])]]
+     (for [l ["101" "201" "301" "ai"] :let [x (by-level l)] :when x]
+       [:div.level {:data-level l}
+        [:p.level-name (level-names l)]
+        (markdown (:text x))
+        (provenance x)])]))
+
+(defn- explanations-html
+  "here: the namespace of the page, for short link names."
+  [{:keys [overview thread]} here]
+  (binding [*here* here]
+    ;; rendered now, while *here* is bound
+    (h/raw (str (h/html (explanation-block "Explanation" overview)
+                        (explanation-block "Thread of work" thread))))))
+
 ;;; ---------------------------------------------------------------- pages
 
 (defn- projects-html [projects]
@@ -224,16 +320,19 @@
   [:div.wide
    [:table
     [:thead [:tr [:th "Name"] [:th "Kind"] [:th "Side effects"] [:th "What it says it does"]]]
-    [:tbody (for [{:keys [fqn doc defined-by effects summary]} vars]
-              [:tr [:td (var-link fqn (namespace fqn))] [:td.dim (str defined-by)]
+    [:tbody (for [{:keys [fqn doc defined-by effects summary explained?]} vars]
+              [:tr [:td (var-link fqn (namespace fqn)) (when explained? [:span.badge.explained "explained"])] [:td.dim (str defined-by)]
                [:td (effect-badges summary effects)] [:td.what doc]])]]])
 
-(defn- namespace-html [opts {:keys [ns doc paths uses external used-by tested-by vars]}]
+(defn- namespace-html [opts {:keys [ns doc paths uses external used-by tested-by vars explanations]}]
   (let [{private true public false} (group-by (comp boolean :private?) vars)]
     (layout opts (str ns) [(str ns)] nil
             [:h1.mono (str ns)]
             [:p.dim (str/join ", " paths)]
-            (docstring-html doc)
+            (explanations-html explanations ns)
+            (if (seq explanations)
+              [:details [:summary "Docstring"] (docstring-html doc)]
+              (docstring-html doc))
             [:section.flow
              [:div [:h2 "Used by"]
               (neighbour-list used-by "No other code in this project.")
@@ -279,7 +378,7 @@
      (when (seq tests)
        [:details [:summary (str "In " (counted (count tests) "test namespace"))] (map group tests)])]))
 
-(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests]}]
+(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests explanations]}]
   (let [d (first definitions)]
     (layout opts (str fqn) [(ns-link ns) [:span.mono (str name)]] nil
             [:h1.mono (str name)]
@@ -290,6 +389,7 @@
               [:pre.usage (str/join "\n" (for [a (:arglists d)]
                                            (let [inner (str/replace a #"(?s)^\[|\]$" "")]
                                              (str "(" name (when (seq inner) " ") inner ")"))))])
+            (explanations-html explanations ns)
             [:section [:h2 "Source"]
              (for [{:keys [path row source links langs]} definitions]
                (list (when (< 1 (count definitions)) [:p.dim (str/join ", " (map clojure.core/name langs))])

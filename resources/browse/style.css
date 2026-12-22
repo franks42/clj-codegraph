@@ -73,3 +73,22 @@ dl { margin: 0; } dt { margin-top: 8px; } dd { margin: 2px 0 0; overflow-wrap: a
   main { padding: 16px; } header { padding: 10px 16px; } header form, input { width: 100%; }
   .flow { grid-template-columns: 1fr; }
 }
+.explain { margin-top: 28px; padding: 4px 20px 12px; background: var(--panel); border-radius: 8px; max-width: 86ch; }
+.explain-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.explain-head h2 { margin: 14px 0 6px; }
+.levels { display: flex; gap: 4px; }
+.levels button { padding: 3px 11px; font: 13px/20px system-ui, sans-serif; color: var(--text); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.levels button[aria-pressed="true"] { color: var(--bg); background: var(--text); border-color: var(--text); }
+.level + .level { border-top: 1px solid var(--line); margin-top: 12px; }
+.js .level { display: none; } .js .level.shown { display: block; border-top: 0; margin-top: 0; }
+.js .level-name { display: none; }
+.level-name { margin: 12px 0 0; color: var(--dim); font-size: 13px; }
+.explain p, .explain li { line-height: 1.6; }
+.explain code { padding: 0 3px; background: var(--bg); border-radius: 3px; }
+.explain pre.snippet { overflow-x: auto; padding: 10px 12px; background: var(--bg); border-radius: 6px; line-height: 1.5; }
+.explain pre.snippet code { padding: 0; background: none; }
+.explain h4 { margin: 16px 0 4px; font-size: 14px; }
+.prov { margin-top: 14px; color: var(--dim); font-size: 13px; }
+.stale { padding: 6px 10px; border-left: 3px solid var(--effect); color: var(--effect); }
+.badge.explained { margin-left: 8px; color: var(--link); }

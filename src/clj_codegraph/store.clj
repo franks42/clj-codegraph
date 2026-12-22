@@ -134,7 +134,25 @@
    :write/outcome    {:db/valueType :db.type/keyword}
    :write/changes    {:db/valueType :db.type/long}
    :write/at         {:db/valueType :db.type/long}
-   :write/job        {:db/valueType :db.type/ref}})
+   :write/job        {:db/valueType :db.type/ref}
+   ;; explanations (clj-codegraph.explain): immutable, keyed by content, pinned to code
+   :expl/key         {:db/valueType :db.type/string :db/unique :db.unique/identity}
+   :expl/repo        {:db/valueType :db.type/string}
+   :expl/target-kind {:db/valueType :db.type/keyword}
+   :expl/target      {:db/valueType :db.type/symbol}
+   :expl/aspect      {:db/valueType :db.type/keyword}
+   :expl/level       {:db/valueType :db.type/string}
+   :expl/text        {:db/valueType :db.type/string}
+   :expl/pin         {:db/valueType :db.type/string}
+   :expl/author      {:db/valueType :db.type/string}
+   :expl/basis       {:db/valueType :db.type/string}
+   :expl/created-at  {:db/valueType :db.type/long}
+   :review/key       {:db/valueType :db.type/string :db/unique :db.unique/identity}
+   :review/expl      {:db/valueType :db.type/ref}
+   :review/author    {:db/valueType :db.type/string}
+   :review/verdict   {:db/valueType :db.type/keyword}
+   :review/notes     {:db/valueType :db.type/string}
+   :review/created-at {:db/valueType :db.type/long}})
 
 (defn open [dir] (d/get-conn dir schema))
 (defn close [conn] (d/close conn))

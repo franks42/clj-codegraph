@@ -2,6 +2,10 @@
   "The browsing page: the model on its own, and bin/cg-browse (bb) against a daemon on
   a temp socket."
   (:require [clj-codegraph.browse.model :as model]
+            [clj-codegraph.explain :as explain]
+            [clj-codegraph.index :as index]
+            [clj-codegraph.query :as q]
+            [datalevin.core :as d]
             [clj-codegraph.jobs :as jobs]
             [clj-codegraph.server :as server]
             [clj-codegraph.store :as store]
@@ -69,6 +73,21 @@
               (is (str/includes? body "brand-new"))
               (is (str/includes? body "&lt;script&gt;alert"))
               (is (not (str/includes? body "<script>alert")))))
+          (testing "explanations: stored ones show, with Markdown rendered and escaped"
+            (let [ctx (q/context (d/db conn) (:snap (index/index-snapshot! conn {:repo repo :kind :worktree})))]
+              (explain/add! conn ctx {:items [{:target-kind :var :target "fx.util/helper" :level "201" :author "test"
+                                               :text "Uses [[fx.util/helper|itself]] and [[fx.util]], `x<y` **b** _i_ snake_case.\n\n- one\n  more\n- two\n\n```clojure\n(f \"<s>\")\n```"}]}))
+            (Thread/sleep 1100)
+            (let [[status body] (get* (str base "/var?name=fx.util%2Fhelper"))]
+              (is (= 200 status))
+              (is (not (str/includes? body "Thread of work")) "only when there is one")
+              (is (re-find #"href=\"/p/[^\"]+/var\?name=fx.util%2Fhelper\">itself</a>" body))
+              (is (re-find #"href=\"/p/[^\"]+/ns\?name=fx.util\">fx.util</a>" body))
+              (is (str/includes? body "<code>x&lt;y</code> <strong>b</strong> <em>i</em> snake_case"))
+              (is (str/includes? body "<li>one more</li><li>two</li>"))
+              (is (str/includes? body "&lt;s&gt;"))
+              (is (str/includes? body "Written by test on"))
+              (is (str/includes? body "Not reviewed yet."))))
           (testing "what isn't there"
             (is (= 404 (first (get* (str base "/var?name=fx.util%2Fnope")))))
             (is (= 404 (first (get* "/p/nope/"))))
