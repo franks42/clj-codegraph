@@ -245,9 +245,11 @@ Open question O1: should usages be entities, or only `:var/calls` / `:var/refs` 
 ### 7.1 Why it matters here
 
 - **Agent safety.** Pure functions can be evaluated in a REPL without approval, which helps agents explore. Impure ones need care.
-- **Refactoring and impact.** Moving, reordering, memoizing or caching are safe for pure code.
+- **Refactoring and impact.** Moving, reordering, memoizing or caching are safe for pure code _when its arguments are immutable values (see below)_.
 - **Testing.** Pure functions are the natural targets for generated property tests.
 - **Later stages.** With evaluation-gated edits (§10), purity decides what a validation load is allowed to run.
+
+**What `:pure` means** (Frank, 2026-12-22): calling the function changes nothing outside it, and the same argument values give the same result. An argument's value is its contents at the call, so reading an array or Java collection it is given is no effect. Making a mutable object that leaves the function is (`:state/new`), changing one is (`:state/write`), and so is reading state it isn't given (`:state/read`: atoms, dynamic vars, the default locale, loaded protocol extensions). **Arrays are values** (Frank, 2026-12-22): judge by intent, not by Clojure's `=`. `(= (byte-array [1]) (byte-array [1]))` is false, because `=` compares arrays by identity, yet any function given either array returns the same result. So making or copying an array adds nothing; writing to one that came from outside the function is `:state/write`, which catches arrays used as buffers where they are filled. `:state/new` is for reference types, whose identity is the point: `atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`, a regex `Matcher`. A pure function may still throw or never return. A cached result stays right only while the arguments keep their values, which immutable values do; run even pure functions with time and output limits (O6).
 
 ### 7.2 Effects are a set, not a flag
 
@@ -264,6 +266,8 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:state/read` | `deref`/`@` of an atom, ref or volatile (makes the result depend on time) |
 | `:state/define` | `intern`, runtime `def`, `create-ns`, `remove-ns` |
 | `:nondet` | `rand`, `rand-int`, `rand-nth`, `shuffle`, `random-uuid`, `System/currentTimeMillis`, `System/nanoTime`, `java.time` "now" |
+| `:nondet/run` | the same within one run, may differ between runs: `hash` (identity hashes). _Added 2026-12-22, not wired yet_ |
+| `:state/new` | returns a new reference type on every call: `atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`. Not arrays, which count as values (§7.1). Dropped when the object never leaves the function. _Added 2026-12-22, not wired yet_ |
 | `:concurrency` | `future`, `thread`, `pmap`, `promise`/`deliver`, `core.async` puts/takes |
 | `:eval` | `eval`, `load-string`, `load-file`, runtime `require` / `requiring-resolve` |
 | `:unknown/java` | Java interop not on the allow-list (`Math/*` and `String` methods are allowed) |
@@ -271,7 +275,7 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:unknown/param` | the function calls one of its own parameters or locals (higher-order) |
 | `:unknown/dispatch` | a multimethod or protocol call where not all implementations are known |
 
-**Derived views:** `:pure` = empty set. `:pure-modulo-logging` = only `:io/log` (and optionally `:io/console`). `:deterministic` = no `:state/read`, `:nondet` or I/O. `:unknown` = only `:unknown/*` effects. Views are queries, not stored labels.
+**Derived views:** `:pure` = empty set. `:pure-modulo-logging` = only `:io/log` (and optionally `:io/console`). `:deterministic` = no `:state/read`, `:nondet`, `:nondet/run`, `:state/new` or I/O. `:nondet/run` and `:state/new` change nothing, so they don't need approval to run (O6), though they aren't `:pure`. `:unknown` = only `:unknown/*` effects. Views are queries, not stored labels.
 
 ### 7.3 Local effects
 

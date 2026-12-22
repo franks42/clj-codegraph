@@ -167,6 +167,8 @@ Then consider the same rule for local atoms and volatiles (design §7.5 lists th
 
 - Is a function that *returns* a new mutable object pure (`fresh-marker`, `new-gate`)? Klara calls it `:fresh` and safe to run; signet's docstrings call it impure. Suggestion: no effect, because calling it changes nothing.
 - Should writing to an argument be its own effect, such as `:state/write-arg`? It tells a caller that passing a private copy is safe. Suggestion: not yet; use `:state/write`.
+- _Answered (Frank, 2026-12-22, in `core-table-review.md`):_ a function returning a new mutable object isn't pure; it gets the new effect `:state/new`. _Narrowed the same day (Q22):_ only reference types; arrays count as values. Writing to an argument is plain `:state/write` for now.
+- _Answered (Frank, 2026-12-22, Q17):_ P0-b also drops `:state/new` when the new object never leaves the function. _Answered (Frank, 2026-12-22, Q20):_ reading an argument is no effect: pure means the same argument values give the same result (design §7.1).
 
 ### P0-c. Tests that look for false pures
 
@@ -278,7 +280,7 @@ Accept P0 when:
 
 - no function in appendix A's "must not be" and "must be" groups is `:pure` (except `w-sort-array`, see its note), and the "must stay" group still is;
 - `wipe!` and `destroy-material!` have `:state/write`;
-- `le-bytes->bigint`, `aead-nonce` and `vault.file/nonce` are `:pure`;
+- ~~`le-bytes->bigint`, `aead-nonce` and `vault.file/nonce` are `:pure`;~~ _changed 2026-12-22 (Q21, Q22 in `core-table-review.md`):_ all three are `:pure` again, since arrays count as values (design §7.1);
 - S4 stays at 0 false pure and at most 20% unknown-only;
 - `:unknown/core` is 0 on the three repos, or each remaining name is listed in `notes.md`.
 

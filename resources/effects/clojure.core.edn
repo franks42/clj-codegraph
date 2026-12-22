@@ -33,7 +33,8 @@
   intern #{:state/define} create-ns #{:state/define} remove-ns #{:state/define} ns-unmap #{:state/define}
   rand #{:nondet} rand-int #{:nondet} rand-nth #{:nondet} shuffle #{:nondet} random-uuid #{:nondet}
   random-sample #{:nondet}
-  agent #{:concurrency} await #{:concurrency} await-for #{:concurrency} promise #{:concurrency}
+  ;; agent and promise also add :state/new (Frank, 2026-12-22, Q13/Q14), on top of the seed's :concurrency
+  agent #{:concurrency :state/new} await #{:concurrency} await-for #{:concurrency} promise #{:concurrency :state/new}
   deliver #{:concurrency} future-call #{:concurrency} future-cancel #{:concurrency} pmap #{:concurrency}
   pcalls #{:concurrency} shutdown-agents #{:concurrency}
   eval #{:eval} load #{:eval} load-file #{:eval} load-string #{:eval} require #{:eval} use #{:eval}
@@ -64,7 +65,7 @@
   ;; read and read-string can also run code through #=() while *read-eval* is true, the default
   read {0 #{:io/console :eval} :else #{:state/read :state/write :unknown/java :eval}}
   read+string {0 #{:io/console :eval} :else #{:state/read :state/write :unknown/java :eval}}
-  read-string #{:eval}
+  read-string #{:eval :state/read}
 
   ;; ---- new: write to a given writer, through an open multimethod ----
   print-method #{:state/write :unknown/java} print-dup #{:state/write :unknown/java}
@@ -129,6 +130,34 @@
   load-reader #{:eval} compile #{:eval :io/fs} macroexpand #{:eval} macroexpand-1 #{:eval}
   test #{:eval} ; runs the function in the var's :test metadata
 
+  ;; ---- new: make a new reference type (Frank, 2026-12-22, Q4/Q13/Q14/Q22) ----
+  ;; things made to change or be advanced: every call returns a new identity, and that identity is the point.
+  ;; P0-b drops :state/new when the object never leaves the function.
+  ;; Arrays are not here: they are values (Q22), so the array makers, aclone and amap are pure.
+  ;; atom, ref and agent exist for concurrency, so they also get :concurrency; volatile! is for one thread
+  atom #{:state/new :concurrency} ref #{:state/new :concurrency}
+  volatile! #{:state/new} transient #{:state/new} re-matcher #{:state/new} chunk-buffer #{:state/new}
+
+  ;; ---- new: read runtime state the function isn't given (Frank, 2026-12-22, Q5/Q6) ----
+  ;; depend on which protocol extensions are loaded
+  satisfies? #{:state/read} extends? #{:state/read} find-protocol-impl #{:state/read}
+  find-protocol-method #{:state/read}
+  ;; two arguments use the global hierarchy, three take one as an argument
+  isa? {2 #{:state/read} :else #{}}
+  ;; read *print-…* vars and go through the open print-method; no arity takes those as arguments
+  pr-str #{:state/read} print-str #{:state/read} prn-str #{:state/read} println-str #{:state/read}
+  ;; String/format uses the JVM's default locale
+  format #{:state/read}
+  *clojure-version* #{:state/read}
+
+  ;; ---- new: internal writes ----
+  ;; set!s the protocol function's method cache; only protocol functions call it
+  -cache-protocol-fn #{:state/write}
+
+  ;; ---- new: the same within one run, may differ between runs (Frank, 2026-12-22, Q7) ----
+  ;; objects without their own hashCode get an identity hash
+  hash #{:nondet/run} hash-ordered-coll #{:nondet/run} hash-unordered-coll #{:nondet/run}
+
   ;; ---- new: call Java methods we can't see ----
   bean #{:unknown/java} construct-proxy #{:unknown/java}}
 
@@ -181,42 +210,44 @@
              defstruct deftype extend-protocol extend-type gen-class gen-interface import ns refer-clojure]}
 
  :pure
- [* *' + +' - -' / < <= = == > >= *clojure-version*
-  ->ArrayChunk ->Eduction ->Vec ->VecNode ->VecSeq -cache-protocol-fn EMPTY-NODE Inst NaN? PrintWriter-on
-  StackTraceElement->vec Throwable->map abs accessor aclone aget alength any? apply array-map assoc assoc-in
-  associative? atom bases bigdec bigint biginteger bit-and bit-and-not bit-clear bit-flip bit-not bit-or
-  bit-set bit-shift-left bit-shift-right bit-test bit-xor boolean boolean-array boolean? booleans
-  bounded-count butlast byte byte-array bytes bytes? cast cat char char-array char-escape-string
-  char-name-string char? chars chunk-buffer chunk-cons chunk-first chunk-next chunk-rest chunked-seq? class
+ [* *' + +' - -' / < <= = == > >=
+  ->ArrayChunk ->Eduction ->Vec ->VecNode ->VecSeq EMPTY-NODE Inst NaN? PrintWriter-on
+  StackTraceElement->vec Throwable->map abs accessor aget alength any? apply array-map assoc assoc-in
+  associative? bases bigdec bigint biginteger bit-and bit-and-not bit-clear bit-flip bit-not bit-or
+  bit-set bit-shift-left bit-shift-right bit-test bit-xor boolean boolean? booleans
+  bounded-count butlast byte bytes bytes? cast cat char char-escape-string
+  char-name-string char? chars chunk-cons chunk-first chunk-next chunk-rest chunked-seq? class
   class? clojure-version coll? comp comparator compare complement completing concat conj cons constantly
   contains? count counted? create-struct cycle dec dec' decimal? dedupe default-data-readers delay?
-  denominator disj dissoc distinct distinct? doall dorun double double-array double? doubles drop drop-last
+  denominator disj dissoc distinct distinct? doall dorun double double? doubles drop drop-last
   drop-while eduction empty empty? ensure-reduced even? every-pred every? ex-cause ex-data ex-info ex-message
-  extends? false? ffirst filter filterv find find-protocol-impl find-protocol-method first flatten float
-  float-array float? floats fn? fnext fnil format frequencies future? get get-in group-by halt-when
-  hash hash-combine hash-map hash-ordered-coll hash-set hash-unordered-coll ident? identical? identity ifn?
-  inc inc' indexed? infinite? inst-ms inst-ms* inst? instance? int int-array int? integer? interleave
-  interpose into into-array ints isa? iterate iteration juxt keep keep-indexed key keys keyword keyword? last
-  list list* list? long long-array longs make-array make-hierarchy map map-entry? map-indexed map? mapcat
+  false? ffirst filter filterv find first flatten float
+  float? floats fn? fnext fnil frequencies future? get get-in group-by halt-when
+  hash-combine hash-map hash-set ident? identical? identity ifn?
+  inc inc' indexed? infinite? inst-ms inst-ms* inst? instance? int int? integer? interleave
+  interpose into ints iterate iteration juxt keep keep-indexed key keys keyword keyword? last
+  list list* list? long longs make-hierarchy map map-entry? map-indexed map? mapcat
   mapv max max-key memoize merge merge-with meta method-sig min min-key mix-collection-hash mod munge name
   namespace namespace-munge nat-int? neg-int? neg? next nfirst nil? nnext not not-any? not-empty not-every?
-  not= nth nthnext nthrest num number? numerator object-array odd? parse-boolean parse-double parse-long
+  not= nth nthnext nthrest num number? numerator odd? parse-boolean parse-double parse-long
   parse-uuid partial partition partition-all partition-by partitionv partitionv-all peek pop pos-int? pos?
-  pr-str primitives-classnames print-str println-str prn-str proxy-name qualified-ident? qualified-keyword?
-  qualified-symbol? quot range ratio? rational? rationalize re-matcher re-matches re-pattern re-seq
-  reader-conditional reader-conditional? record? reduce reduce-kv reduced reduced? reductions ref rem remove
-  repeat repeatedly replace replicate rest reverse reversible? rseq rsubseq run! satisfies? second
-  select-keys seq seq-to-map-for-destructuring seq? seqable? sequence sequential? set set? short short-array
+  primitives-classnames proxy-name qualified-ident? qualified-keyword?
+  qualified-symbol? quot range ratio? rational? rationalize re-matches re-pattern re-seq
+  reader-conditional reader-conditional? record? reduce reduce-kv reduced reduced? reductions rem remove
+  repeat repeatedly replace replicate rest reverse reversible? rseq rsubseq run! second
+  select-keys seq seq-to-map-for-destructuring seq? seqable? sequence sequential? set set? short
   shorts simple-ident? simple-keyword? simple-symbol? some some-fn some? sort sort-by sorted-map
   sorted-map-by sorted-set sorted-set-by sorted? special-symbol? split-at split-with splitv-at str string?
   struct struct-map subs subseq subvec supers symbol symbol? tagged-literal tagged-literal? take take-last
-  take-nth take-while to-array to-array-2d trampoline transduce transient tree-seq true? type unchecked-add
+  take-nth take-while trampoline transduce tree-seq true? type unchecked-add
   unchecked-add-int unchecked-byte unchecked-char unchecked-dec unchecked-dec-int unchecked-divide-int
   unchecked-double unchecked-float unchecked-inc unchecked-inc-int unchecked-int unchecked-long
   unchecked-multiply unchecked-multiply-int unchecked-negate unchecked-negate-int unchecked-remainder-int
   unchecked-short unchecked-subtract unchecked-subtract-int unquote unquote-splicing unreduced
   unsigned-bit-shift-right update update-in update-keys update-vals uri? uuid? val vals var? vary-meta vec
-  vector vector-of vector? volatile! volatile? with-bindings* with-meta xml-seq zero? zipmap]
+  vector vector-of vector? volatile? with-bindings* with-meta xml-seq zero? zipmap
+  ;; arrays are values (Q22): making or copying one adds nothing; writing to one is :state/write
+  aclone boolean-array byte-array char-array double-array float-array int-array long-array short-array object-array make-array into-array to-array to-array-2d]
 
  ;; Special forms aren't public names, but clj-kondo reports them as clojure.core calls,
  ;; so they have to be listed or every `if` becomes unknown.
@@ -226,18 +257,18 @@
   :none [& . case* catch def deftype* do finally fn* if import* let* letfn* loop* monitor-enter monitor-exit
          new quote recur reify* throw try var]}
 
- ;; Names where the draft made a choice that is Frank's to confirm.
+ ;; Names where the draft made a choice for Frank to confirm. All answered on 2026-12-22 (docs/design/core-table-review.md).
  :review
- {sort "sorts a private copy of a collection, but an object array argument in place (primitive arrays are copied); listed pure, to be flagged only when the argument is visibly an outside object array (P0-b)"
-  sort-by "same as sort"
-  aget "reads a mutable array; listed pure, like nth, get, count and seq on a mutable argument"
-  atom "creates a new mutable object; listed pure (also ref, volatile!, transient, the array makers)"
-  satisfies? "depends on which extensions are loaded; listed pure, like any protocol call (also extends?, isa?)"
-  pr-str "goes through the open print-method and reads *print-…* vars; listed pure (also print-str, prn-str, println-str)"
-  hash "differs between runs for objects without their own hashCode; listed pure"
-  read-string "runs code through #=() by default; listed :eval"
-  force "listed :state/read, like deref; D1 now handles only deref (@), so force on a known delay needs the same rule"
-  *out* "reading any dynamic var is listed :state/read"
+ {sort "decided (Frank, 2026-12-22): pure. Changes to a new structure before it is returned are invisible to the caller. An object array argument sorted in place does change the input: flag only when that is visible (P0-b)"
+  sort-by "decided (Frank, 2026-12-22): same as sort"
+  aget "decided (Frank, 2026-12-22, Q20 reverses Q3): pure. Pure means the same argument values give the same result; an array's value is its contents at the call, so reading it is no effect. Making or changing a mutable object is (:state/new, :state/write)"
+  atom "decided (Frank, 2026-12-22, narrowed by Q22): a factory that returns a new reference type on every call is not pure; new effect :state/new (also ref, agent, promise, volatile!, transient, re-matcher, chunk-buffer). Arrays are values, so the array makers are pure"
+  satisfies? "decided (Frank, 2026-12-22, with a question mark): :state/read, since the answer changes when extensions are loaded (also extends?, isa? with two arguments, find-protocol-impl, find-protocol-method)"
+  pr-str "decided (Frank, 2026-12-22): :state/read. No arity takes the *print-…* values as arguments, so it always relies on them (also print-str, prn-str, println-str)"
+  hash "decided (Frank, 2026-12-22): the same within one run, may differ between runs; new effect :nondet/run (also hash-ordered-coll, hash-unordered-coll)"
+  read-string "decided (Frank, 2026-12-22, with a question mark): :eval, since #=() can change the runtime; also :state/read for *read-eval* and the data-reader vars"
+  force "decided (Frank, 2026-12-22): :state/read like deref; on a known delay it needs the same rule as D1"
+  *out* "decided (Frank, 2026-12-22): reading any dynamic var is :state/read"
   persistent! "decided (Frank, 2026-12-22): a transient used only inside a function must not taint it; P0-b covers this, so wire the table in together with P0-b"
-  re-find "with one argument it advances a Matcher; needs the argument count to be looked up, or every re-find looks impure"
-  agent "already seeded as :concurrency, while atom and ref have no effect"}}
+  re-find "decided (Frank, 2026-12-22): with one argument it advances a Matcher, so :state/read and :state/write; with two it uses a private Matcher and stays pure. Needs the lookup by argument count"
+  agent "decided (Frank, 2026-12-22): atom, ref and agent all get :concurrency, the reason they exist, plus :state/new"}}
