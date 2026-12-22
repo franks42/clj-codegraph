@@ -3,7 +3,7 @@
 **For:** Claude Code on Frank's laptop
 **Date:** 2026-12-22. **Based on:** `m1-indexer` at `0497b8d`
 **Source:** a review of [replikativ/klara](https://github.com/replikativ/klara) at `ddaac3b`, a Clojure dialect with its own effect analysis (`src/klara/compile/facts.clj`) and a checker for optimized code
-**Status:** proposals. Only this document and a pointer in `HANDOFF.md` were added; no code or seed table was changed.
+**Status:** proposals. The analysis and its seed table are unchanged. This branch adds this document, a pointer in `HANDOFF.md`, an entry in `notes.md`, and a **draft** `clojure.core` table with its test (`resources/effects/clojure.core.edn`, `core_table_test`). Nothing loads the table yet.
 
 ## Summary
 
@@ -20,9 +20,10 @@ Comparing the two effect analyses turned up false "pure" results in ours. They m
 | **P0-c** | Test against docstring labels and a list of known-impure functions | an independent check that is already in signet |
 | **P1-a** | Pin declarations to what the function calls, not only its own source | closes the stale-declaration error |
 | **P1-b** | State what `:pure` does and doesn't promise | reordering and caching need more than purity |
+| **P1-c** | Effects for the libraries the repos use most | most `:unknown/external` comes from about six libraries |
 | **P2** | Per-parameter effects; a marker for dynamic code | only if the data asks for it |
 
-Do P0-a, P0-b and P0-c as one change. None of this affects the S5 token result. It makes the effect labels on the browsing page and in the fact cards trustworthy.
+Do P0-a, P0-b and P0-c as one change, after Frank has reviewed the draft table. None of this affects the S5 token result. It makes the effect labels on the browsing page and in the fact cards trustworthy.
 
 ## Evidence
 
@@ -120,6 +121,23 @@ The pin covers only the source of `f`. The declaration also drops its call edges
 
 **Watch out:** `:hofs` uses fixed argument positions, which is wrong for some functions. In `(sort xs)` position 0 is the collection; in `(sort f xs)` it is the function. The trial seed got this wrong and may have caused the extra `:unknown/param` on `nrepl-cli/cmd-vars` and `-main`. Make positions depend on the argument count, at least for `sort` and `into`. For `str/replace`, position 2 calls a function only sometimes.
 
+**The draft table** (`resources/effects/clojure.core.edn`) covers all 679 public names of Clojure 1.12.4 plus the special forms. Start with its `:review` map: 13 choices for Frank to confirm. What wiring it in needs:
+
+- **Look up by argument count.** `re-find` with one argument advances a `Matcher`; with two it is pure. `derive`, `read`, `parents` and a few others differ too. The count is already on the usage. Without this, every `re-find` looks impure.
+- **Keep the special forms.** clj-kondo reports `if`, `throw`, `try`, `fn*`, `.` and others as `clojure.core` calls, though they aren't public names. The first trial missed them, and 148 of bb-mcp-server's 704 pure functions stopped being pure, nearly all because of this.
+- **`:calls` replaces `:hofs`** and can also depend on the argument count.
+- **Names that exist only in ClojureScript or Babashka** are looked up under `clojure.core` too and aren't in the table. Expect `:unknown/core` for them on the `:cljs` side.
+
+Measured with the draft converted to today's seed format, using the usual argument count where it matters, plus the `Arrays` entries from appendix B:
+
+| Repo | Pure now | Pure with the draft | Vars whose effects changed | Vars with an unlisted core name |
+| ---- | -------- | ------------------- | -------------------------- | ------------------------------- |
+| signet | 203 | 198 | 23 | 0 |
+| bb-mcp-server | 704 | 704 | 58 | 0 |
+| stroopwafel | 47 | 47 | 0 | 0 |
+
+The five are the same as before, so the safer default costs nothing else on these repos. The docstring comparison is identical to the trial seed's. That also means the measurement says little about the many names these repos never use: those rest on review alone.
+
 ### P0-b. Writes to your own fresh object
 
 Klara separates `:fresh` (writes to objects allocated in this call) from `:shared` (writes to objects that existed before). Suggested rule here:
@@ -168,6 +186,44 @@ For us, `(aget a 0)` and `(nth a 0)` are `:pure`, yet the answer changes when th
 
 For O6 and stage 2, run even `:pure` functions with a time limit and an output limit.
 
+### P1-c. Effects for common libraries
+
+Raised by Frank: annotate a handful of libraries to cover most dependencies. Functions that are unknown because of an external library (non-macro `:clj` vars, each counted once per repo, under one witness, so fixing one library can reveal another behind it):
+
+| Library | Vars | How |
+| ------- | ---- | --- |
+| `uuidv7` | 339 | scan, plus a few annotations |
+| `cedn` | 114 | scan, plus a few annotations |
+| `org.httpkit.server` | 103 | annotate: the work is in Java |
+| `sente-lite` | 100 | scan (not tried) |
+| `statecharts` | 87 | scan (not tried) |
+| `nacljc` | 27 | scan, and annotate the FFI calls |
+
+**Scanning isn't enough by itself.** The existing indexer ran on the current source of four of these in under 10 seconds each:
+
+- `uuidv7`: good. The `extract-*` functions are pure; `uuidv7` has `:nondet` and `:state/write`.
+- `cedn`: 19 of 28 vars are unknown, because of Java calls and function parameters.
+- `http-kit`: `send!` is only `:unknown/java`, and `run-server` lacks `:io/net`.
+- `nacljc`: `random-bytes` isn't `:nondet`, because the randomness comes from libsodium.
+
+So annotate the boundaries (common Java methods, http-kit, FFI calls) and let the scan derive the rest. The whole-namespace entries for `babashka.fs`, `babashka.process`, `babashka.http-client` and `clojure.java.io` are safe but coarse: `babashka.fs/exists?` and `delete` look the same. `cheshire.core` is wrong today (see P0-a).
+
+Scan the version each project uses: signet has `uuidv7` 0.7.3, bb-mcp-server 0.5.0.
+
+**Where the results live** (Frank: why not Datalevin?):
+
+| What | Where | Why |
+| ---- | ----- | --- |
+| Scan results | **Datalevin**, as library snapshots (design §6.1: coordinates + jar SHA) | derived and immutable; shared by every project; can be queried together with the project graph |
+| Hand-written annotations | **EDN in git**, loaded into Datalevin by the daemon | they can't be recomputed; they need review and history; they must survive a database rebuild and ship with the tool |
+
+- The daemon stores annotations as facts with provenance (`:scanned` or `:annotated`) and the hash of the file they came from, so queries only ever read the database.
+- Scanned and annotated effects stay side by side. A difference between them is worth showing.
+- Annotations name the library versions they were checked against. For another version, use them but mark them unverified.
+- The key for cached propagated effects (§6.1) must include the hash of the annotations, not only the dependency closure. Otherwise an edited annotation has no effect.
+
+This is a small part of M4b: a fixed list of libraries, without classpath resolution or a job queue. It needs Frank's go, since M4b was moved behind browsing (2026-12-21). Do it after P0-a, because scans use the same core table.
+
 ### P2. Only if measurements ask for it
 
 - **Per-parameter effects.** Klara records *which* parameters a function calls (`:relative #{0}`), so a caller passing `inc` can still be pure. §7.3 already describes this refinement. After P0-a, count the vars that are unknown only because of `:unknown/param`, then decide. As I read it, Klara doesn't carry this through a second user function either, so it isn't a solution to copy.
@@ -183,10 +239,11 @@ For O6 and stage 2, run even `:pure` functions with a time limit and an output l
 
 ## Order of work and acceptance
 
+0. Frank reviews `resources/effects/clojure.core.edn`, starting with `:review`.
 1. Add appendix A as a failing test, and the docstring script.
 2. P0-a and P0-b together, then bump the analyzer version.
 3. Re-run S4 scoring, the docstring table and the pure/unknown distribution on the three repos. Record them in `notes.md`.
-4. P1-a and P1-b.
+4. P1-a and P1-b. P1-c if Frank says go.
 5. **Stop and report before P2.**
 
 Accept P0 when:
@@ -202,7 +259,7 @@ Accept P1-a when the `a.b` / `a.c` example above flags both `f` and `top`.
 ## Limits of this review
 
 - P0-b and P1-a are designs. Nothing was prototyped.
-- The trial seed was written quickly to measure the problem. Review every line before using it.
+- The trial seed (appendix B) was written quickly to measure the problem. The draft table replaces its `clojure.core` part. A model wrote that table from knowledge of `clojure.core`; the test proves it is complete, not that it is right.
 - Only `:clj` vars were compared. ClojureScript was not.
 - Dependencies were resolved with Maven, with `encore` pinned to 3.173.1 to match what `deps.edn` should select. The daemon, MCP and browse tests weren't run.
 
