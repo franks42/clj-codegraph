@@ -35,7 +35,7 @@ A scratch namespace of small functions (appendix A) was indexed. All of these ca
 
 | Group | Functions called |
 | ----- | ---------------- |
-| Write to an argument (7) | `aset`, `aset-byte`, `Arrays/fill`, `Arrays/sort`, `sort` on an array, `conj!`, `assoc!` |
+| Write to an argument (7) | `aset`, `aset-byte`, `Arrays/fill`, `Arrays/sort`, `sort` on an object array, `conj!`, `assoc!` |
 | Global or runtime state (10) | `derive`, `add-tap`, `remove-method`, `ensure`, `var-get`, `extend`, `gensym`, `in-ns`, `ns-map`, `refer` |
 | I/O (6) | `file-seq`, `line-seq`, `read`, `compile`, `cheshire.core/generate-stream`, `cheshire.core/parse-stream` |
 | Call a function they were handed (8) | `reductions`, `tree-seq`, `complement`, `sort` with a comparator, `walk/postwalk`, `str/replace` with a function, `sequence`, `into` with a transducer |
@@ -159,7 +159,7 @@ This is safe without escape analysis for direct writes: to become visible before
 
 A transient that arrives as a parameter still counts as a write to an argument.
 
-**`sort` works the same way inside,** which is why it stays pure. It copies a collection to a fresh array and sorts the copy. Only when it is given a Java array does it skip the copy and reorder the caller's data. So flag `sort` and `sort-by` only when the argument is visibly an array that came from outside, such as a parameter hinted `^longs`.
+**`sort` works the same way inside,** which is why it stays pure. It copies a collection to a fresh array and sorts the copy. Only an *object* array skips the copy, and then the caller's data is reordered. Checked by running it: a vector, an `ArrayList` and a `long-array` stay as they were; an `object-array` is sorted in place. So flag `sort` and `sort-by` only when the argument is visibly an object array that came from outside, such as a parameter hinted `^objects`.
 
 Then consider the same rule for local atoms and volatiles (design §7.5 lists them as a known weakness). Klara doesn't: any `swap!` is `:shared` there. Treat it as a separate step with its own measurement.
 
@@ -303,7 +303,7 @@ Accept P1-a when the `a.b` / `a.c` example above flags both `f` and `top`.
 (defn w-aset-byte [a] (aset-byte a 0 1))
 (defn w-arrays-fill [^bytes a] (Arrays/fill a (byte 0)))
 (defn w-arrays-sort [^longs a] (Arrays/sort a))
-(defn w-sort-array [a] (sort a))          ; sorts a Java array in place
+(defn w-sort-array [a] (sort a))          ; sorts an object array in place
 (defn w-conj! [t] (conj! t 1))
 (defn w-assoc! [t] (assoc! t :a 1))
 
@@ -343,7 +343,7 @@ Accept P1-a when the `a.b` / `a.c` example above flags both `f` and `top`.
 (defn l-transient [xs] (persistent! (reduce conj! (transient []) xs)))
 ```
 
-`w-sort-array` needs a decision: `sort` is pure for everything except a Java array, and the argument's type usually isn't known. Making every `sort` impure would be wrong. Suggestion: accept it as a documented exception. `l-transient` needs its own rule too: `conj!` is passed as a value there, not called on a local.
+`w-sort-array` needs a decision: `sort` is pure for everything except an object array, and the argument's type usually isn't known. Making every `sort` impure would be wrong. Suggestion: accept it as a documented exception. `l-transient` needs its own rule too: `conj!` is passed as a value there, not called on a local.
 
 ## Appendix B: trial seed additions
 

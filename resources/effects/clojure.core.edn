@@ -228,7 +228,7 @@
 
  ;; Names where the draft made a choice that is Frank's to confirm.
  :review
- {sort "sorts a private copy of a collection, but a Java array argument in place; listed pure, to be flagged only when the argument is visibly an outside array (P0-b)"
+ {sort "sorts a private copy of a collection, but an object array argument in place (primitive arrays are copied); listed pure, to be flagged only when the argument is visibly an outside object array (P0-b)"
   sort-by "same as sort"
   aget "reads a mutable array; listed pure, like nth, get, count and seq on a mutable argument"
   atom "creates a new mutable object; listed pure (also ref, volatile!, transient, the array makers)"
