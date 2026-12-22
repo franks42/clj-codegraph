@@ -718,6 +718,13 @@ Findings about codegraph from the answers:
 - **Found on the way:** the `ns` operation's `:purity` calls a function that only changes state `:deterministic` (`signet.key/clear-key-store!`), because it shows the first matching view. That misleads agents too. The page works from the effect set instead. _Fixed the same day:_ `ns` and fact cards now use `effects/purity` (`:pure`, `:pure-modulo-logging`, `:read-only`, `:unknown`, `:impure`), so `clear-key-store!` is `:impure`.
 - **Follow-ups:** the terminal version; a trial walkthrough.
 
+## False pures from the core default (2026-12-22)
+
+- Found while comparing with Klara's effect analysis; details and proposed fixes in `klara-lessons.md`. A `clojure.core` var missing from the seed counts as pure. On signet that makes `signet.vault/wipe!` and `signet.impl.jvm/destroy-material!` `:pure`, though both overwrite key material.
+- signet's docstrings (`Pure.` / `Impure: …`) are 337 free labels to check against: 4 documented as impure are inferred pure.
+- An `effects.edn` entry pinned to a var's hash stays valid when a callee changes, so the var and its callers can be wrongly pure.
+- Draft table for all of `clojure.core`: `resources/effects/clojure.core.edn`, not loaded yet. **Surprise:** clj-kondo reports special forms (`if`, `throw`, `fn*`, `.`) as `clojure.core` calls, so a table of public names isn't enough.
+
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.

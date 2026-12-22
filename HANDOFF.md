@@ -5,6 +5,8 @@
 **Design:** read `docs/design/architecture.md` first. This file covers *how to proceed*; the design doc covers *what and why*.
 **Status:** the design is still being iterated. Do the spikes (stage 0), report back, and **stop before stage 1 milestones M3+** unless Frank says go.
 
+**Next up (proposed 2026-12-22, for Frank to approve):** `docs/design/klara-lessons.md`, false "pure" results found in the effect analysis, with fixes in priority order.
+
 ---
 
 ## Ground rules
