@@ -228,7 +228,7 @@
 
  ;; Names where the draft made a choice that is Frank's to confirm.
  :review
- {sort "sorts a Java array argument in place; listed pure because arguments are almost never arrays"
+ {sort "sorts a private copy of a collection, but a Java array argument in place; listed pure, to be flagged only when the argument is visibly an outside array (P0-b)"
   sort-by "same as sort"
   aget "reads a mutable array; listed pure, like nth, get, count and seq on a mutable argument"
   atom "creates a new mutable object; listed pure (also ref, volatile!, transient, the array makers)"
@@ -238,6 +238,6 @@
   read-string "runs code through #=() by default; listed :eval"
   force "listed :state/read, like deref; D1 now handles only deref (@), so force on a known delay needs the same rule"
   *out* "reading any dynamic var is listed :state/read"
-  persistent! "makes local transient code impure until P0-b also covers transients"
+  persistent! "decided (Frank, 2026-12-22): a transient used only inside a function must not taint it; P0-b covers this, so wire the table in together with P0-b"
   re-find "with one argument it advances a Matcher; needs the argument count to be looked up, or every re-find looks impure"
   agent "already seeded as :concurrency, while atom and ref have no effect"}}

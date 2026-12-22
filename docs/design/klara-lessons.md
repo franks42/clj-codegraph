@@ -151,6 +151,16 @@ Klara separates `:fresh` (writes to objects allocated in this call) from `:share
 
 This is safe without escape analysis for direct writes: to become visible before the function returns, the array has to be handed to something, and that hand-over must itself show an effect or an unknown. That argument depends on P0-a being in place.
 
+**The same goes for local transients** (Frank, 2026-12-22: a transient used only inside a function must not taint it). `conj!`, `assoc!`, `persistent!` and the others add no effect when the transient was made by `(transient …)` in the same call. The common shapes are:
+
+- a `let` or `loop` local that starts as `(transient …)` and is rebound to the result of `conj!` or `assoc!`;
+- `(reduce conj! (transient []) xs)`, where the function is passed as a value and the starting value is a fresh transient;
+- `persistent!` around either of these.
+
+A transient that arrives as a parameter still counts as a write to an argument.
+
+**`sort` works the same way inside,** which is why it stays pure. It copies a collection to a fresh array and sorts the copy. Only when it is given a Java array does it skip the copy and reorder the caller's data. So flag `sort` and `sort-by` only when the argument is visibly an array that came from outside, such as a parameter hinted `^longs`.
+
 Then consider the same rule for local atoms and volatiles (design §7.5 lists them as a known weakness). Klara doesn't: any `swap!` is `:shared` there. Treat it as a separate step with its own measurement.
 
 **For Frank to decide:**
