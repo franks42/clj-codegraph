@@ -418,10 +418,12 @@
   A multi-arity var also gets :arities {k {:effects :views :why}} (design O12).
   A declared var also gets :inferred, what its code gives without the declaration, and
   :context-changed when a callee gained effects since it was pinned (P1-a).
+  :introduces and :inherits say where each effect comes in: {effect what-does-it} for the
+  ones it brings in itself, {effect [callees]} for the ones it gets from what it calls.
   :pin adds {:hash :context}: what to put next to :effects in effects.edn."
   [ctx {:keys [name ns pin]}]
   (let [fqn (resolved! ctx name ns)
-        {:keys [result graph]} (snapshot-effects ctx)
+        {:keys [result graph] :as computed} (snapshot-effects ctx)
         entries (for [lang [:clj :cljs]
                       :let [node [:var fqn lang] r (get result node)]
                       :when r]
@@ -431,6 +433,7 @@
                              :views (fx/views effs)
                              :source (if (:declared r) :declared :inferred)
                              :why (into (sorted-map) (for [e effs] [e (fx/why-chain result node e)]))}
+                      (seq effs) (merge (fx/origin computed node))
                       (:declared r) (assoc :declared-in (:declared r))
                       ;; per arity, when they differ or the var has several (O12)
                       (seq (arity-nodes result fqn lang))
@@ -465,6 +468,24 @@
 (defn- test-var? [fqn]
   (let [ns (namespace fqn)]
     (or (str/ends-with? ns "-test") (str/includes? ns ".test."))))
+
+(defn- test-fqns
+  "Vars that live in a test directory, or in a namespace named like a test."
+  [{:keys [db fvs path-of]}]
+  (set (for [[f fv] (d/q '[:find ?f ?fv :in $ [?fv ...] :where [?v :var/fv ?fv] [?v :var/fqn ?f]] db fvs)
+             :when (or (test-var? f) (re-find #"(^|/)test/" (str (path-of fv))))]
+         f)))
+
+(defn origins
+  "Where effects come into the project: the vars that introduce one themselves, and how
+  many others inherit it from each, without the tests. :name is an effect (state/write);
+  without it, all known effects, and the unknown/* ones only when asked for."
+  [ctx {:keys [name] :as opts}]
+  (let [wanted (some-> name (str/replace #"^:" "") keyword)
+        test? (test-fqns ctx)
+        {:keys [totals items]} (fx/origins (snapshot-effects ctx)
+                                           (if wanted #{wanted} (complement fx/unknown?)) (complement test?))]
+    (assoc (page items opts) :totals totals)))
 
 (defn impact
   "Everything that can reach a var: transitive callers grouped by namespace, and the tests among them."
@@ -817,4 +838,4 @@
 
 (def ops
   {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
-   :effects effects :impact impact :at at :explore explore :keys map-keys})
+   :effects effects :origins origins :impact impact :at at :explore explore :keys map-keys})

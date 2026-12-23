@@ -363,6 +363,7 @@ All outputs are compact EDN or JSON with hard size limits. They report counts ("
 | `ns-deps` | ns name, direction | namespace dependency edges |
 | `effects` | FQN | effect set, view labels, why-chain per effect, inferred vs declared |
 | `keys` | FQN | map keys read and added, per argument, as paths with lines; what it is passed on to, and what was missed (added 2026-12-22) |
+| `origins` | effect? | where effects come in: the vars that introduce one themselves, what does it, and how many others inherit it from each (added 2026-12-23) |
 | `find` | text | name and docstring search (substring or full-text) |
 | `unused` | ns prefix | vars with no usages (excluding entry points and tests) |
 | `q` | Datalog query | escape hatch, read-only |

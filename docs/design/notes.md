@@ -841,6 +841,16 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 - **Surprise:** checking the verifying texts against the source found a wrong count ("four checks", there are five). No tool would have caught it; it's the kind of mistake a review has to find.
 - **Label dictionary:** `resources/labels.edn` defines every label we show (35: summaries, effects, reasons for unknown, moves of a walk, reading levels). The browsing page shows a definition on hover or keyboard focus and lists them all at `/labels`; `cg labels [LABEL]` prints them. `labels_test` fails when an effect, a summary or a move has no definition.
 
+## Where effects come in (2026-12-23, done: report back)
+
+- **Per function:** `cg effects NAME` has `:introduces` (effect and what does it) and `:inherits` (effect and the callees it comes from). An effect can be in both. On the page an introduced effect is a filled label and an inherited one an outlined label; the hover says from where.
+- **Per project:** `cg origins [EFFECT]`, the MCP tool `origins`, and the page "Where side effects come in". Each place has the number of definitions that inherit the effect from it. Tests are left out. Clojure and ClojureScript are taken together, so the counts are a little higher than in the first measurement.
+- **What counts as introducing:** calling a library function or Java method with the effect, reading a dynamic var, a call the analysis can't follow, or a declaration by hand.
+- **Fixed on the way:** for functions that call each other in a circle, the reason could name a library function that only another member calls. The reason now goes through the member that does it. Effect sets didn't change on the three pinned commits.
+- **Checked:** every effect of all 4,691 entries in the three repos (one per definition and language) is introduced or inherited, and the first step of its reason agrees. The list takes under 0.7 s for bb-mcp-server (2,059 places), including the analysis.
+- **Surprise:** a new page with an old daemon crashed on most pages, because the origins were missing from the answer. The page now works without them and says when the daemon needs a restart. Tests had only covered new with new.
+- **What it shows in signet:** 48 places change state, and 74 more definitions only inherit that. Of the places that read state on the JVM and in ClojureScript, 38 dereference something, but 10 only use `pr-str`, which depends on the `*print-…*` settings, and 3 only `isa?`, which reads the global hierarchy. `signet.vault/throw-locked` is one of them, and 114 definitions inherit from it. Right by our rules (decided 2026-12-22), but not what you look for when you trace state.
+
 ## Open questions
 
 - **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
@@ -860,6 +870,7 @@ From Frank's list of function properties. The definitions are in design §7.1 an
     | stroopwafel   | 71          | 8            | 5                     | 3             | 0             | 0                      |
 
   - **Suggestion:** (1) tell introduced and inherited labels apart on the page and in `cg effects`; (2) a list per project of the functions that introduce an effect, with how many inherit it from each; (3) later, point out long functions that introduce an effect as candidates for a split. As a hint, never as a score.
+  - _Done 2026-12-23: (1) and (2), see "Where effects come in". Open: (3), and whether `pr-str` and `isa?` should stand apart from reading an atom._
 
 - **Walks through the code** (2026-12-22): does stepping through signing help you, is the picture right, and what comes next? The questions are in `walkthroughs.md`, Open questions.
 

@@ -44,6 +44,15 @@
    {:id :concurrency :name "threads" :means "Starts, waits for or controls other threads." :eg "future, pmap"}
    {:id :eval :name "runs code from data" :means "Loads or runs code chosen while the program runs. That code could do anything." :eg "eval, requiring-resolve"}]}
 
+ {:group :origin
+  :title "Where a side effect comes from"
+  :about "A side effect starts somewhere, and every function that calls that place inherits it."
+  :labels
+  [{:id :origin/introduced :name "introduced here" :means "The function brings the side effect in itself: it calls a library function or Java method that has it, or it was declared by hand. Shown as a filled label."
+    :not "Something else it calls may have the same side effect too." :eg "(defn save! [x] (spit \"x.edn\" x))"}
+   {:id :origin/inherited :name "inherited" :means "The function has the side effect only because something it calls, or passes on, has it. Shown as an outlined label."
+    :eg "(defn save-all! [xs] (run! save! xs))"}]}
+
  {:group :unknown
   :title "Why we can't tell"
   :about "Reasons why the analysis can't see everything a function does."

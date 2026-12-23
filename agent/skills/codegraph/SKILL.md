@@ -15,6 +15,7 @@ The project is indexed by codegraph: a graph of its Clojure vars, kept current a
 - **A var's definition, docs and fact card:** `cg def signet.key/kid` (add `--source` for the code). The card has callers by namespace, what it calls, the nearest tests and its effects; often enough without opening the file.
 - **Who uses it, what breaks if it changes:** `cg callers signet.key/kid` (direct; `--depth 2` for callers of callers), `cg impact signet.key/kid` (transitive, grouped by namespace, with the tests that reach it). Use these before renaming or changing a signature, not grep.
 - **Side effects:** `cg effects signet.vault/hmac` before you evaluate anything in a REPL or call it from a test. Empty means pure. `unknown/*` means the analysis can't see (a callback, a protocol, a library): not proven absent.
+- **Where state is changed or I/O happens:** `cg origins state/write` (or `io/fs`, …): the vars that do it themselves, and how many others inherit it from each. `cg effects` says the same for one var (`:introduces`, `:inherits`).
 - **Which map keys a function reads and adds:** `cg keys signet.key/kid`, per argument. Check its `:passed-on`, `:missed` and `:not-covered` before you call the list complete.
 - **From a line number to a var** (a stack trace, a diff hunk): `cg at src/signet/vault.cljc 857`.
 - **Namespaces:** `cg ns signet.vault` (publics with purity), `cg ns-deps signet.vault --direction in`.

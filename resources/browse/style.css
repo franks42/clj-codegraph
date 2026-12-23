@@ -137,3 +137,6 @@ a.badge:hover { text-decoration: none; background: var(--panel); }
 a.move { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 .labels-link { margin-left: auto; font-size: 13px; } header .labels-link + form { margin-left: 0; }
 table.labels td:first-child { white-space: nowrap; } tr[id] { scroll-margin-top: 80px; } tr:target { background: var(--panel); }
+.badge.effect.introduced { background: var(--effect); border-color: var(--effect); color: var(--bg); }
+a.badge.effect.introduced:hover { background: var(--effect); text-decoration: underline; }
+dd.origin { font-size: 14px; } section[id] { scroll-margin-top: 70px; }

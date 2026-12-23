@@ -66,8 +66,10 @@
                 {"depth" {:type "integer" :description "Levels to follow (default 1)."}
                  "external" {:type "boolean" :description "Include vars outside the project."}})
          ["name"])
-   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library); unknown/declaration: a hand-made declaration that needs another look."
+   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library); unknown/declaration: a hand-made declaration that needs another look. :introduces are the effects it brings in itself, :inherits the ones it gets from what it calls."
          name-props ["name"])
+   (tool "origins" "Where side effects come into the project: the vars that introduce one themselves, what does it, and how many others inherit it from each. Name an effect (state/write, io/fs, …) to see only that one. Use it to find where state is changed or I/O happens."
+         (merge {"name" {:type "string" :description "An effect, e.g. state/write (default: all known effects)."}} page-props) [])
    (tool "impact" "Everything that transitively calls a var, grouped by namespace, with the tests that reach it: what a change to this var can break."
          (merge name-props page-props) ["name"])
    (tool "keys" "The map keys a function reads and adds, per argument, as paths ([:user :id] is :id under :user), with lines: the contract of a map passed along. Covers direct lookups, destructuring, assoc and update; keys used by functions the map is passed on to are listed one level deep, and what couldn't be followed is listed as missed."

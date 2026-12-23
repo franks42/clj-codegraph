@@ -67,12 +67,30 @@
               :title (str/join "\n" (remove nil? [(labels/explain id) here]))}
     text]))
 
-(defn- effect-badges [summary effects]
+(defn- by-text [by] (if (= :declared by) "declared by hand" (str "by " by)))
+
+(defn- origin-text
+  "One line for a hover: is this effect brought in here, inherited, or both?"
+  [{:keys [by from]}]
+  (let [some-of (fn [xs] (str (str/join ", " (take 3 xs)) (when (< 3 (count xs)) (str " and " (- (count xs) 3) " more"))))]
+    (cond (and by (seq from)) (str "Introduced here, " (by-text by) ". Also inherited from " (some-of from) ".")
+          by (str "Introduced here, " (by-text by) ".")
+          (seq from) (str "Inherited from " (some-of from) "."))))
+
+(defn- effect-class [origin] (str "badge effect" (when (:by origin) " introduced")))
+
+(def ^:private restart-hint
+  (list "Restart it with " [:code "bin/cg-daemon restart"] ", then reload this page."))
+
+(defn- effect-badges
+  "origins: {effect {:by :from}}. An effect that comes in here is filled, an inherited one
+  only outlined."
+  [summary effects origins]
   (let [because #(str "Here because of: " (str/join ", " (map effect-text (filter unknown? effects))))]
     (case summary
       :pure (label-link :pure "badge pure" "pure")
       :unknown (label-link :unknown "badge unknown" (labels/label-name :unknown) (because))
-      :effects (list (for [e (remove unknown? effects)] (label-link e "badge effect" (effect-text e)))
+      :effects (list (for [e (remove unknown? effects)] (label-link e (effect-class (get origins e)) (effect-text e) (origin-text (get origins e))))
                      (when (some unknown? effects)
                        (label-link :maybe-more "badge unknown" (labels/label-name :maybe-more) (because))))
       nil)))
@@ -276,6 +294,8 @@
               [:section [:h2 "Walks through the code"]
                [:ul.plain (for [{:keys [id title summary draft]} walks]
                             [:li [:a {:href (walk-url id)} title] (when draft [:span.badge.explained "draft"]) [:span.what summary]])]])
+            [:p [:a {:href (str *base* "/origins")} "Where side effects come in"]
+             [:span.what "The definitions that introduce one themselves, and how many others inherit it."]]
             [:section
              [:h2 "Map"]
              [:p.dim "Each namespace sits above the ones it uses: start at the top for the big picture, at the bottom for the building blocks. "
@@ -304,9 +324,9 @@
   [:div.wide
    [:table
     [:thead [:tr [:th "Name"] [:th "Kind"] [:th "Side effects"] [:th "What it says it does"]]]
-    [:tbody (for [{:keys [fqn doc defined-by effects summary explained?]} vars]
+    [:tbody (for [{:keys [fqn doc defined-by effects origins summary explained?]} vars]
               [:tr [:td (var-link fqn (namespace fqn)) (when explained? [:span.badge.explained "explained"])] [:td.dim (str defined-by)]
-               [:td (effect-badges summary effects)] [:td.what doc]])]]])
+               [:td (effect-badges summary effects origins)] [:td.what doc]])]]])
 
 (defn- namespace-html [opts {:keys [ns doc paths uses external used-by tested-by vars explanations]}]
   (let [{private true public false} (group-by (comp boolean :private?) vars)]
@@ -328,6 +348,11 @@
               (when (seq external)
                 [:details [:summary (counted (count external) "library namespace")]
                  [:ul.plain (for [e external] [:li.mono (str e)])]])]]
+            (if (every? #(or (empty? (:effects %)) (:origins %)) vars)
+              [:p.dim [:span.badge.effect.introduced "filled"] "The side effect comes in here. "
+               [:span.badge.effect "outlined"] "It's inherited from something this one calls. "
+               [:a {:href (str *base* "/origins")} "All places where side effects come in"]]
+              [:p.dim "Where the side effects come in isn't shown: the codegraph daemon is older than this page. " restart-hint])
             [:section [:h2 (str "Public (" (count public) ")")]
              (if (seq public) (vars-table public) [:p.dim "Nothing public."])]
             (when (seq private)
@@ -345,8 +370,9 @@
                                   (str (str/join "; " (for [[f es] gained] (str f " now also has: " (str/join ", " (map effect-text es))))) ".")
                                   "the function changed after it was declared.")])))
            (empty? effects) [:p "Pure: nothing it calls has a side effect."]
-           :else [:dl (for [{:keys [effect chain]} why]
-                        (list [:dt (label-link effect (str "badge " (if (unknown? effect) "unknown" "effect")) (effect-text effect))]
+           :else [:dl (for [{:keys [effect chain by from]} why]
+                        (list [:dt (label-link effect (if (unknown? effect) "badge unknown" (effect-class {:by by})) (effect-text effect))]
+                              (when (or by (seq from)) [:dd.origin (origin-text {:by by :from from})])
                               [:dd.mono (interpose [:span.sep " → "]
                                                    (for [{:keys [text fqn]} chain]
                                                      (if fqn [:a {:href (var-url fqn)} text] text)))]))])]))
@@ -368,13 +394,13 @@
      (when (seq tests)
        [:details [:summary (str "In " (counted (count tests) "test namespace"))] (map group tests)])]))
 
-(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests explanations]}]
+(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests explanations origins]}]
   (let [d (first definitions)]
     (layout opts (str fqn) [(ns-link ns) [:span.mono (str name)]] nil
             [:h1.mono (str name)]
             [:p (when (:defined-by d) [:span.badge (str (:defined-by d))]) (when (:private? d) [:span.badge "private"])
              (when summary (list [:span.dim "side effects: "] (if (= :pure summary) (label-link :pure "badge pure" "none (pure)")
-                                                                  (effect-badges summary (distinct (mapcat :effects effects))))))]
+                                                                  (effect-badges summary (distinct (mapcat :effects effects)) origins))))]
             (when (seq (:arglists d))
               [:pre.usage (str/join "\n" (for [a (:arglists d)]
                                            (let [inner (str/replace a #"(?s)^\[|\]$" "")]
@@ -404,6 +430,27 @@
                (list [:ul.plain (for [t (:items tests)] [:li (var-link t)])]
                      (when (> (:total tests) (count (:items tests))) [:p.dim (str "The nearest " (count (:items tests)) " are shown.")]))
                [:p.dim "None found."])])))
+
+(defn- origins-html [opts {:keys [effects]}]
+  (layout opts "Where side effects come in" ["Side effects"] nil
+          [:h1 "Where side effects come in"]
+          [:p "A side effect starts somewhere, and everything that calls that place inherits it. These are the places where one starts, without the tests. To find out where state is changed, look here first."]
+          [:p.dim "\"Inherited by\" counts the definitions that have the effect because they call this one, directly or through others. Side effects are often what a program is for, so a long list isn't a bad mark."]
+          [:div.wide
+           [:table
+            [:thead [:tr [:th "Side effect"] [:th.num "Comes in at"] [:th.num "Only inherited by"]]]
+            [:tbody (for [{:keys [effect introduce only-inherit]} effects]
+                      [:tr [:td (label-link effect "badge effect introduced" (effect-text effect))]
+                       [:td.num [:a {:href (str "#" (labels/anchor effect))} introduce]] [:td.num only-inherit]])]]]
+          (for [{:keys [effect introduce vars]} effects]
+            [:section {:id (labels/anchor effect)}
+             [:h2 (str (str/capitalize (effect-text effect)) " (" introduce ")")]
+             (let [row (fn [{:keys [fqn by inherited-by]}]
+                         [:tr [:td (var-link fqn)] [:td.mono.dim (if (= :declared by) "declared by hand" (str by))] [:td.num inherited-by]])
+                   table (fn [vs] [:div.wide [:table [:thead [:tr [:th "Definition"] [:th "What does it"] [:th.num "Inherited by"]]]
+                                              [:tbody (map row vs)]]])
+                   [top more] (split-at 15 vars)]
+               (list (table top) (when (seq more) [:details [:summary (str (count more) " more")] (table more)])))])))
 
 ;;; ---------------------------------------------------------------- walks
 
@@ -588,6 +635,7 @@
               [walk-html #(model/walk-page ask w)])
     "/ns" [namespace-html #(model/namespace-page ask (param req "name"))]
     "/var" [var-html #(model/var-page ask lines (param req "name"))]
+    "/origins" [origins-html #(model/origins-page ask)]
     "/search" [search-html #(model/search ask (param req "q"))]
     nil))
 
@@ -627,9 +675,10 @@
               "/browse.js" (asset "browse.js" "text/javascript; charset=utf-8")
               (not-found)))
           (catch Exception e
-            (if (= :no-daemon (:type (ex-data e)))
-              (html 503 (error-html nil "The codegraph daemon isn't running" "Start it with "
-                                    [:code "bin/cg-daemon start"] ", then reload this page."))
+            (case (:type (ex-data e))
+              :old-daemon (html 503 (error-html nil "The codegraph daemon is older than this page" restart-hint))
+              :no-daemon (html 503 (error-html nil "The codegraph daemon isn't running" "Start it with "
+                                               [:code "bin/cg-daemon start"] ", then reload this page."))
               (html 500 (error-html nil "This page couldn't be built" (or (ex-message e) (str (class e))))))))))))
 
 (defn project-url-path

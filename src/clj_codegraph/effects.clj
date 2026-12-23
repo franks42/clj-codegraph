@@ -307,26 +307,44 @@
       (doseq [v nodes :when (not (contains? @idx v))] (strong v)))
     @out))
 
+(defn- scc-witnesses
+  "Functions that call each other in a circle have the same effects, but each effect comes
+  in at certain members. {node {effect witness}}: a member's own witness, or else the next
+  member on a shortest way to one that has its own."
+  [own scc succ]
+  (let [members (set scc)
+        callers (reduce (fn [m n] (reduce #(update %1 %2 (fnil conj []) n) m (filter members (succ n)))) {} scc)]
+    (reduce
+     (fn [out e]
+       (loop [front (filterv #(get-in own [% e]) scc)
+              out (reduce #(assoc-in %1 [%2 e] (get-in own [%2 e])) out front)]
+         (if (empty? front)
+           out
+           (let [found (into {} (for [n front c (callers n) :when (not (get-in out [c e]))]
+                                  [c {:via (second n) :node n}]))]
+             (recur (vec (keys found)) (reduce-kv #(assoc-in %1 [%2 e] %3) out found))))))
+     {} (distinct (mapcat keys (vals own))))))
+
 (defn propagate [nodes]
   (let [succ (fn [n] (filter #(contains? nodes %) (keys (get-in nodes [n :edges]))))
         sccs (tarjan (keys nodes) succ)]
     (reduce
      (fn [res scc]
        (let [members (set scc)
-             eff (reduce (fn [acc n]
-                           (reduce (fn [acc callee]
-                                     (if (members callee)
-                                       acc
-                                       (merge-with (fn [old _] old) acc
-                                                   (into {} (for [[k _] (get-in res [callee :effects])]
-                                                              [k {:via (second callee) :node callee}])))))
-                                   (merge-with (fn [old _] old) acc (get-in nodes [n :local]))
-                                   (succ n)))
-                         {} scc)]
+             own (into {} (for [n scc]
+                            [n (reduce (fn [acc callee]
+                                         (if (members callee)
+                                           acc
+                                           (merge (into {} (for [[k _] (get-in res [callee :effects])]
+                                                             [k {:via (second callee) :node callee}]))
+                                                  acc)))
+                                       (or (get-in nodes [n :local]) {})
+                                       (succ n))]))
+             eff (if (next scc) (scc-witnesses own scc succ) own)]
          (reduce (fn [res n]
                    (assoc res n (merge (select-keys (get nodes n) [:declared :stale-override :unpinned-override
                                                                    :override-without-effects :arity-of])
-                                       {:effects (merge eff (get-in nodes [n :local]))
+                                       {:effects (get eff n {})
                                         :scc-size (count scc)})))
                  res scc)))
      {} sccs)))
@@ -397,6 +415,64 @@
         (:declared w) (conj chain (node-label n) (keyword "declared" (name (:declared w))))
         next-n (recur next-n (if own-arity? chain (conj chain (node-label n))) (conj seen n))
         :else (conj chain (node-label n))))))
+
+;;; ---------------------------------------------------------------- where effects come in
+
+(defn- family
+  "A var's node and those of its arities."
+  [nodes [_ f lang :as node]]
+  (cons node (filter #(= [:arity f lang] (take 3 %)) (keys (get-in nodes [node :edges])))))
+
+(defn- introduced
+  "{effect by}: the effects a var brings in itself, in any arity, and what does it: the
+  library function or Java method it calls, or :declared for a hand-made declaration."
+  [nodes res node]
+  (let [found (into {} (for [n (family nodes node) [e w] (get-in nodes [n :local])]
+                         [e (or (:prim w) :declared)]))]
+    (cond-> found
+      (get-in res [node :context-changed]) (assoc :unknown/declaration :declared))))
+
+(defn origin
+  "Where a var's effects come from: {:introduces {effect by} :inherits {effect [callee …]}}.
+  An effect can be in both: the var does it itself, and so does something it calls."
+  [{:keys [graph result]} node]
+  (let [fam (set (family graph node))
+        callees (remove fam (distinct (mapcat #(keys (get-in graph [% :edges])) fam)))]
+    {:introduces (into (sorted-map) (introduced graph result node))
+     :inherits (into (sorted-map)
+                     (update-vals (reduce (fn [m c] (reduce #(update %1 %2 (fnil conj (sorted-set)) (second c))
+                                                            m (keys (get-in result [c :effects]))))
+                                          {} callees)
+                                  vec))}))
+
+(defn origins
+  "Every place where one of the wanted effects comes in: [{:effect :fqn :by :inherited-by n}],
+  and per effect how many vars introduce it and how many only inherit it. inherited-by counts
+  the vars that have the effect because, directly or not, they call this one. Vars that
+  aren't in `shown?` (tests) neither introduce nor count."
+  [{:keys [graph result]} wanted? shown?]
+  (let [vars (filter #(and (= :var (first %)) (shown? (second %))) (keys result))
+        sources (reduce (fn [m node]
+                          (reduce-kv (fn [m e by] (if (wanted? e) (update-in m [e (second node)] #(or % by)) m))
+                                     m (introduced graph result node)))
+                        {} vars)
+        nodes-of (group-by second (filter #(#{:var :arity} (first %)) (keys result)))
+        callers (reduce-kv (fn [m n {:keys [edges]}] (reduce #(update %1 %2 (fnil conj []) n) m (keys edges))) {} graph)
+        inheritors (fn [e fqn]
+                     (loop [todo (filterv #(get-in result [% :effects e]) (nodes-of fqn)) seen (set todo)]
+                       (if-let [n (peek todo)]
+                         (let [new (filterv #(and (not (seen %)) (get-in result [% :effects e])) (callers n))]
+                           (recur (into (pop todo) new) (into seen new)))
+                         (count (into #{} (comp (filter #(#{:var :arity} (first %))) (map second)
+                                                (remove #{fqn}) (filter shown?))
+                                      seen)))))]
+    {:totals (into (sorted-map)
+                   (for [[e fs] sources
+                         :let [have (into #{} (comp (filter #(get-in result [% :effects e])) (map second)) vars)]]
+                     [e {:introduce (count fs) :only-inherit (count (remove fs have))}]))
+     :items (vec (sort-by (juxt (comp str :effect) (comp - :inherited-by) (comp str :fqn))
+                          (for [[e fs] sources [f by] fs]
+                            {:effect e :fqn f :by by :inherited-by (inheritors e f)})))}))
 
 ;;; ---------------------------------------------------------------- declarations and their context (P1-a)
 

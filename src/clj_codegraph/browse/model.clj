@@ -125,6 +125,29 @@
 (defn- known-in [project-vars sym]
   (let [s (strip-arity sym)] (when (project-vars s) s)))
 
+(defn- origins-of
+  "{effect {:by what-does-it-here :from [callees]}} over a var's languages: brought in by
+  the var itself, inherited from what it calls, or both. nil when the daemon doesn't say:
+  one started before 2026-12-23 sends effects without their origin."
+  [entries]
+  (when (every? #(or (empty? (:effects %)) (:introduces %)) entries)
+    (let [in (or (apply merge (map :introduces entries)) {})
+          from (apply merge-with into (map #(update-vals (:inherits %) set) entries))]
+      (into {} (for [e (all-effects entries)]
+                 [e (cond-> {} (in e) (assoc :by (in e)) (seq (get from e)) (assoc :from (by-str (get from e))))])))))
+
+(defn origins-page
+  "Where side effects come into the project, per effect, the ones most others inherit first."
+  [ask]
+  (let [{:keys [items totals]} (try (ask :origins {:limit no-limit})
+                                    (catch Exception e
+                                      (throw (if (= :unknown-op (:type (ex-data e)))
+                                               (ex-info "the daemon is older than this page" {:type :old-daemon} e)
+                                               e))))
+        by-effect (group-by :effect items)]
+    {:effects (vec (for [[e t] (sort-by (comp - :introduce val) totals)]
+                     (assoc t :effect e :vars (by-effect e))))}))
+
 ;;; ---------------------------------------------------------------- explanations
 
 (def level-order ["101" "201" "301" "ai"])
@@ -187,7 +210,7 @@
         out (distinct (for [[f t] edges :when (= f ns)] t))
         users (neighbours (for [[f t] edges :when (and (= t ns) (nss f))] f))
         vars (vars-in ask ns)
-        fx (into {} (pmap (fn [{:keys [fqn]}] [fqn (all-effects (effects-of ask fqn))]) vars))
+        fx (into {} (pmap (fn [{:keys [fqn]}] [fqn (effects-of ask fqn)]) vars))
         explained (explained-vars ask ns)]
     {:ns ns
      :doc (:doc info)
@@ -198,7 +221,8 @@
      :used-by (vec (remove :test? users))
      :tested-by (vec (filter :test? users))
      :vars (mapv (fn [{:keys [fqn] :as v}]
-                   (assoc v :effects (fx fqn) :summary (effect-summary (fx fqn)) :explained? (contains? explained fqn)))
+                   (assoc v :effects (all-effects (fx fqn)) :origins (origins-of (fx fqn))
+                          :summary (effect-summary (all-effects (fx fqn))) :explained? (contains? explained fqn)))
                  vars)}))
 
 ;;; ---------------------------------------------------------------- source with links
@@ -315,8 +339,10 @@
      :effects (vec (for [e fx]
                      {:lang (:lang e) :declared? (= :declared (:source e)) :effects (:effects e)
                       :gained (get-in e [:context-changed :gained]) :in-doubt? (boolean (:context-changed e))
-                      :why (vec (for [[k chain] (:why e)] {:effect k :chain (mapv step chain)}))}))
+                      :why (vec (for [[k chain] (:why e)] {:effect k :chain (mapv step chain)
+                                                           :by (get-in e [:introduces k]) :from (get-in e [:inherits k])}))}))
      :summary (effect-summary (all-effects fx))
+     :origins (origins-of fx)
      :callers {:total (count (remove #(= :defmethod (:kind %)) sites))
                :groups (group-callers (remove #(= :defmethod (:kind %)) sites))}
      :callees {:project (->> callees (filter :in-snapshot) (map :fqn) distinct by-str vec)

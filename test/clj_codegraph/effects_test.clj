@@ -79,6 +79,57 @@
           (is (= "0000" (get-in e [:stale-override :pinned])))))
       :effects-edn "{fx.core/noisy {:effects #{} :hash \"0000\"}}")))
 
+(deftest where-effects-come-in
+  (with-snapshot
+    (fn [ctx]
+      (testing "introduced here, or inherited from what it calls"
+        (is (= '{:introduces {:state/write clojure.core/swap!} :inherits {}}
+               (select-keys (entry ctx "fx.origin/bump!") [:introduces :inherits])))
+        (is (= '{:introduces {} :inherits {:state/write [fx.origin/bump!]}}
+               (select-keys (entry ctx "fx.origin/bump-twice!") [:introduces :inherits]))))
+      (testing "both: it prints, and so does something it calls"
+        (is (= '{:introduces {:io/console clojure.core/println}
+                 :inherits {:io/console [fx.origin/bump-and-tell!] :state/write [fx.origin/bump-and-tell!]}}
+               (select-keys (entry ctx "fx.origin/log-and-bump!") [:introduces :inherits]))))
+      (testing "an own arity isn't an origin elsewhere"
+        (is (= '{:nondet java.lang.System/currentTimeMillis} (:introduces (entry ctx "fx.arity/stamp"))))
+        (is (= '{:nondet [fx.arity/stamp]} (:inherits (entry ctx "fx.arity/uses-clock")))))
+      (testing "a hand-made declaration is an origin"
+        (is (= {:io/net :declared} (:introduces (entry ctx "fx.origin/declared!"))))
+        (is (= '{:io/net [fx.origin/declared!]} (:inherits (entry ctx "fx.origin/uses-declared!")))))
+      (testing "in a circle of calls, only the one that does it introduces it, and the reason says so"
+        (is (= {} (:introduces (entry ctx "fx.origin/tick"))))
+        (is (= '[fx.origin/tick fx.origin/tock clojure.core/println] (:io/console (:why (entry ctx "fx.origin/tick")))))
+        (is (= '[fx.origin/tock clojure.core/println] (:io/console (:why (entry ctx "fx.origin/tock"))))))
+      (testing "a pure function has neither"
+        (is (nil? (:introduces (entry ctx "fx.origin/plain"))))))))
+
+(deftest every-effect-has-an-origin
+  (with-snapshot
+    (fn [ctx]
+      (let [{:keys [result] :as computed} (q/snapshot-effects ctx)]
+        (doseq [[node {:keys [effects]}] result :when (= :var (first node))
+                :let [{:keys [introduces inherits]} (fx/origin computed node)]]
+          (is (= (set (keys effects)) (into (set (keys introduces)) (keys inherits))) node))))))
+
+(deftest origins-of-a-project
+  (with-snapshot
+    (fn [ctx]
+      (let [{:keys [items totals]} (q/origins ctx {:name "state/write" :limit 1000})
+            at (fn [f] (first (filter #(= f (:fqn %)) items)))]
+        (is (= #{:state/write} (set (map :effect items))))
+        (is (= '{:effect :state/write :fqn fx.origin/bump! :by clojure.core/swap! :inherited-by 3} (at 'fx.origin/bump!))
+            "bump-twice!, bump-and-tell! and, through that one, log-and-bump!")
+        (is (nil? (at 'fx.origin/bump-twice!)))
+        (is (= (count items) (get-in totals [:state/write :introduce])))
+        (is (<= 3 (get-in totals [:state/write :only-inherit]))))
+      (testing "without a name: the known effects, not the unknowns"
+        (let [es (set (map :effect (:items (q/origins ctx {:limit 1000}))))]
+          (is (contains? es :io/console))
+          (is (not-any? fx/unknown? es))))
+      (testing "tests don't count"
+        (is (not-any? #(re-find #"-test$" (namespace (:fqn %))) (:items (q/origins ctx {:limit 1000}))))))))
+
 (deftest impact-reaches-tests
   (with-snapshot
     (fn [ctx]

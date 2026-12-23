@@ -5,7 +5,7 @@
 **Design:** read `docs/design/architecture.md` first. This file covers *how to proceed*; the design doc covers *what and why*.
 **Status:** the design is still being iterated. Do the spikes (stage 0), report back, and **stop before stage 1 milestones M3+** unless Frank says go.
 
-**Next up:** Frank has ideas about the explanations and their UI (2026-12-23). In `docs/design/klara-lessons.md`, P1-c waits for his go. The recording tool and the verifying walk are done. In progress (Frank's go, 2026-12-23): tell introduced from inherited effects, and list where effects come in (`notes.md`, Open questions). Suggested after that: flag functions with side effects passed to `swap!`.
+**Next up:** Frank has ideas about the explanations and their UI (2026-12-23). In `docs/design/klara-lessons.md`, P1-c waits for his go. The recording tool and the verifying walk are done. Introduced and inherited effects, and the list of where effects come in, are done and committed, and the daemon has them (`notes.md`, "Where effects come in"). Suggested after that: flag functions with side effects passed to `swap!`.
 
 **Where things stand (2026-12-22, before a reboot):**
 - **P0 is done, tested, measured, and committed and pushed as `7e3dd81`.** All tests pass and clj-kondo is clean. Results and surprises: `notes.md`, "P0 wired in". New files: `src/clj_codegraph/coretable.clj`, `src/clj_codegraph/fresh.clj`, `test-resources/fixture-repo/src/probe/`, `tools/effects/measure.clj`; changes in `effects.clj`, `normalize.clj`, `params.clj`, `store.clj`, `delays.clj`, `analyze.clj` (analyzer version 6), `effects-seed.edn`, `effects_test.clj` and the docs.

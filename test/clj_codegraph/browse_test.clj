@@ -2,6 +2,7 @@
   "The browsing page: the model on its own, and bin/cg-browse (bb) against a daemon on
   a temp socket."
   (:require [clj-codegraph.browse.model :as model]
+            [clj-codegraph.effects :as fx]
             [clj-codegraph.explain :as explain]
             [clj-codegraph.index :as index]
             [clj-codegraph.query :as q]
@@ -141,6 +142,27 @@
               (is (str/includes? body "A draft made from a recorded run"))
               (is (str/includes? body "no docstring"))
               (is (str/includes? body "Small helpers on the way"))))
+          (testing "introduced and inherited effects look different, and say where from"
+            (let [body (second (get* (str base "/ns?name=fx.origin")))]
+              (is (re-find #"badge effect introduced[^>]*Introduced here, by clojure.core/swap!" body))
+              (is (re-find #"badge effect(?! introduced)[^>]*Inherited from fx.origin/bump!" body)))
+            (is (str/includes? (second (get* (str base "/var?name=fx.origin/bump-twice!"))) "Inherited from fx.origin/bump!")))
+          (testing "the list of places where effects come in"
+            (let [[status body] (get* (str base "/origins"))]
+              (is (= 200 status))
+              (is (str/includes? body "id=\"state-write\""))
+              (is (str/includes? body "fx.origin/bump!"))))
+          (testing "a daemon from before the origins: the pages still work, and say what's missing"
+            (with-redefs [fx/origin (constantly nil)
+                          q/ops (dissoc q/ops :origins)]
+              (let [[status body] (get* (str base "/ns?name=fx.origin"))]
+                (is (= 200 status))
+                (is (str/includes? body "badge effect"))
+                (is (str/includes? body "bin/cg-daemon restart")))
+              (is (= 200 (first (get* (str base "/var?name=fx.origin/bump-twice!")))))
+              (let [[status body] (get* (str base "/origins"))]
+                (is (= 503 status))
+                (is (str/includes? body "bin/cg-daemon restart")))))
           (testing "labels explain themselves"
             (let [[status body] (get* "/labels")]
               (is (= 200 status))
