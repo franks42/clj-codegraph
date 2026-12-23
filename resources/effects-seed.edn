@@ -86,7 +86,9 @@
 
  ;; Interop.
  :static
- {java.lang.System/exit #{:io/process} java.lang.System/currentTimeMillis #{:nondet} java.lang.System/nanoTime #{:nondet}
+ {;; the default locale, like clojure.core/format (Frank, 2026-12-22); before the pure class java.lang.String
+  java.lang.String/format #{:state/read}
+  java.lang.System/exit #{:io/process} java.lang.System/currentTimeMillis #{:nondet} java.lang.System/nanoTime #{:nondet}
   java.lang.System/getProperty #{:state/read} java.lang.System/getenv #{:state/read} java.lang.System/setProperty #{:state/write}
   java.lang.Thread/sleep #{:concurrency} java.lang.Thread/currentThread #{:concurrency}
   ;; D2 (2026-12-20): looking up or observing a process is :nondet; starting or controlling one is :io/process

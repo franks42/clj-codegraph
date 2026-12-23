@@ -4,9 +4,11 @@
   (:require [clj-codegraph.analyze :as an]
             [clj-codegraph.delays :as delays]
             [clj-codegraph.fresh :as fresh]
+            [clj-codegraph.mapkeys :as mapkeys]
             [clj-codegraph.params :as params]
             [clj-codegraph.sigs :as sigs]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [taoensso.trove :as log]))
 
 (defn file-lang [path]
   (cond (str/ends-with? path ".cljs") :cljs
@@ -73,7 +75,7 @@
   "One file version → {:fv {...} :nss [...] :nsdeps [...] :vars [...] :forms [...] :usages [...]}.
   blob is the git blob SHA; the file version key adds @path for ns-less files,
   because their var names come from the path (design §6)."
-  [path blob {:keys [analysis forms lines findings parse-error kondo-types]}]
+  [path blob {:keys [analysis forms lines key-forms findings parse-error kondo-types]}]
   (let [flang (file-lang path)
         lang-of (partial entry-lang flang)
         ns-defs (:namespace-definitions analysis)
@@ -94,6 +96,7 @@
         fresh-res (map fresh/analyze eforms)
         local-calls (into #{} (mapcat :calls) fresh-res)
         local-refs (vec (mapcat :refs fresh-res))
+        literal-formats (into #{} (mapcat params/literal-format-positions) eforms)
         core-target? (fn [t] (and (symbol? t) (#{"clojure.core" "cljs.core"} (namespace t))))
         local-only? (fn [target kind p]
                       (and (core-target? target)
@@ -197,6 +200,8 @@
                              (:arity u) (assoc :usage/arity (:arity u))
                              (and (#{'clojure.core/deref 'clojure.core/force} target) (force-at (pos-of u))) (assoc :usage/delay-force? true)
                              (local-only? target kind (pos-of u)) (assoc :usage/local-only? true)
+                             (and (= 'clojure.core/format target) (= :call kind) (literal-formats (pos-of u)))
+                             (assoc :usage/pure-literal? true)
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
                              ofqn (assoc :usage/from-fqn ofqn)
                              (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))
@@ -239,6 +244,36 @@
                               :param/lang (or (:lang h) (if (= :cljc flang) :clj flang))
                               :param/row (:row h) :param/col (:col h)}
                              (owned "param" h))))
+        ;; map keys read and added (clj-codegraph.mapkeys), once per language
+        mapkeys
+        (vec (for [lang (if (= :cljc flang) [:clj :cljs] [flang])
+                   :let [in-lang #(= lang (lang-of %))
+                         names (into {} (for [u (:var-usages analysis)
+                                              :when (and (symbol? (:to u)) (in-lang u) (not= :clj-kondo/unknown-namespace (:to u)))]
+                                          [(symbol (some-> (:alias u) str) (str (:name u))) (fqn (canon-ns (:to u)) (:name u))]))
+                         opts {:resolve-fn names
+                               :current-ns (or (:name (first ns-defs)) sns)
+                               :aliases (into {} (for [u (:namespace-usages analysis) :when (and (:alias u) (in-lang u))]
+                                                   [(:alias u) (:to u)]))}]
+                   form (or key-forms eforms)
+                   fact (try
+                          (mapkeys/analyze (mapkeys/resolve-reader-conditionals form lang) opts)
+                          ;; a form the walk can't handle loses its key facts, not the file
+                          (catch Exception ex
+                            (log/log! {:level :warn :id ::map-keys-failed :data {:path path :error (ex-message ex)}})
+                            nil))
+                   :let [{:keys [op path pos row arg on default? why to to-arg]} fact
+                         p {:row (first pos) :col (second pos)}]]
+               (cond-> (merge {:mapkey/op op :mapkey/lang lang :mapkey/path (pr-str path)
+                               :mapkey/row row :mapkey/col (second pos)}
+                              (owned "mapkey" p))
+                 (seq path) (assoc :mapkey/key (pr-str (peek path)))
+                 arg (assoc :mapkey/arg arg)
+                 on (assoc :mapkey/on on)
+                 default? (assoc :mapkey/default? true)
+                 why (assoc :mapkey/why why)
+                 to (assoc :mapkey/to to)
+                 to-arg (assoc :mapkey/to-arg to-arg))))
         nss (vec (for [n (or (seq ns-defs) [{:name sns}])
                        :let [lang (lang-of n)]]
                    (cond-> (merge {:ns/key (k fv-key (:name n) (name lang))
@@ -269,6 +304,7 @@
      :nsdeps nsdeps
      :interops interops
      :params params
+     :mapkeys mapkeys
      :vars vars
      :forms fforms
      :usages usages}))

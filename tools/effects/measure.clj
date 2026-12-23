@@ -4,6 +4,7 @@
     bb tools/effects/measure.clj report OUT.edn [BEFORE.edn]
                                                       distribution, signet docstring check, changes
     bb tools/effects/measure.clj s4 OUT.edn           S4 labels scored against OUT.edn
+    bb tools/effects/measure.clj keys [N SEED]        map keys: coverage, and N random functions to check by hand
   Candidates: non-test, non-macro :clj vars of each repo's latest commit snapshot (as in tools/s4/sheet.clj)."
   (:require [clojure.edn :as edn]
             [clojure.pprint :as pp]
@@ -155,8 +156,40 @@
                      n (count false-pure) (count unknown-only) (* 100.0 (/ (count unknown-only) (max 1 n))) (count exact)))
     (doseq [r false-pure] (println "  false pure:" (:f r) (:label r)))))
 
+;;; ---------------------------------------------------------------- map keys
+
+(defn keys-report
+  "Per repo: how many candidates have map-key facts, and how many answers are incomplete
+  (the argument is passed on, or a :missed entry). Then N random functions, to check by hand."
+  [n seed]
+  (let [answers (for [repo repos
+                      :let [snap (:snap/id (commit-snap repo))
+                            fqns (map first (candidates snap))]]
+                  [repo snap (count fqns)
+                   (->> fqns
+                        (pmap (fn [f]
+                                (let [r (call {:op :keys :snap snap :args {:name (str f)}})]
+                                  (some-> (first (filter #(some #{:clj} (:langs %)) (:items r))) (assoc :fqn f)))))
+                        (filterv some?))])
+        args-with (fn [k item] (some (comp seq k) (:args item)))]
+    (println "| Repo | Vars | With key facts | Argument reads | Argument adds | Passed on | Missed | Failed forms |")
+    (println "| ---- | ---- | -------------- | -------------- | ------------- | --------- | ------ | ------------ |")
+    (doseq [[repo _ total items] answers
+            :let [c (fn [k] (count (filter #(args-with k %) items)))]]
+      (println (format "| %s | %d | %s | %d | %d | %d | %d | %d |" repo total (pct (count items) total)
+                       (c :reads) (c :adds) (c :passed-on) (c :missed)
+                       (:total (call {:op :events :args {:id "map-keys-failed" :limit 1}})))))
+    (let [rnd (java.util.Random. seed)
+          pool (java.util.ArrayList. ^java.util.Collection (for [[_ snap _ items] answers i items] (assoc i :snap snap)))]
+      (java.util.Collections/shuffle pool rnd)
+      (doseq [{:keys [fqn snap] :as i} (take n pool)]
+        (println "\n=====" fqn)
+        (println (:source (first (:items (call {:op :source :snap snap :args {:name (str fqn)}})))))
+        (pp/pprint (dissoc i :fqn :snap :langs))))))
+
 (case (first *command-line-args*)
+  "keys" (let [[_ n seed] *command-line-args*] (keys-report (parse-long (or n "0")) (parse-long (or seed "1"))))
   "s4" (s4 (second *command-line-args*))
   "snapshot" (snapshot! (or (second *command-line-args*) "measure.edn"))
   "report" (report (second *command-line-args*) (nth *command-line-args* 2 nil))
-  (println "usage: bb tools/effects/measure.clj snapshot OUT.edn | report OUT.edn [BEFORE.edn] | s4 OUT.edn"))
+  (println "usage: bb tools/effects/measure.clj snapshot OUT.edn | report OUT.edn [BEFORE.edn] | s4 OUT.edn | keys [N SEED]"))

@@ -61,6 +61,13 @@
     n))
 (defn d-aget [^bytes bs] (aget bs 0))      ; Q20: reading an argument is pure
 (defn d-format [x] (format "%.2f" x))      ; Q18: the default locale, :state/read
+(defn d-format-hex [bs] (apply str (map #(format "%02x" %) bs))) ; a locale-free literal: pure
+(defn d-format-upper [s] (format "%S" s))  ; upper-cases by locale
+(defn d-format-arg [f x] (format f x))     ; not a literal
+(defn d-format-threaded [x] (-> x (format "abc"))) ; x is the format string
+(defn d-format-last [x] (->> x (format "%s!")))
+(defn d-string-format [x] (String/format "%d" (into-array Object [x]))) ; the default locale too
+(defn d-string-value-of [x] (String/valueOf x)) ; the rest of String stays pure
 (defn d-new-atom [] (atom 0))              ; Q4/Q13: :state/new and :concurrency
 (defn d-local-atom [] (let [a (atom 0)] (swap! a inc) @a)) ; Q17: no :state/new, the writes stay
 (defn d-closure-atom [] (let [a (atom 0)] (fn [] (swap! a inc)))) ; leaves through the closure

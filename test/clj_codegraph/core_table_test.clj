@@ -1,6 +1,7 @@
 (ns clj-codegraph.core-table-test
   "The draft clojure.core table is complete and consistent (docs/design/klara-lessons.md, P0-a)."
-  (:require [clojure.edn :as edn]
+  (:require [clj-codegraph.coretable :as core]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.set :as set]
             [clojure.test :refer [deftest is testing]]))
@@ -41,3 +42,11 @@
               :let [n (symbol (name k))]
               :when (= "clojure.core" (namespace k))]
         (is (set/subset? v (get all n)) k)))))
+
+(deftest cljs-list
+  (let [{:keys [effects pure macros]} @core/cljs-table
+        names (concat (keys effects) pure (keys (:effects macros)) (:none macros) (:defining macros))]
+    (is (empty? (for [[n c] (frequencies names) :when (> c 1)] n)) "once each")
+    (is (empty? (filter #(core/listed? % false) names)) "shared names belong in clojure.core.edn")
+    (is (every? core/cljs-only? names))
+    (doseq [[n v] effects] (is (set/subset? v known-effects) n))))

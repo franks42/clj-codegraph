@@ -5,15 +5,15 @@
 **Design:** read `docs/design/architecture.md` first. This file covers *how to proceed*; the design doc covers *what and why*.
 **Status:** the design is still being iterated. Do the spikes (stage 0), report back, and **stop before stage 1 milestones M3+** unless Frank says go.
 
-**Next up (approved 2026-12-22):** P0 of `docs/design/klara-lessons.md` (false "pure" results; table reviewed in `core-table-review.md`), then map keys read and added per function. Stop and report after P0's measurements, before P1.
+**Next up:** P1 of `docs/design/klara-lessons.md`, P1-a first (suggested); waits for Frank's go. P0, its follow-ups and map keys are done (2026-12-22).
 
 **Where things stand (2026-12-22, before a reboot):**
 - **P0 is done, tested, measured, and committed and pushed as `7e3dd81`.** All tests pass and clj-kondo is clean. Results and surprises: `notes.md`, "P0 wired in". New files: `src/clj_codegraph/coretable.clj`, `src/clj_codegraph/fresh.clj`, `test-resources/fixture-repo/src/probe/`, `tools/effects/measure.clj`; changes in `effects.clj`, `normalize.clj`, `params.clj`, `store.clj`, `delays.clj`, `analyze.clj` (analyzer version 6), `effects-seed.edn`, `effects_test.clj` and the docs.
-- **Waiting for Frank:** the three P0 follow-ups in `notes.md` Open questions (atom `:concurrency` label, `format` by literal, a ClojureScript names list).
-- **Then:** map keys read and added per function (approved; first version: direct lookups, destructuring, `assoc`, `update`, and say what it misses). P1 waits for Frank's go.
+- **P0 follow-ups and map keys are done, tested and committed on `m1-indexer`** (2026-12-22). `format` with a safe literal is pure, ClojureScript-only core names have a short list, and `cg keys NAME` shows the map keys a function reads and adds. Results: `notes.md`, "Map keys per function". New files: `src/clj_codegraph/mapkeys.clj`, `resources/effects/cljs.core.edn`, `test/clj_codegraph/mapkeys_test.clj`, and fixtures `probe/keys.cljc`, `fx/shapes.clj`, `fx/more.clj`.
+- **Then:** P1 of `klara-lessons.md` waits for Frank's go.
 - **Other open items for Frank** (`notes.md` Open questions): his verdict on the `signet.vault` explanations trial, and how the review panel works.
 - **Two untracked files aren't ours:** `docs/design/s4-panel/responses/qwen/run2-answers.jsonl` and `run3-answers.jsonl`. Leave them alone.
-- **Resume:** the daemon is a launchd agent (`com.clj-codegraph.daemon`, starts at login); wait for `bin/cg ping`, or `bin/cg-daemon restart`. The three pinned commits are indexed under analyzer 6 (signet `ec08f9f`, bb-mcp-server `638abc0`, stroopwafel `4d432fb`). The browsing page doesn't restart by itself: `cd ../signet && ../clj-codegraph/bin/cg-browse --no-open` (http://127.0.0.1:7979). Measurement snapshots from before and after P0 are in `~/.clj-codegraph/measure/p0/`; compare with `bb tools/effects/measure.clj report NEW.edn ~/.clj-codegraph/measure/p0/before.edn`.
+- **Resume:** the daemon is a launchd agent (`com.clj-codegraph.daemon`, starts at login); wait for `bin/cg ping`, or `bin/cg-daemon restart`. The three pinned commits are indexed under analyzer 7 (signet `ec08f9f`, bb-mcp-server `638abc0`, stroopwafel `4d432fb`). The browsing page doesn't restart by itself: `cd ../signet && ../clj-codegraph/bin/cg-browse --no-open` (http://127.0.0.1:7979). Measurement snapshots from before and after P0 are in `~/.clj-codegraph/measure/p0/`; compare with `bb tools/effects/measure.clj report NEW.edn ~/.clj-codegraph/measure/p0/before.edn`.
 - **Tests:** `clojure -M:jvm:test`; lint with `clj-kondo --lint src test tools/effects`.
 
 ---

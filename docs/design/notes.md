@@ -761,6 +761,39 @@ Surprises:
 - **`new-gate` stays pure:** it calls a Java constructor (`Semaphore.`), and constructors are a known gap (clj-kondo doesn't report them apart from type hints).
 - **`format` is coarse:** `(format "%02x" b)` isn't locale-sensitive in Java (only `%d`, `%f` and the like are), but the table goes by name, so `bytes->hex` and its callers read state.
 
+## Map keys per function, and two P0 follow-ups (2026-12-22, done: report back)
+
+**Map keys** (`clj-codegraph.mapkeys`; `cg keys NAME`, MCP tool `keys`, daemon op `:keys`). For each argument, the key paths a function reads and adds, with lines: `[:user :id]` is `:id` of the map under `:user`.
+
+- **Covers:** `(:k m)`, `get`, `get-in`, `find`, every destructuring form, `assoc`, `assoc-in`, `update`, `update-in`, the same through `swap!`, and threading macros. `::k` and `::alias/k` are resolved. A default (`:or`, `(get m :k d)`) marks a key `:optional?`.
+- **A local keeps its place:** `(let [u (:user req)] (:id u))` reads `[:user :id]` of `req`. A key the function wrote itself isn't read from the argument. `@x` counts as `x`.
+- **Says what it misses:** per argument `:passed-on` (to which function, and what that function itself reads and adds, one level) and `:missed` (computed keys, `select-keys`, `merge`, `contains?` …). A fixed `:not-covered` text lists what it can't see at all: `(map :id xs)`, `(m :k)`, map literals, `dissoc`, macros that rewrite their body.
+- **`:others`** lists other maps in the body (a local, a dereferenced atom, a call's result). For those it doesn't say what it missed.
+- Stored per file version as `:mapkey/*` facts, so `q` can ask the reverse question (who reads `:user/id`). Analyzer version 7.
+
+Coverage on the pinned commits (the same vars as in P0). "With key facts" counts any map in the body; the contract of an argument is the next two columns, so reads cover 22–28% of the functions:
+
+| Repo          | Vars  | With key facts | Argument reads | Argument adds | Passed on | Missed |
+| ------------- | ----- | -------------- | -------------- | ------------- | --------- | ------ |
+| signet        | 539   | 225 (42%)      | 134            | 23            | 123       | 30     |
+| bb-mcp-server | 1,947 | 879 (45%)      | 420            | 39            | 144       | 93     |
+| stroopwafel   | 71    | 43 (61%)       | 20             | 5             | 8         | 22     |
+
+- **Checked by hand** (by Claude, against the source): 46 random functions in two samples (`measure.clj keys N SEED`). The first 24 showed three faults, now fixed: `contains?` on a set reported as a map key, protocol methods mixing lines from several files, and a useless label for `(cond-> {} …)`. The next 22, drawn after the fixes, showed none. Not a labelled set, and nobody else has checked it.
+- **Cost:** about 1 ms per file when indexing (normalize, warm JVM, median of 9: signet 92 → 143 ms, bb-mcp-server 264 → 352 ms).
+
+**`format` with a literal** (follow-up 2): pure when every conversion is one of `%s %x %X %o %b %B %c %%`; anything else still reads state. An allow-list, checked by running it under Arabic, Hindi, Turkish and German locales.
+
+**ClojureScript names** (follow-up 3): `resources/effects/cljs.core.edn`, 48 names only `cljs.core` has. JavaScript arrays and objects are treated as values, like Clojure arrays (Q22). The rest stay `:unknown/core`.
+
+Effects, compared with P0's results: 15 vars changed, and all of them only lost `:state/read`. Pure went from 185 to 187 in signet and from 652 to 653 in bb-mcp-server; stroopwafel is unchanged. S4: still 0 false pure, unknown-only 11 (10.6%), exact 67 → 68.
+
+Surprises:
+
+- **`%S` and `%C` depend on the locale** (Turkish `i` becomes `İ`); they weren't on the list in the question.
+- **In `(-> x (format "abc"))` the literal isn't the format string.** Looking only at the call would have made a false pure; steps of `->` and its kin don't count.
+- **Few functions gain a label:** only 3 become pure, because most callers of `format` also print or read files.
+
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
@@ -808,13 +841,19 @@ Surprises:
 - ~~**`deref` of a delay, future or promise (raised 2026-12-20, from the swe panel reply).**~~ Decided (D1); see Decisions. Our seed gives `clojure.core/deref` `:state/read` whatever it derefs. swe argues that forcing a `delay` (`@basis` in `build.clj`, the fact-store index in `stroopwafel.datalog`) memoizes a value and isn't a state read; a `future` or `promise` deref blocks on another thread, closer to `:concurrency`. Where clj-kondo or a local binding shows the deref'd value comes from `delay`, `future` or `promise`, we could give that deref its own effect (none, or `:concurrency`). Wait for the panel's verdict on those functions before changing the seed.
 - **Which map keys does a function read and add? (raised 2026-12-22, Frank)** Clojure code passes maps along and adds keys on the way, and many functions look at only a few keys. That doesn't touch purity (the same input still gives the same output), but it is the implicit data contract: `authorize` needs `:user/id` and `:roles`, `enrich` adds `:session/expires`. Uses: impact of renaming a key, the thread of work in explanations (what each step reads and adds), cache keys. clj-kondo already reports keyword uses and `{:keys …}` destructuring, so a first version covering direct lookups, destructuring, `assoc` and `update` is cheap; keys passed on to other functions, computed keys and `select-keys` are the rabbit hole. Proposal: after P0, a first version that says what it doesn't cover. Worth it?
   - _Frank, 2026-12-22:_ yes, after P0.
+  - Done 2026-12-22; see "Map keys per function" above.
 - **Three follow-ups from P0 (raised 2026-12-22):**
   1. A function returning a new atom is labelled `:impure`, because `atom` carries `:concurrency` (Q13) and the views count `:concurrency` as impure; one returning a transient is `:read-only`. Keep, or count `:concurrency` from making an atom, ref or agent as safe, like `:state/new`? Suggestion: keep; a factory of shared state deserves a look.
   2. `format` by name: refine it to pure when the format string is a literal without locale-sensitive conversions (`%d`, `%f`, `%e`, `%g`, `%,`)? It makes 30 vars read state, `signet.encoding/bytes->hex` among them. Suggestion: yes, small.
   3. A short ClojureScript list (`clj->js`, `js->clj`, `array-seq`, …) so cljs-only names aren't `:unknown/core`. Suggestion: yes, with the map-keys work.
+  - _Frank, 2026-12-22:_ 1: keep `:impure`. 2: yes. 3: yes. 2 and 3 are done; see Decisions.
+- **`String/format` is still pure (raised 2026-12-22).** `(String/format "%d" …)` goes by the pure class `java.lang.String`, and the `.format` method is listed pure too, though both can use the default locale like `clojure.core/format`. The three test repos never call `String/format`. Give `String/format` `:state/read`? Suggestion: yes; leave `.format`, which is usually a `DateTimeFormatter`.
+  - _Frank, 2026-12-22:_ yes, "read state" sounds right. Done; see Decisions.
 
 ## Decisions
 
+- 2026-12-22: `String/format` is `:state/read`, like `clojure.core/format` (Frank). Why: it uses the default locale too. By name only: a literal format string doesn't make it pure, and the `.format` method stays pure.
+- 2026-12-22: the three P0 follow-ups (Frank): a function returning a new atom stays `:impure`; `format` with a literal, locale-insensitive format string is pure; a short list of ClojureScript-only core names. Why: a factory of shared state deserves a look; the other two remove noise without risking a false pure.
 - 2026-12-22: go for P0 of `klara-lessons.md` (the reviewed `clojure.core` table, unlisted means unknown, local objects, false-pure tests), then a first version of map keys read and added per function. Why: Frank.
 - 2026-12-22: arrays are values (design §7.1): making or copying one adds nothing; `:state/new` is only for reference types (`atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`, `Matcher`). Why: Frank: judge by intent, not by `=`; a function given two arrays with the same bytes returns the same result. Writes to an outside array are still `:state/write`, so buffers are caught where they are filled.
 - 2026-12-22: `:pure` means calling it changes nothing outside it and the same argument values give the same result (design §7.1); reading an argument, array or not, is no effect, and `aget` is pure (reverses round 2's Q3). Why: mutability is charged where it starts, at `:state/new` or `:state/write`, so callers that pass a private copy stay pure without per-parameter effects.

@@ -202,6 +202,11 @@
           (is (= #{} (e "w-sort-array"))))
         (testing "the 2026-12-22 decisions"
           (is (= #{:state/read} (e "d-format")) "the default locale")
+          (is (= #{} (e "d-format-hex")) "a literal with locale-free conversions")
+          (is (= #{} (e "d-format-last")))
+          (is (= #{} (e "d-string-value-of")) "other String methods stay pure")
+          (doseq [f ["d-format-upper" "d-format-arg" "d-format-threaded" "d-string-format"]]
+            (is (= #{:state/read} (e f)) f))
           (is (= #{:state/new :concurrency} (e "d-new-atom")))
           (is (= #{:state/write :state/read} (e "d-local-atom")) "a local atom: no :state/new")
           (is (contains? (e "d-closure-atom") :state/new) "leaves through the closure")
@@ -214,3 +219,10 @@
           (is (= :read-only (fx/purity (e "d-returned-transient"))))
           (is (= :impure (fx/purity (e "d-new-atom")))
               "an atom also carries :concurrency (Q13), which the views count as impure"))))))
+
+(deftest cljs-only-names
+  (with-snapshot
+    (fn [ctx]
+      (let [cljs #(->> (q/effects ctx {:name (str "probe.keys/" %)}) :items (filter (comp #{:cljs} :lang)) first :effects)]
+        (is (= [] (cljs "js-names")) "listed in cljs.core.edn")
+        (is (= [:unknown/core] (cljs "js-unlisted")) "anything else stays unknown")))))

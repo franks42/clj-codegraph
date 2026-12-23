@@ -1,0 +1,28 @@
+;; Names that exist only in cljs.core (P0 follow-up 3; Frank, 2026-12-22). A short list, not a
+;; complete one: any other cljs-only name stays :unknown/core. Names shared with clojure.core
+;; come from clojure.core.edn, and none of them may be repeated here (core_table_test).
+;; JavaScript arrays and objects are treated like Clojure arrays (Q22): values, so making or
+;; reading one adds nothing, and writing to one is :state/write.
+{:library "org.clojure/clojurescript"
+ :namespace cljs.core
+
+ :effects
+ {system-time #{:nondet}
+  enable-console-print! #{:state/write} set-print-fn! #{:state/write} set-print-err-fn! #{:state/write}
+  ;; dynamic vars, as in clojure.core.edn (Q10)
+  *print-fn* #{:state/read} *print-err-fn* #{:state/read} *print-newline* #{:state/read}
+  *target* #{:state/read} *clojurescript-version* #{:state/read}}
+
+ :pure
+ [clj->js js->clj key->js array js-obj js-keys js-mod array-seq prim-seq array-index-of
+  array? object? undefined? regexp? iterable? js-iterable? js-symbol? cloneable? reduceable? ifind?
+  keyword-identical? symbol-identical? uuid type->str demunge munge-str
+  bit-count bit-shift-right-zero-fill int-rotate-left imul divide]
+
+ ;; an options argument (:keyword-fn of clj->js) can hold a function; not covered
+ :calls {}
+
+ :macros
+ {:effects {js-delete #{:state/write}}
+  :none [exists? js-in js-arguments js-comment this-as implements? unsafe-cast]
+  :defining []}}

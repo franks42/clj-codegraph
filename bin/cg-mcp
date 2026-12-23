@@ -70,6 +70,8 @@
          name-props ["name"])
    (tool "impact" "Everything that transitively calls a var, grouped by namespace, with the tests that reach it: what a change to this var can break."
          (merge name-props page-props) ["name"])
+   (tool "keys" "The map keys a function reads and adds, per argument, as paths ([:user :id] is :id under :user), with lines: the contract of a map passed along. Covers direct lookups, destructuring, assoc and update; keys used by functions the map is passed on to are listed one level deep, and what couldn't be followed is listed as missed."
+         name-props ["name"])
    (tool "ns" "A namespace: its files, docstring, requires and public vars with one-line docs and purity (pure, read-only, impure, unknown …)."
          (merge {"name" {:type "string" :description "Namespace name."}} page-props) ["name"])
    (tool "ns_deps" "Namespace dependency edges: what a namespace requires (direction out) or who requires it (in)."

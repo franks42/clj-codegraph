@@ -24,9 +24,11 @@
 ;;; ---------------------------------------------------------------- seed lookups
 
 (defn- core-name
-  "cljs.core vars are looked up under clojure.core."
+  "cljs.core vars are looked up under clojure.core, except the names only cljs.core has."
   [t]
-  (if (= "cljs.core" (namespace t)) (symbol "clojure.core" (name t)) t))
+  (if (and (= "cljs.core" (namespace t)) (not (core/cljs-only? (symbol (name t)))))
+    (symbol "clojure.core" (name t))
+    t))
 
 (defn seed-effects
   "Effects of calling external var t with n args (n < 0: used as a value): a set (empty =
@@ -40,7 +42,7 @@
          ns (some-> (namespace t) symbol)]
      (cond
        (= "?" (namespace t)) #{:unknown/external}
-       (= 'clojure.core ns) (core/effects-of (symbol (name t)) n defining?)
+       ('#{clojure.core cljs.core} ns) (core/effects-of (symbol (name t)) n defining? (= 'cljs.core ns))
        (contains? (:vars s) t) (get-in s [:vars t])
        (contains? (:pure-vars s) t) #{}
        (contains? (:namespaces s) ns) (get-in s [:namespaces ns])
@@ -92,7 +94,7 @@
                    :in $ [?fv ...]
                    :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/varargs-min ?m]]
                  db fvs)
-   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force ?local
+   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force ?local ?literal
                   :in $ [?fv ...]
                   :where [?u :usage/fv ?fv] [?u :usage/owner-kind ?ok] [?u :usage/to ?to] [?u :usage/kind ?kind]
                   [?u :usage/lang ?lang] [(get-else $ ?u :usage/from-fqn :none) ?from]
@@ -100,7 +102,8 @@
                   [(get-else $ ?u :usage/from-arity -2) ?fa]
                   [(get-else $ ?u :usage/arity -2) ?n]
                   [(get-else $ ?u :usage/delay-force? false) ?force]
-                  [(get-else $ ?u :usage/local-only? false) ?local]]
+                  [(get-else $ ?u :usage/local-only? false) ?local]
+                  [(get-else $ ?u :usage/pure-literal? false) ?literal]]
                 db fvs)
    :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv ?fa ?local
                     :in $ [?fv ...]
@@ -171,13 +174,15 @@
                         acc))
                     acc arity-keys)
         acc (reduce
-             (fn [acc [_ ok from to kind lang fns fa n force? local?]]
+             (fn [acc [_ ok from to kind lang fns fa n force? local? literal?]]
                (if-let [node (node-of ok from lang fns fa)]
                  (let [tn (target-node to lang (if (= :call kind) n -2))]
                    (cond
                      force? acc ; forcing a delay: its body's effects sit where the delay is made (D1)
                      ;; a write to, or the making of, an object that never leaves the function (P0-b)
                      local? acc
+                     ;; a call its literal argument makes pure: (format "%02x" b) (P0 follow-up 2)
+                     literal? acc
                      (and tn (:macro? (var-info [(second tn) (nth tn 2)]))) acc ; macros expand away
                      ;; calling a var whose value was computed (not literal data): any function
                      ;; could run, e.g. a backend facade (def f (resolve …)) (S4, 2026-12-20)

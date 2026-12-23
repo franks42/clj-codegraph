@@ -3,6 +3,8 @@
   snapshot (§6.5) and returns {:total n :items [...]} with :limit/:offset,
   or a single map for def/source."
   (:require [clj-codegraph.effects :as fx]
+            [clj-codegraph.mapkeys :as mapkeys]
+            [clj-codegraph.sigs :as sigs]
             [clojure.edn :as edn]
             [clojure.string :as str]
             [datalevin.core :as d]))
@@ -461,6 +463,97 @@
            :tests {:total (count tests) :items (vec (take (or (:limit opts) default-limit) tests))}
            :max-depth (reduce max 0 (map :depth items)))))
 
+;;; ---------------------------------------------------------------- map keys
+
+(defn- key-facts
+  "The stored map-key facts of some functions, paths read back."
+  [{:keys [db fvs]} fqns]
+  (->> (d/q '[:find [?m ...] :in $ [?fv ...] [?f ...] :where [?m :mapkey/from-fqn ?f] [?m :mapkey/fv ?fv]]
+            db fvs (vec fqns))
+       (map #(update (d/pull db '[*] %) :mapkey/path edn/read-string))))
+
+(defn- key-paths
+  "Facts of one op → [{:path [k …] :lines [n …] :optional? true}]. :optional? when every
+  site has a default. A path that only leads to a longer one is left out."
+  [facts op]
+  (let [by-path (group-by :mapkey/path (filter #(= op (:mapkey/op %)) facts))
+        leads? (fn [p] (some #(and (> (count %) (count p)) (= p (subvec % 0 (count p)))) (keys by-path)))]
+    (vec (for [[p g] (sort-by (comp pr-str key) by-path)
+               :when (not (and (= :read op) (leads? p)))]
+           (cond-> {:path p :lines (vec (sort (distinct (map :mapkey/row g))))}
+             (every? :mapkey/default? g) (assoc :optional? true))))))
+
+(defn- reads+adds [facts]
+  (let [r (key-paths facts :read) a (key-paths facts :add)]
+    (cond-> {} (seq r) (assoc :reads r) (seq a) (assoc :adds a))))
+
+(def ^:private map-only-misses
+  "Misses that show by themselves that the value is a map."
+  #{:computed-key :select-keys :merge :merge-with :keys :vals :reduce-kv :update-keys :update-vals :dissoc})
+
+(defn- arg-entry
+  "One argument of one arity. callee-facts: {[fqn arg] facts} of the functions it is passed to."
+  [[arity arg] facts callee-facts]
+  (let [ra (reads+adds facts)
+        misses (filter #(= :miss (:mapkey/op %)) facts)
+        lines (fn [g] (vec (sort (distinct (map :mapkey/row g)))))
+        passed (for [[[to to-arg path] g] (sort-by (comp pr-str key)
+                                                   (group-by (juxt :mapkey/to :mapkey/to-arg :mapkey/path)
+                                                             (filter #(= :passed-on (:mapkey/why %)) misses)))
+                     :let [theirs (reads+adds (callee-facts [to to-arg]))]
+                     ;; any value can be passed on: listed when it is known to be a map
+                     :when (or (seq theirs) (and (empty? path) (seq ra)))]
+                 (cond-> (merge {:to to :arg to-arg :lines (lines g)}
+                                ;; one level: what the callee itself reads and adds
+                                (update-vals theirs #(mapv (fn [e] (dissoc e :lines)) %)))
+                   (seq path) (assoc :path path)))
+        missed (for [[[why path] g] (sort-by (comp pr-str key)
+                                             (group-by (juxt :mapkey/why :mapkey/path)
+                                                       (remove #(= :passed-on (:mapkey/why %)) misses)))
+                     :when (or (map-only-misses why)
+                               (and (seq ra) (or (empty? path) (= :contains? why))))]
+                 (cond-> {:why why :lines (lines g)} (seq path) (assoc :path path)))]
+    (when (or (seq ra) (seq passed) (seq missed))
+      (cond-> (merge {:arg arg} ra)
+        (some :mapkey/on facts) (assoc :name (some :mapkey/on facts))
+        arity (assoc :arity (sigs/decode-arity arity))
+        (seq passed) (assoc :passed-on (vec passed))
+        (seq missed) (assoc :missed (vec missed))))))
+
+(defn map-keys
+  "The map keys a function reads and adds, per argument, and on other maps in its body
+  (:others), one item per file and language (clj-codegraph.mapkeys). Paths: [:user :id] is :id of the map under :user. What the
+  analysis saw but couldn't follow is listed per argument: :passed-on (with what the
+  callee itself reads and adds, one level) and :missed; :not-covered says the rest."
+  [ctx {:keys [name ns]}]
+  (let [fqn (resolved! ctx name ns)
+        _ (when-not (var-exists? ctx fqn)
+            (throw (ex-info (str "no definition in this snapshot: " fqn) {:type :not-found :fqn fqn})))
+        facts (key-facts ctx [fqn])
+        callees (distinct (keep :mapkey/to facts))
+        theirs (when (seq callees) (group-by :mapkey/lang (filter :mapkey/arg (key-facts ctx callees))))
+        entry (fn [[lang _] fs]
+                (let [callee-facts (group-by (juxt :mapkey/from-fqn :mapkey/arg) (get theirs lang))
+                      args (->> (filter :mapkey/arg fs)
+                                (group-by (juxt :mapkey/from-arity :mapkey/arg))
+                                (sort-by (fn [[[a i]]] [(or a 0) i]))
+                                (keep (fn [[k g]] (arg-entry k g callee-facts))))
+                      others (for [[on g] (sort-by key (group-by #(str (:mapkey/on %)) (remove :mapkey/arg fs)))
+                                   :let [ra (reads+adds g)] :when (seq ra)]
+                               (assoc ra :on on))]
+                  {:args (vec args) :others (vec others)}))
+        ;; a protocol method or multimethod has bodies in several files: one item per file
+        fv-of #(get-in % [:mapkey/fv :db/id])
+        entries (for [[[lang fv :as k] fs] (group-by (juxt :mapkey/lang fv-of) facts)]
+                  [lang (assoc (entry k fs) :path ((:path-of ctx) fv))])]
+    {:fqn fqn
+     ;; a .cljc function that reads the same in both languages is one item
+     :items (vec (sort-by (juxt :path (comp str :langs))
+                          (for [[e g] (group-by second entries)
+                                :when (or (seq (:args e)) (seq (:others e)))]
+                            (assoc e :langs (vec (sort (map first g)))))))
+     :not-covered mapkeys/not-covered}))
+
 ;;; ---------------------------------------------------------------- fact cards (O14)
 
 (defn- short-why
@@ -706,4 +799,4 @@
 
 (def ops
   {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
-   :effects effects :impact impact :at at :explore explore})
+   :effects effects :impact impact :at at :explore explore :keys map-keys})

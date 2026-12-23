@@ -60,7 +60,7 @@
     (if (#{"clojure.core" "cljs.core"} (namespace target))
       (let [nm (symbol (name target))]
         ;; a core name the table doesn't list may call anything it is given
-        (or (core/called-positions nm n) (vec (range n))))
+        (or (core/called-positions nm n (= "cljs.core" (namespace target))) (vec (range n))))
       (let [v (get-in @seed [:hofs target])]
         (cond (nil? v) nil
               (= :all v) (vec (range n))
@@ -121,3 +121,33 @@
         :when (and (:name-col u) (not= (:col u) (:name-col u)))
         :when (not ((exempt-for [(:row u) (:col u)]) (:name u)))]
     {:row (:row u) :col (:col u) :name (:name u) :rule 1 :lang (:lang u)}))
+
+;;; ---------------------------------------------------------------- format with a literal
+
+(defn locale-free-format?
+  "Does this format string give the same text in every locale? Only for conversions known
+  to: %s %x %X %o %b %B %c %% (checked on 2026-12-22 against Arabic, Hindi, Turkish and
+  German). %d, %f, %e, %g and %, localize digits and separators, %S and %C upper-case by
+  locale, %t also reads the time zone, %h is an identity hash and %n depends on the platform."
+  [s]
+  (and (string? s)
+       (every? (fn [[_ flags conv]] (and (not (re-find #"," flags)) (#{"s" "x" "X" "o" "b" "B" "c" "%"} conv)))
+               (re-seq #"%([-#+ 0,(<$.\d]*)(.?)" s))))
+
+(defn literal-format-positions
+  "[row col] of the (format \"…\" …) calls in form whose literal format string is
+  locale-free. A step of -> and its kin gets its first argument from the thread, so the
+  literal there isn't the format string: (-> \"%d\" (format \"x\"))."
+  [form]
+  (let [hits (volatile! #{})]
+    (letfn [(walk [x threaded?]
+              (when (and (seq? x) (symbol? (first x)))
+                (let [{:keys [row col]} (meta x)]
+                  (when (and row (not threaded?) (= "format" (name (first x))) (locale-free-format? (second x)))
+                    (vswap! hits conj [row col]))))
+              (let [thread-first? (and (seq? x) (symbol? (first x))
+                                       (#{"->" "some->" "cond->" "doto"} (name (first x))))]
+                (doseq [[i c] (map-indexed vector (children x))]
+                  (walk c (and thread-first? (or (> i 1) (and threaded? (= i 1))))))))]
+      (walk form false))
+    @hits))

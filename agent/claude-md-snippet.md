@@ -12,6 +12,7 @@ This project is indexed by codegraph: a graph of its Clojure vars, kept current 
 - **A var's definition, docs and fact card:** `def` (callers by namespace, what it calls, the nearest tests, its effects). Often enough without opening the file.
 - **Who uses it, what breaks if it changes:** `callers` (direct), `impact` (transitive, grouped by namespace, with the tests that reach it). Use these before renaming or changing a signature, not grep.
 - **Side effects:** `effects` before you evaluate anything in a REPL or call it from a test. Empty means pure. `unknown/*` means the analysis can't see (a callback, a protocol, a library): not proven absent.
+- **Which map keys a function reads and adds:** `keys`, per argument. Check its `:passed-on`, `:missed` and `:not-covered` before you call the list complete.
 - **From a line number to a var** (a stack trace, a diff hunk): `at`.
 - **Namespaces:** `ns` (publics with purity), `ns_deps`.
 - **Since a commit:** `diff` (added, removed, changed and renamed vars, optionally changed effects).

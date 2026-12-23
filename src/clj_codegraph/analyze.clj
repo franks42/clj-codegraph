@@ -6,6 +6,7 @@
   inside the temp dir; it holds the per-arity types read by clj-codegraph.sigs."
   (:require [clj-kondo.core :as kondo]
             [clojure.java.io :as io]
+            [clj-codegraph.mapkeys :as mapkeys]
             [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]
             [edamame.core :as e]
@@ -29,8 +30,9 @@
   version key, so a new analyzer re-analyzes files instead of reusing facts made by
   an older one (found 2026-12-20 with the delay fix, D1). 5: the reviewed clojure.core
   table's call positions, force on a delay, objects that never leave the function (P0).
-  6: a name is a local only where its scope covers the call (P0)."
-  6)
+  6: a name is a local only where its scope covers the call (P0). 7: map keys read and
+  added, format with a locale-free literal, names only cljs.core has."
+  7)
 
 (def edamame-opts
   {:all true :read-cond :preserve :end-location true :location? seq?
@@ -109,6 +111,16 @@
     (catch Exception ex
       {:forms [] :error (ex-message ex)})))
 
+(defn parse-key-forms
+  "Top-level forms for the map-key walk when a file uses ::k or ::alias/k: the namespace
+  part is marked (mapkeys/auto-ns-prefix), because parse-forms can't tell ::a/k from :a/k.
+  A second parse, so the hashes of parse-forms don't change. nil: use parse-forms' own."
+  [content]
+  (when (str/includes? content "::")
+    (try
+      (vec (e/parse-string-all content (assoc edamame-opts :auto-resolve #(symbol (str mapkeys/auto-ns-prefix (name %))))))
+      (catch Exception _ nil))))
+
 (defn analyze-files
   "files: {path content}. config-dir: the project's .clj-kondo dir or nil.
   Returns {path {:analysis {...per-file clj-kondo analysis...} :forms [...] :lines [...] :error ...}}."
@@ -156,6 +168,7 @@
                            :findings (count (get findings path))
                            :kondo-types (get types path)
                            :forms forms
+                           :key-forms (when-not error (parse-key-forms content))
                            :parse-error error
                            :lines (vec (str/split-lines content))}]))))
         (finally (delete-tree tmp))))))

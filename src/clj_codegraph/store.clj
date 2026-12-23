@@ -83,6 +83,8 @@
    :usage/delay-force? {:db/valueType :db.type/boolean}
    ;; a write to, or the making of, an object that never leaves the function (P0-b, clj-codegraph.fresh)
    :usage/local-only? {:db/valueType :db.type/boolean}
+   ;; a call that a literal argument makes pure, (format "%02x" b) (clj-codegraph.params)
+   :usage/pure-literal? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}
@@ -110,6 +112,23 @@
    :param/owner-kind {:db/valueType :db.type/keyword}
    :param/from-fqn   {:db/valueType :db.type/symbol}
    :param/from-arity {:db/valueType :db.type/long}
+   ;; map keys read and added inside one file version (clj-codegraph.mapkeys)
+   :mapkey/fv        {:db/valueType :db.type/ref}
+   :mapkey/op        {:db/valueType :db.type/keyword} ; :read, :add or :miss
+   :mapkey/lang      {:db/valueType :db.type/keyword}
+   :mapkey/key       {:db/valueType :db.type/string}  ; the last key of the path, as EDN
+   :mapkey/path      {:db/valueType :db.type/string}  ; the whole path, an EDN vector
+   :mapkey/arg       {:db/valueType :db.type/long}    ; argument position; absent for any other map
+   :mapkey/on        {:db/valueType :db.type/string}  ; the argument's name, or the other map's text
+   :mapkey/default?  {:db/valueType :db.type/boolean}
+   :mapkey/why       {:db/valueType :db.type/keyword} ; of a :miss
+   :mapkey/to        {:db/valueType :db.type/symbol}  ; :passed-on: the function it goes to
+   :mapkey/to-arg    {:db/valueType :db.type/long}
+   :mapkey/row       {:db/valueType :db.type/long}
+   :mapkey/col       {:db/valueType :db.type/long}
+   :mapkey/owner-kind {:db/valueType :db.type/keyword}
+   :mapkey/from-fqn  {:db/valueType :db.type/symbol}
+   :mapkey/from-arity {:db/valueType :db.type/long}
    ;; top-level forms
    :form/key         {:db/valueType :db.type/string :db/unique :db.unique/identity}
    :form/fv          {:db/valueType :db.type/ref}
@@ -178,7 +197,7 @@
 
 (defn fv-tx
   "Tx data for one normalized file version; tempids are the entity keys."
-  [{:keys [fv nss nsdeps vars forms usages interops params]}]
+  [{:keys [fv nss nsdeps vars forms usages interops params mapkeys]}]
   (let [fid (str "fv:" (:fv/key fv))]
     (concat
      [(assoc fv :db/id fid :fv/indexed-at (now))]
@@ -186,6 +205,7 @@
      (for [n nsdeps] (assoc n :nsdep/fv fid))
      (for [i interops] (assoc i :interop/fv fid))
      (for [p params] (assoc p :param/fv fid))
+     (for [m mapkeys] (assoc m :mapkey/fv fid))
      (for [v vars] (assoc v :db/id (:var/key v) :var/fv fid))
      (for [f forms] (assoc f :form/fv fid))
      ;; :usage/from-var holds the var's key, which is also its tempid in this tx
