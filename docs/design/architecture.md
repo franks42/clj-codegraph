@@ -245,11 +245,24 @@ Open question O1: should usages be entities, or only `:var/calls` / `:var/refs` 
 ### 7.1 Why it matters here
 
 - **Agent safety.** Pure functions can be evaluated in a REPL without approval, which helps agents explore. Impure ones need care.
-- **Refactoring and impact.** Moving, reordering, memoizing or caching are safe for pure code _when its arguments are immutable values (see below)_.
+- **Refactoring and impact.** `:pure` is what makes moving, reordering, memoizing or caching possible, but none of them is safe on that alone: see "What `:pure` doesn't promise" below.
 - **Testing.** Pure functions are the natural targets for generated property tests.
 - **Later stages.** With evaluation-gated edits (§10), purity decides what a validation load is allowed to run.
 
 **What `:pure` means** (Frank, 2026-12-22): calling the function changes nothing outside it, and the same argument values give the same result. An argument's value is its contents at the call, so reading an array or Java collection it is given is no effect. Making a mutable object that leaves the function is (`:state/new`), changing one is (`:state/write`), and so is reading state it isn't given (`:state/read`: atoms, dynamic vars, the default locale, loaded protocol extensions). **Arrays are values** (Frank, 2026-12-22): judge by intent, not by Clojure's `=`. `(= (byte-array [1]) (byte-array [1]))` is false, because `=` compares arrays by identity, yet any function given either array returns the same result. So making or copying an array adds nothing; writing to one that came from outside the function is `:state/write`, which catches arrays used as buffers where they are filled. `:state/new` is for reference types, whose identity is the point: `atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`, a regex `Matcher`. A pure function may still throw or never return. A cached result stays right only while the arguments keep their values, which immutable values do; run even pure functions with time and output limits (O6).
+
+**Two questions, not one** (P1-b, Frank, 2026-12-23). Does calling it change anything outside it? The effects say. Do the same argument values always give the same result? That is `:deterministic`. A function can be one without the other: logging and returning `(* x x)` is deterministic with an effect; reading the clock changes nothing and isn't deterministic. `:pure` is both: no effects, so also deterministic.
+
+**What `:pure` doesn't promise** (P1-b):
+
+| Not promised                       | Example                                               | So                                                                                                |
+| ---------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| that it returns a value            | `(/ a b)` with `b` 0; `(first (remove any? (range)))` | reordering can change which exception comes first; run it with a time limit and an output limit     |
+| that the arguments stay the same   | `(aget a 0)` after someone wrote to `a`               | the result belongs to the contents at the call: don't move the call past a write to its argument   |
+| that a cache will work             | `(memoize f)` with arrays as arguments                | arrays are found by identity, so equal ones miss and a changed one gives the old answer            |
+| that the work is done              | `(map f xs)`                                          | a lazy result runs `f` later, maybe under other `binding`s; its effects are reported anyway (§7.5) |
+
+So caching or reordering needs `:pure` _and_ arguments that are immutable and compare by value; reordering also needs functions that can't throw.
 
 ### 7.2 Effects are a set, not a flag
 
@@ -263,11 +276,11 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:io/console` | `println`, `print`, `prn`, `printf`, `flush`, `newline` |
 | `:io/log` | `clojure.tools.logging/*`, `taoensso.timbre/*`, `taoensso.trove/*`, telemetry |
 | `:state/write` | `swap!`, `reset!`, `compare-and-set!`, `vreset!`, `vswap!`, `alter`, `ref-set`, `commute`, `send`, `alter-var-root`, `set!` |
-| `:state/read` | `deref`/`@` of an atom, ref or volatile (makes the result depend on time) |
+| `:state/read` | `deref`/`@` of an atom, ref or volatile (makes the result depend on time); also `swap!`, `swap-vals!`, `reset-vals!`, `compare-and-set!`, `vswap!`, `alter`, `commute`, `alter-var-root` and `alter-meta!` when the value they return is used, and `read-line` (P1-b) |
 | `:state/define` | `intern`, runtime `def`, `create-ns`, `remove-ns` |
 | `:nondet` | `rand`, `rand-int`, `rand-nth`, `shuffle`, `random-uuid`, `System/currentTimeMillis`, `System/nanoTime`, `java.time` "now" |
-| `:nondet/run` | the same within one run, may differ between runs: `hash` (identity hashes). _Added 2026-12-22, not wired yet_ |
-| `:state/new` | returns a new reference type on every call: `atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`. Not arrays, which count as values (§7.1). Dropped when the object never leaves the function. _Added 2026-12-22, not wired yet_ |
+| `:nondet/run` | the same within one run, may differ between runs: `hash` (identity hashes). _Added 2026-12-22_ |
+| `:state/new` | returns a new reference type on every call: `atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`. Not arrays, which count as values (§7.1). Dropped when the object never leaves the function. _Added 2026-12-22_ |
 | `:concurrency` | `future`, `thread`, `pmap`, `promise`/`deliver`, `core.async` puts/takes |
 | `:eval` | `eval`, `load-string`, `load-file`, runtime `require` / `requiring-resolve` |
 | `:unknown/java` | Java interop not on the allow-list (`Math/*` and `String` methods are allowed) |
@@ -276,7 +289,7 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:unknown/declaration` | a declared function whose callees gained effects since it was pinned (§7.4), or one that calls it |
 | `:unknown/dispatch` | a multimethod or protocol call where not all implementations are known |
 
-**Derived views:** `:pure` = empty set. `:pure-modulo-logging` = only `:io/log` (and optionally `:io/console`). `:deterministic` = no `:state/read`, `:nondet`, `:nondet/run`, `:state/new` or I/O. `:nondet/run` and `:state/new` change nothing, so they don't need approval to run (O6), though they aren't `:pure`. `:unknown` = only `:unknown/*` effects. Views are queries, not stored labels.
+**Derived views:** `:pure` = empty set. `:pure-modulo-logging` = only `:io/log` (and optionally `:io/console`). `:deterministic` = the same argument values give the same result: nothing but `:io/log`, `:io/console` and `:state/write`, which never decide a result (P1-b, Frank, 2026-12-23). It says nothing about being safe to run. An `:unknown/*` effect rules it out. `:nondet/run` and `:state/new` change nothing, so they don't need approval to run (O6), though they aren't `:pure`. `:unknown` = only `:unknown/*` effects. Views are queries, not stored labels.
 
 ### 7.3 Local effects
 

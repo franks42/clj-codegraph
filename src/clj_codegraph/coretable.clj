@@ -13,10 +13,11 @@
 
 (def cljs-table (delay (edn/read-string (slurp (io/resource "effects/cljs.core.edn")))))
 
-(defn- ->index [{:keys [effects pure macros special-forms calls]}]
+(defn- ->index [{:keys [effects pure macros special-forms calls result-reads-state]}]
   {:effects (merge effects (:effects macros) (:effects special-forms))
    :none (into (set pure) (concat (:none macros) (:none special-forms)))
    :defining (set (:defining macros))
+   :result-reads-state (set result-reads-state)
    :calls calls})
 
 (def ^:private clj-index (delay (->index @table)))
@@ -51,6 +52,12 @@
       (contains? none nm) #{}
       (contains? defining nm) (if defining? #{:state/define} #{})
       :else #{:unknown/core})))
+
+(defn result-reads-state?
+  "Does the value nm returns depend on the state it changes, as with swap!? Then a call
+  whose value is used has :state/read too (P1-b)."
+  [nm]
+  (contains? (:result-reads-state @clj-index) nm))
 
 (defn listed? [nm cljs?]
   (let [{:keys [effects none defining]} (index cljs?)]

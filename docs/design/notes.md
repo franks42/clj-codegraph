@@ -814,7 +814,31 @@ Frank's idea: explain an operation, such as signing in signet, as a directed pat
 - **Time order isn't file order:** `vault/sign` and `sign-edn` are each in more than one step, with other functions in between.
 - No daemon or database change: a walk is a file, joined with the current code when the page loads (1.8 s, not optimized).
 
+## P1-b: deterministic, and what :pure promises (2026-12-23, done: report back)
+
+From Frank's list of function properties. The definitions are in design §7.1 and §7.2.
+
+- **`:deterministic` was wrong in both directions.** Any I/O ruled it out, logging included. And `(swap! counter inc)` passed as deterministic, because the table said that `swap!` changes state but not that its result depends on that state. `:eval`, `:concurrency` and `:state/define` passed too.
+- **Now:** only logging, printing and changing state are allowed. `swap!` and 8 others also get `:state/read` when their value is used (`clj-codegraph.results`, `:result-reads-state` in the core table). `read-line` reads: it was filed under console. `System/setProperty` returns the old value, so it reads too.
+- **A value counts as thrown away only where that is certain** (not last in a body, in `doseq`, bound to `_` and so on). Everything else counts as used, unknown macros included.
+
+| Repo          | Vars | Pure | Deterministic before | After | Gained | Lost |
+| ------------- | ---- | ---- | -------------------- | ----- | ------ | ---- |
+| signet        | 539  | 187  | 191                  | 191   | 0      | 0    |
+| bb-mcp-server | 1947 | 653  | 702                  | 792   | 119    | 29   |
+| stroopwafel   | 71   | 47   | 47                   | 47    | 0      | 0    |
+
+- **Effects changed for 40 vars, all in bb-mcp-server, all by gaining `:state/read`.** No var became or stopped being pure. S4: 0 false pure, unknown-only 11, exact 67 (was 68): `code-browser.sync/select-namespace!`, which the panel labelled by what it changes, not by what it returns.
+- **Many of the 29 lost ones return state by accident:** `(defn configure! [opts] (swap! config merge opts))` returns the whole config. True, but probably not meant; ending with `nil` would make it deterministic.
+- **Limits:** a caller that throws away the result of `configure!` still inherits `:state/read`. File and network I/O always rule out `:deterministic`, also when only writing. `tap>` counts as logging, though it returns whether the queue had room.
+
 ## Open questions
+
+- **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
+  - **Can throw** (partial): report explicit throws with their place and condition, and otherwise "no throw found", never "total". Agreed as the next property in outline; not started. For Clojure, "accepts nil" is a useful special case: `(first nil)` is fine, `(inc nil)` throws.
+  - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`.
+  - **Safe to repeat** (idempotent): simple cases can be recognized (`(swap! a assoc :status :active)` yes, `(swap! a update :retries inc)` no); the rest declared.
+  - **Associative, commutative, inverse of:** declared, and tested with generated inputs. Later.
 
 - **Walks through the code** (2026-12-22): does stepping through signing help you, is the picture right, and what comes next? The questions are in `walkthroughs.md`, Open questions.
 
@@ -875,6 +899,7 @@ Frank's idea: explain an operation, such as signing in signet, as a directed pat
 
 ## Decisions
 
+- 2026-12-23: `:deterministic` means that the same argument values give the same result; logging, printing to the console and changing state don't rule it out (Frank). Why: they are side effects, but never decide the result. Safety to run is a separate question, answered by the effects.
 - 2026-12-23: walks (one operation, step by step through the code) are the foundation for explaining a project (Frank, after trying the signing prototype). Why: a purpose gives the call graph a direction.
 - 2026-12-22: `String/format` is `:state/read`, like `clojure.core/format` (Frank). Why: it uses the default locale too. By name only: a literal format string doesn't make it pure, and the `.format` method stays pure.
 - 2026-12-22: the three P0 follow-ups (Frank): a function returning a new atom stays `:impure`; `format` with a literal, locale-insensitive format string is pure; a short list of ClojureScript-only core names. Why: a factory of shared state deserves a look; the other two remove noise without risking a false pure.

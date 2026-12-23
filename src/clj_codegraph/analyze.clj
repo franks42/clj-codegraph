@@ -31,8 +31,8 @@
   an older one (found 2026-12-20 with the delay fix, D1). 5: the reviewed clojure.core
   table's call positions, force on a delay, objects that never leave the function (P0).
   6: a name is a local only where its scope covers the call (P0). 7: map keys read and
-  added, format with a locale-free literal, names only cljs.core has."
-  7)
+  added, format with a locale-free literal, names only cljs.core has. 8: calls whose value is thrown away (P1-b)."
+  8)
 
 (def edamame-opts
   {:all true :read-cond :preserve :end-location true :location? seq?

@@ -49,6 +49,10 @@
        (contains? (:pure-namespaces s) ns) #{}
        :else #{:unknown/external}))))
 
+(defn- reads-state-for-result? [t]
+  (let [t (core-name t)]
+    (and (= "clojure.core" (namespace t)) (core/result-reads-state? (symbol (name t))))))
+
 (defn interop-effects [{:keys [kind class method]}]
   (let [s @seed]
     (if (= :static kind)
@@ -104,7 +108,7 @@
                    :in $ [?fv ...]
                    :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/varargs-min ?m]]
                  db fvs)
-   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force ?local ?literal
+   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force ?local ?literal ?gone
                   :in $ [?fv ...]
                   :where [?u :usage/fv ?fv] [?u :usage/owner-kind ?ok] [?u :usage/to ?to] [?u :usage/kind ?kind]
                   [?u :usage/lang ?lang] [(get-else $ ?u :usage/from-fqn :none) ?from]
@@ -113,7 +117,8 @@
                   [(get-else $ ?u :usage/arity -2) ?n]
                   [(get-else $ ?u :usage/delay-force? false) ?force]
                   [(get-else $ ?u :usage/local-only? false) ?local]
-                  [(get-else $ ?u :usage/pure-literal? false) ?literal]]
+                  [(get-else $ ?u :usage/pure-literal? false) ?literal]
+                  [(get-else $ ?u :usage/discarded? false) ?gone]]
                 db fvs)
    :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv ?fa ?local
                     :in $ [?fv ...]
@@ -184,7 +189,7 @@
                         acc))
                     acc arity-keys)
         acc (reduce
-             (fn [acc [_ ok from to kind lang fns fa n force? local? literal?]]
+             (fn [acc [_ ok from to kind lang fns fa n force? local? literal? discarded?]]
                (if-let [node (node-of ok from lang fns fa)]
                  (let [tn (target-node to lang (if (= :call kind) n -2))]
                    (cond
@@ -202,7 +207,9 @@
                      (-> acc (add-edge node tn kind) (add-effect node :unknown/dispatch {:prim (second tn)}))
                      tn (add-edge acc node tn kind)
                      :else (reduce #(add-effect %1 node %2 {:prim (core-name to)}) acc
-                                   (seed-effects to (if (= :call kind) n -1) (contains? #{:var :impl} ok)))))
+                                   (cond-> (seed-effects to (if (= :call kind) n -1) (contains? #{:var :impl} ok))
+                                     ;; what swap! returns depends on the state it changes (P1-b)
+                                     (and (not discarded?) (reads-state-for-result? to)) (conj :state/read)))))
                  acc))
              acc usages)
         acc (reduce
@@ -334,9 +341,17 @@
   call, not deterministic (design §7.2, Frank 2026-12-22)."
   #{:state/read :nondet :nondet/run :state/new})
 
+(def result-neutral-effects
+  "Effects that never decide what a function returns: logging, printing and changing
+  state (Frank, 2026-12-23). Reading state, files, the network, the clock or the console
+  does, and other threads, defining and running code from data may."
+  #{:io/log :io/console :state/write})
+
 (defn views
   "Derived views (design §7.2, O10); queries over the effect set, not stored labels.
-  :read-only = only reads of state or the clock: safe to call, not deterministic."
+  :read-only = only reads of state or the clock: safe to call, not deterministic.
+  :deterministic = the same argument values give the same result; it may still log,
+  print or change state, so it says nothing about being safe to call."
   [effs]
   (let [ks (set effs)
         known (remove unknown? ks)
@@ -345,7 +360,7 @@
       (empty? ks) (conj :pure)
       (and (seq known) (empty? unk) (every? #{:io/log :io/console} known)) (conj :pure-modulo-logging)
       (and (seq known) (empty? unk) (every? read-effects known)) (conj :read-only)
-      (and (empty? unk) (not-any? #(or (read-effects %) (str/starts-with? (str %) ":io/")) ks)) (conj :deterministic)
+      (every? result-neutral-effects ks) (conj :deterministic)
       (and (seq unk) (empty? known)) (conj :unknown)
       (seq known) (conj :impure))))
 

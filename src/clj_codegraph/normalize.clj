@@ -2,10 +2,12 @@
   "Per-file clj-kondo + edamame output → entity maps for one file version
   (design §6). Keys are strings: file version key, then FQN/ns/index, then :lang."
   (:require [clj-codegraph.analyze :as an]
+            [clj-codegraph.coretable :as core]
             [clj-codegraph.delays :as delays]
             [clj-codegraph.fresh :as fresh]
             [clj-codegraph.mapkeys :as mapkeys]
             [clj-codegraph.params :as params]
+            [clj-codegraph.results :as results]
             [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]
             [taoensso.trove :as log]))
@@ -97,6 +99,8 @@
         local-calls (into #{} (mapcat :calls) fresh-res)
         local-refs (vec (mapcat :refs fresh-res))
         literal-formats (into #{} (mapcat params/literal-format-positions) eforms)
+        ;; P1-b: calls whose value is thrown away
+        discarded (into #{} (mapcat results/discarded-calls) eforms)
         core-target? (fn [t] (and (symbol? t) (#{"clojure.core" "cljs.core"} (namespace t))))
         local-only? (fn [target kind p]
                       (and (core-target? target)
@@ -202,6 +206,9 @@
                              (local-only? target kind (pos-of u)) (assoc :usage/local-only? true)
                              (and (= 'clojure.core/format target) (= :call kind) (literal-formats (pos-of u)))
                              (assoc :usage/pure-literal? true)
+                             (and (= :call kind) (core-target? target) (core/result-reads-state? (symbol (name target)))
+                                  (discarded (pos-of u)))
+                             (assoc :usage/discarded? true)
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
                              ofqn (assoc :usage/from-fqn ofqn)
                              (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))

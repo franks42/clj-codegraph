@@ -17,7 +17,9 @@
  {;; ---- already in effects-seed.edn, copied unchanged ----
   slurp #{:io/fs} spit #{:io/fs}
   println #{:io/console} print #{:io/console} prn #{:io/console} pr #{:io/console} printf #{:io/console}
-  newline #{:io/console} flush #{:io/console} read-line #{:io/console}
+  newline #{:io/console} flush #{:io/console}
+  ;; reads what someone types: unlike printing, that decides the result (Frank, 2026-12-23, P1-b)
+  read-line #{:io/console :state/read}
   tap> #{:io/log}
   swap! #{:state/write} reset! #{:state/write} swap-vals! #{:state/write} reset-vals! #{:state/write}
   compare-and-set! #{:state/write} vreset! #{:state/write} alter #{:state/write} commute #{:state/write}
@@ -63,8 +65,8 @@
   line-seq #{:state/read :state/write :unknown/java}
   resultset-seq #{:state/read :state/write :unknown/java}
   ;; read and read-string can also run code through #=() while *read-eval* is true, the default
-  read {0 #{:io/console :eval} :else #{:state/read :state/write :unknown/java :eval}}
-  read+string {0 #{:io/console :eval} :else #{:state/read :state/write :unknown/java :eval}}
+  read {0 #{:io/console :state/read :eval} :else #{:state/read :state/write :unknown/java :eval}}
+  read+string {0 #{:io/console :state/read :eval} :else #{:state/read :state/write :unknown/java :eval}}
   read-string #{:eval :state/read}
 
   ;; ---- new: write to a given writer, through an open multimethod ----
@@ -190,6 +192,13 @@
   proxy-call-with-super [0]
   PrintWriter-on [0 1]
   ->Eduction [0]}
+
+ ;; These return something that depends on the state they change: the new value, the old
+ ;; one, or whether it changed. When a caller uses that value, the call is :state/read
+ ;; too (clj-codegraph.results; P1-b, 2026-12-23). reset!, vreset!, ref-set, var-set and
+ ;; reset-meta! return what they were given, add-watch and send the reference itself.
+ :result-reads-state
+ [swap! swap-vals! reset-vals! compare-and-set! vswap! alter commute alter-var-root alter-meta!]
 
  :macros
  {;; ---- already in effects-seed.edn ----

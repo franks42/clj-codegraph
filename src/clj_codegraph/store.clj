@@ -85,6 +85,8 @@
    :usage/local-only? {:db/valueType :db.type/boolean}
    ;; a call that a literal argument makes pure, (format "%02x" b) (clj-codegraph.params)
    :usage/pure-literal? {:db/valueType :db.type/boolean}
+   ;; a call whose value is thrown away; only recorded for core/result-reads-state? (clj-codegraph.results)
+   :usage/discarded? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}

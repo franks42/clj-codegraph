@@ -63,7 +63,7 @@
     (coll? x) (seq x)
     :else nil))
 
-(defn- fn-arities
+(defn fn-arities
   "[[params body-forms] …] of a fn-like form, after its name, docstring and attr map."
   [x]
   (let [more (drop-while #(not (or (vector? %) (seq? %))) (rest x))]
