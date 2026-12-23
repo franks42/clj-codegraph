@@ -86,7 +86,7 @@
           (keep #(when (and (seq? %) (vector? (first %))) (first %)) (rest x))))
 
 (defn force-positions
-  "[row col] of each (deref x) in form whose x is known to be a delay."
+  "[row col] of each (deref x) or (force x) in form whose x is known to be a delay."
   [form delay-vars dkeys]
   (let [hits (volatile! #{})]
     (letfn [(delay-expr? [x locals]
@@ -114,7 +114,7 @@
                   (run! #(walk % locals) (children x)))
 
                 :else
-                (do (when (and (= "deref" (head-name x)) (delay-expr? (second x) locals))
+                (do (when (and (#{"deref" "force"} (head-name x)) (delay-expr? (second x) locals))
                       (let [{:keys [row col]} (meta x)] (when row (vswap! hits conj [row col]))))
                     (run! #(walk % locals) (children x)))))]
       (walk form #{}))

@@ -1,5 +1,10 @@
 ;; Effect seed table (design §7.2). Keys are FQN symbols. cljs.core vars are looked up
 ;; under clojure.core. Extend it rather than special-casing code.
+;;
+;; clojure.core itself comes from resources/effects/clojure.core.edn (reviewed 2026-12-22,
+;; docs/design/core-table-review.md): a core name that table doesn't list is :unknown/core.
+;; The clojure.core entries below are no longer read; they stay as the record that
+;; core_table_test checks the table against.
 {:vars
  {clojure.core/println #{:io/console} clojure.core/print #{:io/console} clojure.core/prn #{:io/console}
   clojure.core/pr #{:io/console} clojure.core/printf #{:io/console} clojure.core/newline #{:io/console}
@@ -40,6 +45,10 @@
   clojure.pprint/pprint #{:io/console} clojure.pprint/print-table #{:io/console}
   clojure.test/run-tests #{:io/console} clojure.test/run-all-tests #{:io/console}
   clojure.edn/read #{:io/fs}
+  ;; P0-a (2026-12-22): cheshire's stream functions read or write a caller's reader or writer
+  cheshire.core/generate-stream #{:state/write :unknown/java} cheshire.core/parse-stream #{:state/read :state/write :unknown/java}
+  cheshire.core/parse-stream-strict #{:state/read :state/write :unknown/java}
+  cheshire.core/parsed-seq #{:state/read :state/write :unknown/java}
   ;; D3 (2026-12-20): locks and semaphores carry no effect (clojure.core/locking, Semaphore
   ;; acquire/release): the continuation gets no value from another thread. "May block" is not tracked.
   ;; tools.build (S4 panel, 2026-12-20): create-basis resolves deps (may download), the rest write files
@@ -63,26 +72,17 @@
    babashka.fs/path babashka.fs/file babashka.fs/file-name babashka.fs/extension babashka.fs/parent
    babashka.fs/strip-ext babashka.fs/components babashka.fs/relativize}
 
- ;; Namespaces whose vars are pure (clojure.core is pure unless listed in :vars).
+ ;; Namespaces whose vars are pure unless listed in :vars. Not clojure.core (P0-a, 2026-12-22).
  :pure-namespaces
- #{clojure.core clojure.string clojure.set clojure.edn clojure.walk clojure.zip clojure.data
+ #{clojure.string clojure.set clojure.edn clojure.walk clojure.zip clojure.data
    cheshire.core malli.core malli.error clojure.test clojure.pprint edamame.core}
 
- ;; Core functions that call function arguments: arg indexes (0-based) that are called; :all = every arg.
+ ;; Library functions that call function arguments, outside clojure.core (its :calls are in
+ ;; resources/effects/clojure.core.edn): 0-based positions, :all, or a map by argument count.
  :hofs
- {clojure.core/map [0] clojure.core/mapv [0] clojure.core/mapcat [0] clojure.core/filter [0] clojure.core/filterv [0]
-  clojure.core/remove [0] clojure.core/keep [0] clojure.core/keep-indexed [0] clojure.core/map-indexed [0]
-  clojure.core/reduce [0] clojure.core/reduce-kv [0] clojure.core/transduce [0 1] clojure.core/run! [0]
-  clojure.core/some [0] clojure.core/every? [0] clojure.core/not-any? [0] clojure.core/not-every? [0]
-  clojure.core/sort-by [0] clojure.core/group-by [0] clojure.core/partition-by [0] clojure.core/take-while [0]
-  clojure.core/drop-while [0] clojure.core/split-with [0] clojure.core/iterate [0] clojure.core/repeatedly :all
-  clojure.core/apply [0] clojure.core/partial [0] clojure.core/comp :all clojure.core/juxt :all
-  clojure.core/some-fn :all clojure.core/every-pred :all clojure.core/fnil [0] clojure.core/memoize [0]
-  clojure.core/trampoline [0] clojure.core/max-key [0] clojure.core/min-key [0] clojure.core/merge-with [0]
-  clojure.core/swap! [1] clojure.core/swap-vals! [1] clojure.core/vswap! [1] clojure.core/alter [1]
-  clojure.core/send [1] clojure.core/send-off [1] clojure.core/update [2] clojure.core/update-in [2]
-  clojure.core/update-vals [1] clojure.core/update-keys [1] clojure.core/add-watch [2]
-  clojure.core/frequencies-by [0] clojure.core/distinct-by [0] clojure.core/future-call [0]}
+ {clojure.walk/walk [0 1] clojure.walk/postwalk [0] clojure.walk/prewalk [0]
+  ;; the replacement (position 2) is called when it is a function
+  clojure.string/replace [2] clojure.string/replace-first [2]}
 
  ;; Interop.
  :static
@@ -93,11 +93,20 @@
   java.lang.ProcessHandle/of #{:nondet} java.lang.ProcessHandle/current #{:nondet}
   java.lang.Runtime/getRuntime #{:io/process} java.io.File/createTempFile #{:io/fs}
   java.time.Instant/now #{:nondet} java.time.ZoneId/systemDefault #{:state/read} java.lang.Class/forName #{:eval}
-  java.util.UUID/randomUUID #{:nondet}}
+  java.util.UUID/randomUUID #{:nondet}
+  ;; java.util.Arrays (P0-a, 2026-12-22): these change the array they are given; writes to an array
+  ;; the function made itself don't count (P0-b). The rest of Arrays that is pure is listed here too.
+  java.util.Arrays/fill #{:state/write} java.util.Arrays/sort #{:state/write} java.util.Arrays/parallelSort #{:state/write}
+  java.util.Arrays/setAll #{:state/write} java.util.Arrays/parallelSetAll #{:state/write}
+  java.util.Arrays/parallelPrefix #{:state/write}
+  java.util.Arrays/copyOf #{} java.util.Arrays/copyOfRange #{} java.util.Arrays/equals #{} java.util.Arrays/hashCode #{}
+  java.util.Arrays/toString #{} java.util.Arrays/deepEquals #{} java.util.Arrays/deepHashCode #{}
+  java.util.Arrays/deepToString #{} java.util.Arrays/asList #{} java.util.Arrays/binarySearch #{}
+  java.util.Arrays/compare #{} java.util.Arrays/mismatch #{} java.util.Arrays/stream #{}}
  :pure-classes
  #{java.lang.Math java.lang.Integer java.lang.Long java.lang.Double java.lang.Character java.lang.String
    java.lang.Boolean java.util.Base64 java.time.format.DateTimeFormatter java.time.Instant java.time.Duration
-   java.util.regex.Pattern java.lang.StringBuilder java.util.Arrays}
+   java.util.regex.Pattern java.lang.StringBuilder}
  ;; Instance methods by name (no class info from clj-kondo).
  :pure-methods
  #{getName getMessage charAt endsWith startsWith toUpperCase toLowerCase trim length substring indexOf

@@ -11,7 +11,8 @@
   over :call and :ref edges gives the transitive effects, again with a witness
   per effect: {:prim sym} (a primitive), {:via fqn :node n} (a callee), or
   {:declared src}."
-  (:require [clj-codegraph.git :as git]
+  (:require [clj-codegraph.coretable :as core]
+            [clj-codegraph.git :as git]
             [clj-codegraph.sigs :as sigs]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
@@ -28,18 +29,23 @@
   (if (= "cljs.core" (namespace t)) (symbol "clojure.core" (name t)) t))
 
 (defn seed-effects
-  "Effects of calling external var t: a set (empty = pure), or #{:unknown/external}."
-  [t]
-  (let [s @seed
-        t (core-name t)
-        ns (some-> (namespace t) symbol)]
-    (cond
-      (= "?" (namespace t)) #{:unknown/external}
-      (contains? (:vars s) t) (get-in s [:vars t])
-      (contains? (:pure-vars s) t) #{}
-      (contains? (:namespaces s) ns) (get-in s [:namespaces ns])
-      (contains? (:pure-namespaces s) ns) #{}
-      :else #{:unknown/external})))
+  "Effects of calling external var t with n args (n < 0: used as a value): a set (empty =
+  pure), #{:unknown/external}, or for an unlisted clojure.core name #{:unknown/core}.
+  clojure.core names come from the reviewed table (clj-codegraph.coretable); defining?
+  says a defining macro sits inside a function, where it defines at run time."
+  ([t] (seed-effects t -1 false))
+  ([t n defining?]
+   (let [s @seed
+         t (core-name t)
+         ns (some-> (namespace t) symbol)]
+     (cond
+       (= "?" (namespace t)) #{:unknown/external}
+       (= 'clojure.core ns) (core/effects-of (symbol (name t)) n defining?)
+       (contains? (:vars s) t) (get-in s [:vars t])
+       (contains? (:pure-vars s) t) #{}
+       (contains? (:namespaces s) ns) (get-in s [:namespaces ns])
+       (contains? (:pure-namespaces s) ns) #{}
+       :else #{:unknown/external}))))
 
 (defn interop-effects [{:keys [kind class method]}]
   (let [s @seed]
@@ -86,21 +92,23 @@
                    :in $ [?fv ...]
                    :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/varargs-min ?m]]
                  db fvs)
-   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force
+   :usages (d/q '[:find ?u ?ok ?from ?to ?kind ?lang ?fns ?fa ?n ?force ?local
                   :in $ [?fv ...]
                   :where [?u :usage/fv ?fv] [?u :usage/owner-kind ?ok] [?u :usage/to ?to] [?u :usage/kind ?kind]
                   [?u :usage/lang ?lang] [(get-else $ ?u :usage/from-fqn :none) ?from]
                   [(get-else $ ?u :usage/from-ns :none) ?fns]
                   [(get-else $ ?u :usage/from-arity -2) ?fa]
                   [(get-else $ ?u :usage/arity -2) ?n]
-                  [(get-else $ ?u :usage/delay-force? false) ?force]]
+                  [(get-else $ ?u :usage/delay-force? false) ?force]
+                  [(get-else $ ?u :usage/local-only? false) ?local]]
                 db fvs)
-   :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv ?fa
+   :interops (d/q '[:find ?i ?ok ?from ?kind ?class ?method ?lang ?fv ?fa ?local
                     :in $ [?fv ...]
                     :where [?i :interop/fv ?fv] [?i :interop/owner-kind ?ok] [?i :interop/kind ?kind]
                     [?i :interop/method ?method] [?i :interop/lang ?lang]
                     [(get-else $ ?i :interop/class "") ?class] [(get-else $ ?i :interop/from-fqn :none) ?from]
-                    [(get-else $ ?i :interop/from-arity -2) ?fa]]
+                    [(get-else $ ?i :interop/from-arity -2) ?fa]
+                    [(get-else $ ?i :interop/local-only? false) ?local]]
                   db fvs)
    :params (d/q '[:find ?p ?ok ?from ?name ?rule ?lang ?fv ?fa
                   :in $ [?fv ...]
@@ -163,11 +171,13 @@
                         acc))
                     acc arity-keys)
         acc (reduce
-             (fn [acc [_ ok from to kind lang fns fa n force?]]
+             (fn [acc [_ ok from to kind lang fns fa n force? local?]]
                (if-let [node (node-of ok from lang fns fa)]
                  (let [tn (target-node to lang (if (= :call kind) n -2))]
                    (cond
                      force? acc ; forcing a delay: its body's effects sit where the delay is made (D1)
+                     ;; a write to, or the making of, an object that never leaves the function (P0-b)
+                     local? acc
                      (and tn (:macro? (var-info [(second tn) (nth tn 2)]))) acc ; macros expand away
                      ;; calling a var whose value was computed (not literal data): any function
                      ;; could run, e.g. a backend facade (def f (resolve …)) (S4, 2026-12-20)
@@ -176,12 +186,13 @@
                             (and (:value-def? vi) (not (:value-literal? vi)))))
                      (-> acc (add-edge node tn kind) (add-effect node :unknown/dispatch {:prim (second tn)}))
                      tn (add-edge acc node tn kind)
-                     :else (reduce #(add-effect %1 node %2 {:prim (core-name to)}) acc (seed-effects to))))
+                     :else (reduce #(add-effect %1 node %2 {:prim (core-name to)}) acc
+                                   (seed-effects to (if (= :call kind) n -1) (contains? #{:var :impl} ok)))))
                  acc))
              acc usages)
         acc (reduce
-             (fn [acc [_ ok from kind class method lang fv fa]]
-               (if-let [node (node-of ok from lang (fv-ns fv) fa)]
+             (fn [acc [_ ok from kind class method lang fv fa local?]]
+               (if-let [node (and (not local?) (node-of ok from lang (fv-ns fv) fa))]
                  (let [i {:kind kind :class class :method method}
                        prim (if (= :static kind) (symbol class method) (symbol "." method))]
                    (reduce #(add-effect %1 node %2 {:prim prim}) acc (interop-effects i)))
@@ -286,8 +297,10 @@
 (defn unknown? [e] (= "unknown" (namespace e)))
 
 (def read-effects
-  "Effects that only observe the world: reading mutable state or the clock (design O10)."
-  #{:state/read :nondet})
+  "Effects that change nothing: reading mutable state or the clock (design O10), the same
+  only within one run (:nondet/run), making a new reference type (:state/new). Safe to
+  call, not deterministic (design §7.2, Frank 2026-12-22)."
+  #{:state/read :nondet :nondet/run :state/new})
 
 (defn views
   "Derived views (design §7.2, O10); queries over the effect set, not stored labels.
@@ -300,7 +313,7 @@
       (empty? ks) (conj :pure)
       (and (seq known) (empty? unk) (every? #{:io/log :io/console} known)) (conj :pure-modulo-logging)
       (and (seq known) (empty? unk) (every? read-effects known)) (conj :read-only)
-      (and (empty? unk) (not-any? #(or (= % :state/read) (= % :nondet) (str/starts-with? (str %) ":io/")) ks)) (conj :deterministic)
+      (and (empty? unk) (not-any? #(or (read-effects %) (str/starts-with? (str %) ":io/")) ks)) (conj :deterministic)
       (and (seq unk) (empty? known)) (conj :unknown)
       (seq known) (conj :impure))))
 

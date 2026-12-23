@@ -81,6 +81,8 @@
    :usage/owner-kind {:db/valueType :db.type/keyword}
    :usage/unresolved? {:db/valueType :db.type/boolean}
    :usage/delay-force? {:db/valueType :db.type/boolean}
+   ;; a write to, or the making of, an object that never leaves the function (P0-b, clj-codegraph.fresh)
+   :usage/local-only? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}
@@ -97,6 +99,7 @@
    :interop/owner-kind {:db/valueType :db.type/keyword}
    :interop/from-fqn {:db/valueType :db.type/symbol}
    :interop/from-arity {:db/valueType :db.type/long}
+   :interop/local-only? {:db/valueType :db.type/boolean}
    ;; :unknown/param evidence inside one file version
    :param/fv         {:db/valueType :db.type/ref}
    :param/name       {:db/valueType :db.type/symbol}

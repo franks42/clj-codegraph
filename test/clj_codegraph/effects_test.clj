@@ -26,7 +26,7 @@
     (fn [ctx]
       (testing "seed primitives"
         (is (= #{:state/read :state/write} (effs ctx "fx.core/deref-atom")))
-        (is (= #{:io/console} (effs ctx "fx.core/dyn"))))
+        (is (= #{:io/console :state/read} (effs ctx "fx.core/dyn")) "binding reads *err*, a dynamic var (Q10)"))
       (testing "pure code, including pure clojure.string calls"
         (is (= #{} (effs ctx "fx.core/uses-call")))
         (is (= [:pure :deterministic] (:views (entry ctx "fx.core/uses-call")))))
@@ -177,3 +177,40 @@
           (is (re-find #"source not shown: budget" (:text r)))))
       (testing "a blank query is refused"
         (is (thrown? clojure.lang.ExceptionInfo (q/explore ctx {:query " "})))))))
+
+(deftest no-false-pures
+  ;; P0 of docs/design/klara-lessons.md (appendix A) and the 2026-12-22 decisions
+  ;; (docs/design/core-table-review.md)
+  (with-snapshot
+    (fn [ctx]
+      (let [e #(effs ctx (str "probe.core/" %))]
+        (testing "writes to an argument, global state and I/O are not pure"
+          (doseq [f ["w-aset" "w-aset-byte" "w-arrays-fill" "w-arrays-sort" "w-conj!" "w-assoc!"
+                     "g-derive" "g-add-tap" "g-remove-method" "g-ensure" "g-var-get" "g-extend" "g-gensym"
+                     "g-in-ns" "g-ns-map" "g-refer"
+                     "io-file-seq" "io-line-seq" "io-read" "io-compile" "io-json-stream" "io-json-parse"]]
+            (is (seq (e f)) f)))
+        (testing "calling a function it was handed is :unknown/param"
+          (doseq [f ["h-reductions" "h-tree-seq" "h-complement" "h-sort-cmp" "h-walk" "h-replace"
+                     "h-sequence" "h-into"]]
+            (is (contains? (e f) :unknown/param) f)))
+        (testing "pure code stays pure, including writes to objects made in the function"
+          (doseq [f ["c-pure" "c-sort" "l-local-array" "l-transient" "l-loop-transient" "l-fill-local"
+                     "d-nonce" "d-aget" "d-re-find-2" "s-core-type"]]
+            (is (= #{} (e f)) f)))
+        (testing "sort of an object array argument is a documented exception"
+          (is (= #{} (e "w-sort-array"))))
+        (testing "the 2026-12-22 decisions"
+          (is (= #{:state/read} (e "d-format")) "the default locale")
+          (is (= #{:state/new :concurrency} (e "d-new-atom")))
+          (is (= #{:state/write :state/read} (e "d-local-atom")) "a local atom: no :state/new")
+          (is (contains? (e "d-closure-atom") :state/new) "leaves through the closure")
+          (is (= #{:state/new} (e "d-returned-transient")))
+          (is (= #{:nondet/run} (e "d-hash")))
+          (is (= #{:state/read :state/write} (e "d-re-find-1")))
+          (is (= #{:state/define} (e "d-inner-defn")))
+          (is (= #{:unknown/core :unknown/param} (e "d-unlisted")) "and may call what it is given (§7.3)"))
+        (testing "the safe effects: not pure, still read-only"
+          (is (= :read-only (fx/purity (e "d-returned-transient"))))
+          (is (= :impure (fx/purity (e "d-new-atom")))
+              "an atom also carries :concurrency (Q13), which the views count as impure"))))))

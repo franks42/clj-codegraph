@@ -3,6 +3,7 @@
   (design §6). Keys are strings: file version key, then FQN/ns/index, then :lang."
   (:require [clj-codegraph.analyze :as an]
             [clj-codegraph.delays :as delays]
+            [clj-codegraph.fresh :as fresh]
             [clj-codegraph.params :as params]
             [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]))
@@ -89,6 +90,17 @@
         delay-defs (delays/delay-def-names eforms)
         dkeys (delays/delay-keys eforms)
         force-at (into #{} (mapcat #(delays/force-positions % delay-defs dkeys)) eforms)
+        ;; P0-b: writes to, and the making of, objects that never leave the function
+        fresh-res (map fresh/analyze eforms)
+        local-calls (into #{} (mapcat :calls) fresh-res)
+        local-refs (vec (mapcat :refs fresh-res))
+        core-target? (fn [t] (and (symbol? t) (#{"clojure.core" "cljs.core"} (namespace t))))
+        local-only? (fn [target kind p]
+                      (and (core-target? target)
+                           (or (and (= :call kind) (contains? local-calls p))
+                               (some (fn [{[r c er ec] :span to :to}]
+                                       (and (= (name to) (name target)) (contains-pos? {:row r :col c :end-row er :end-col ec} p)))
+                                     local-refs))))
         vars (vec (for [d var-defs
                         :let [lang (lang-of d)
                               ns (canon-ns (:ns d))
@@ -183,7 +195,8 @@
                                            :usage/owner-kind okind}
                                           (span-attrs "usage" u))
                              (:arity u) (assoc :usage/arity (:arity u))
-                             (and (= 'clojure.core/deref target) (force-at (pos-of u))) (assoc :usage/delay-force? true)
+                             (and (#{'clojure.core/deref 'clojure.core/force} target) (force-at (pos-of u))) (assoc :usage/delay-force? true)
+                             (local-only? target kind (pos-of u)) (assoc :usage/local-only? true)
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
                              ofqn (assoc :usage/from-fqn ofqn)
                              (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))
@@ -203,10 +216,11 @@
         interops (vec (concat
                        (for [u (:java-class-usages analysis)
                              :when (and (:call u) (:method-name u) (:row u))]
-                         (merge {:interop/kind :static :interop/class (str (:class u))
-                                 :interop/method (str (:method-name u)) :interop/lang (lang-of u)
-                                 :interop/row (:row u) :interop/col (:col u)}
-                                (owned "interop" u)))
+                         (cond-> (merge {:interop/kind :static :interop/class (str (:class u))
+                                         :interop/method (str (:method-name u)) :interop/lang (lang-of u)
+                                         :interop/row (:row u) :interop/col (:col u)}
+                                        (owned "interop" u))
+                           (contains? local-calls [(:row u) (:col u)]) (assoc :interop/local-only? true)))
                        (for [u (:instance-invocations analysis)
                              :when (:name-row u)]
                          (merge {:interop/kind :instance :interop/method (str (:method-name u))
@@ -214,12 +228,12 @@
                                  :interop/row (:name-row u) :interop/col (:name-col u)}
                                 (owned "interop" u)))))
         ;; :unknown/param evidence (design §7.3)
-        local-names (set (map :name (:locals analysis)))
+        local-scopes (params/local-scopes (:locals analysis))
         call-at (into {} (for [u (:var-usages analysis) :when (and (:arity u) (:row u) (symbol? (:to u)))]
                            [[(:row u) (:col u)] (fqn (:to u) (:name u))]))
         exempt-for (memoize (fn [p] (if-let [t (top-at p)] (params/exempt-locals (:form t)) #{})))
         param-hits (concat (params/call-position-hits (:local-usages analysis) exempt-for)
-                           (mapcat #(params/walk-hits (:form %) local-names call-at) (filter :form forms)))
+                           (mapcat #(params/walk-hits (:form %) local-scopes call-at) (filter :form forms)))
         params (vec (for [h param-hits]
                       (merge {:param/name (symbol (str (:name h))) :param/rule (:rule h)
                               :param/lang (or (:lang h) (if (= :cljc flang) :clj flang))

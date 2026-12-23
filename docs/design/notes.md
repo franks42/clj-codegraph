@@ -729,6 +729,38 @@ Findings about codegraph from the answers:
 - **Round 4 (2026-12-22):** settled in chat. Pure means the same argument values give the same result, an argument's value being its contents at the call. So reading what a function is given is never an effect; `aget` is pure again, and so is `le-bytes->bigint`. The nonce functions keep `:state/new`. Definition in design §7.1.
 - **Round 5 (2026-12-22):** arrays are values. Clojure's `=` compares arrays by identity (`(= (byte-array [1]) (byte-array [1]))` is false, checked by running it), but any function given either returns the same result, so intent decides: the array makers are pure, the nonce functions too, and writes to an outside array stay `:state/write`. `:state/new` is for reference types only.
 
+## P0 wired in (2026-12-22, done: report back)
+
+What changed (`klara-lessons.md` P0-a, P0-b, P0-c; decisions in `core-table-review.md`):
+
+- **Core table in use** (`clj-codegraph.coretable`): every `clojure.core` name goes through `resources/effects/clojure.core.edn`, by argument count; an unlisted name is `:unknown/core`. `clojure.core` left `:pure-namespaces`; `java.util.Arrays` left `:pure-classes` (in-place methods are `:state/write`, the rest listed pure); cheshire's stream functions, `clojure.walk` and `clojure.string/replace` got entries. Defining macros (`defn` …) inside a function are `:state/define`.
+- **Parameters:** the table's `:calls` replace `:hofs` for core; a parameter passed to an unlisted core name counts (§7.3). `force` on a known delay is handled like `deref` (D1).
+- **Local objects** (`clj-codegraph.fresh`): writes to an array or transient the function made itself drop; making a reference type drops when it never leaves the function. Conservative: returned, passed on, stored, recurred elsewhere or captured by a closure counts as leaving.
+- **New effects in the views:** `:state/new` and `:nondet/run` count as read-only (safe to call), not deterministic. Analyzer version 6.
+- **Tests:** appendix A plus a case per decision (`probe.core` in the fixture, `effects-test/no-false-pures`). **Tool:** `tools/effects/measure.clj` (distribution, signet docstrings, changes, S4 against live effects); snapshots from before and after are kept in `~/.clj-codegraph/measure/p0/`.
+
+Measured on the pinned commits (non-test, non-macro `:clj` vars), before → after:
+
+| Repo          | Vars  | Pure      | Read-only | Unknown only | Impure     | Changed |
+| ------------- | ----- | --------- | --------- | ------------ | ---------- | ------- |
+| signet        | 539   | 199 → 185 | 23 → 34   | 167 → 162    | 150 → 158  | 40      |
+| bb-mcp-server | 1,947 | 665 → 652 | 218 → 231 | 69 → 64      | 995 → 1000 | 202     |
+| stroopwafel   | 71    | 47 → 47   | 0 → 0     | 19 → 19      | 5 → 5      | 6       |
+
+- **Added effects** (248 vars): `:state/new` 119 (`promise` 62, `atom` 54, `volatile!` 3), `:state/read` 90 (`format` 30, `pr-str` 25, dynamic vars 21, `get-method` 7, `isa?` 3, iterator and enumeration seqs 4), `:concurrency` 35 (`atom`), `:eval` 23 (`read-string`), `:nondet/run` 21 (`hash`), `:state/write` 9 (`Arrays/fill` 3, reader seqs 5, `print-method` 1). Removed: `:concurrency` twice (a local `promise`), one false `:unknown/param`.
+- **signet docstrings:** documented impure but inferred pure 4 → 1 (`wipe!`, `destroy-material!`, `fresh-marker` fixed; `new-gate` left, see below). Documented pure but inferred pure 60 → 50: the 10 now read state through `format`, `pr-str` or `isa?`, as decided.
+- **S4, scored against the live effects:** false pure 0 → 0, unknown-only 12 → 11 (10.6%), exact 69 → 67 (two labels lack the newly decided reads).
+- **`:unknown/core`:** 0 on the `:clj` side of all three. On the `:cljs` side, bb-mcp-server has 30 vars with cljs-only names (`clj->js` 27, `array-seq` 3), as expected.
+- **Acceptance (klara-lessons.md):** all met. Appendix A's must-not groups aren't pure (`w-sort-array` is the documented exception), the must-stay group is; `wipe!` and `destroy-material!` have `:state/write`; `le-bytes->bigint`, `aead-nonce`, `vault.file/nonce` are pure; S4 at 0 false pure and ≤ 20% unknown-only; no `:unknown/core` on the three repos' `:clj` vars.
+
+Surprises:
+
+- **Rule 3 never fired in `.cljc` files when clj-kondo recorded the ClojureScript usage** (`cljs.core/comp` wasn't in `:hofs`). The new lookup maps `cljs.core` to the table, which exposed the next one.
+- **A name was a local anywhere in its file:** signet's records have a field `type`, so `(comp str type)` looked like calling a parameter. Fixed: a local counts only where its scope (from clj-kondo) covers the call.
+- **The S4 sheet keeps the inferred effects from when it was made,** so `sheet.clj score` can't see an analyzer change. `measure.clj s4` scores against live effects; on the old analysis it reproduces the sheet's numbers exactly.
+- **`new-gate` stays pure:** it calls a Java constructor (`Semaphore.`), and constructors are a known gap (clj-kondo doesn't report them apart from type hints).
+- **`format` is coarse:** `(format "%02x" b)` isn't locale-sensitive in Java (only `%d`, `%f` and the like are), but the table goes by name, so `bytes->hex` and its callers read state.
+
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
@@ -774,9 +806,16 @@ Findings about codegraph from the answers:
 - ~~None open here;~~ The S0.4 task list has its own in `baseline-tasks.md`, the S4 sheet in `s4-labeling.md`.
 
 - ~~**`deref` of a delay, future or promise (raised 2026-12-20, from the swe panel reply).**~~ Decided (D1); see Decisions. Our seed gives `clojure.core/deref` `:state/read` whatever it derefs. swe argues that forcing a `delay` (`@basis` in `build.clj`, the fact-store index in `stroopwafel.datalog`) memoizes a value and isn't a state read; a `future` or `promise` deref blocks on another thread, closer to `:concurrency`. Where clj-kondo or a local binding shows the deref'd value comes from `delay`, `future` or `promise`, we could give that deref its own effect (none, or `:concurrency`). Wait for the panel's verdict on those functions before changing the seed.
+- **Which map keys does a function read and add? (raised 2026-12-22, Frank)** Clojure code passes maps along and adds keys on the way, and many functions look at only a few keys. That doesn't touch purity (the same input still gives the same output), but it is the implicit data contract: `authorize` needs `:user/id` and `:roles`, `enrich` adds `:session/expires`. Uses: impact of renaming a key, the thread of work in explanations (what each step reads and adds), cache keys. clj-kondo already reports keyword uses and `{:keys …}` destructuring, so a first version covering direct lookups, destructuring, `assoc` and `update` is cheap; keys passed on to other functions, computed keys and `select-keys` are the rabbit hole. Proposal: after P0, a first version that says what it doesn't cover. Worth it?
+  - _Frank, 2026-12-22:_ yes, after P0.
+- **Three follow-ups from P0 (raised 2026-12-22):**
+  1. A function returning a new atom is labelled `:impure`, because `atom` carries `:concurrency` (Q13) and the views count `:concurrency` as impure; one returning a transient is `:read-only`. Keep, or count `:concurrency` from making an atom, ref or agent as safe, like `:state/new`? Suggestion: keep; a factory of shared state deserves a look.
+  2. `format` by name: refine it to pure when the format string is a literal without locale-sensitive conversions (`%d`, `%f`, `%e`, `%g`, `%,`)? It makes 30 vars read state, `signet.encoding/bytes->hex` among them. Suggestion: yes, small.
+  3. A short ClojureScript list (`clj->js`, `js->clj`, `array-seq`, …) so cljs-only names aren't `:unknown/core`. Suggestion: yes, with the map-keys work.
 
 ## Decisions
 
+- 2026-12-22: go for P0 of `klara-lessons.md` (the reviewed `clojure.core` table, unlisted means unknown, local objects, false-pure tests), then a first version of map keys read and added per function. Why: Frank.
 - 2026-12-22: arrays are values (design §7.1): making or copying one adds nothing; `:state/new` is only for reference types (`atom`, `ref`, `agent`, `volatile!`, `promise`, `transient`, `Matcher`). Why: Frank: judge by intent, not by `=`; a function given two arrays with the same bytes returns the same result. Writes to an outside array are still `:state/write`, so buffers are caught where they are filled.
 - 2026-12-22: `:pure` means calling it changes nothing outside it and the same argument values give the same result (design §7.1); reading an argument, array or not, is no effect, and `aget` is pure (reverses round 2's Q3). Why: mutability is charged where it starts, at `:state/new` or `:state/write`, so callers that pass a private copy stay pure without per-parameter effects.
 - 2026-12-22: `clojure.core` table, round 3 (Frank): `:state/new` and `:nondet/run` are the names; neither needs approval to run, neither is `:deterministic`; P0-b drops `:state/new` when the new object never leaves the function. Why: the same input must give the same result; what happens behind the curtain doesn't matter.

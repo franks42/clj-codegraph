@@ -3,11 +3,15 @@
   function it was handed. Rules:
     1/6  a local in call position (clj-kondo: the local-usage span covers the call form)
     2    a local threaded into a step position (-> x f), not cond-> tests
-    3    a local passed in a called-argument position of a known higher-order fn
+    3    a local passed in a called-argument position of a known higher-order fn: for
+         clojure.core the reviewed table's :calls (positions may depend on the argument
+         count), and any argument of a core name the table doesn't list (§7.3); for other
+         libraries the seed's :hofs
     7    a call whose head is an expression ((:handler opts) req)
   Locals bound to inline fns (let/letfn) are exempt; so are set/keyword/map-bound locals
   used as predicates (S0.3 cause 6)."
-  (:require [clojure.edn :as edn]
+  (:require [clj-codegraph.coretable :as core]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]))
 
 (def seed (delay (edn/read-string (slurp (io/resource "effects-seed.edn")))))
@@ -48,12 +52,44 @@
 
 (def ^:private threading #{"->" "->>" "some->" "some->>" "cond->" "cond->>" "doto"})
 
+(defn called-positions
+  "0-based argument positions that target (an fqn symbol) calls, for a call with n args;
+  nil when target isn't known to call any."
+  [target n]
+  (when (symbol? target)
+    (if (#{"clojure.core" "cljs.core"} (namespace target))
+      (let [nm (symbol (name target))]
+        ;; a core name the table doesn't list may call anything it is given
+        (or (core/called-positions nm n) (vec (range n))))
+      (let [v (get-in @seed [:hofs target])]
+        (cond (nil? v) nil
+              (= :all v) (vec (range n))
+              (map? v) (let [x (get v n (get v :else []))] (if (= :all x) (vec (range n)) (vec x)))
+              :else v)))))
+
+(defn local-scopes
+  "clj-kondo locals → {name [[row col scope-end-row scope-end-col] …]}."
+  [locals]
+  (reduce (fn [m {:keys [name row col scope-end-row scope-end-col]}]
+            (if (and row scope-end-row)
+              (update m name (fnil conj []) [row col scope-end-row scope-end-col])
+              m))
+          {} locals))
+
+(defn- in-scope? [scopes nm [r c]]
+  (some (fn [[r1 c1 r2 c2]]
+          (and (or (> r r1) (and (= r r1) (>= c c1)))
+               (or (< r r2) (and (= r r2) (<= c c2)))))
+        (get scopes nm)))
+
 (defn walk-hits
-  "Rules 2, 3 and 7 for one top-level form. local-names: names of locals in the file;
-  call-at: {[row col] target-fqn} for var-usage call forms. Returns [{:row :col :name :rule}]."
-  [form local-names call-at]
+  "Rules 2, 3 and 7 for one top-level form. scopes: local-scopes of the file, so a name
+  counts as a local only where one is in scope (a record field named type doesn't make
+  clojure.core/type a parameter elsewhere); call-at: {[row col] target-fqn} for
+  var-usage call forms. Returns [{:row :col :name :rule}]."
+  [form scopes call-at]
   (let [exempt (exempt-locals form)
-        param? #(and (symbol? %) (local-names %) (not (exempt %)))
+        param? (fn [x p] (and (symbol? x) (in-scope? scopes x p) (not (exempt x))))
         hits (volatile! [])]
     (letfn [(walk [x]
               (when (seq? x)
@@ -63,13 +99,13 @@
                     (doseq [step (if (#{"cond->" "cond->>"} (name head))
                                    (take-nth 2 (drop 3 x)) ; (cond-> init test form …): forms only
                                    (drop 2 x))
-                            :when (param? step)]
+                            :when (param? step [row col])]
                       (vswap! hits conj {:row row :col col :name step :rule 2})))
-                  (when-let [idxs (and row (get-in @seed [:hofs (call-at [row col])]))]
+                  (when row
                     (let [args (vec (rest x))]
-                      (doseq [i (if (= :all idxs) (range (count args)) idxs)
+                      (doseq [i (called-positions (call-at [row col]) (count args))
                               :let [arg (get args i)]
-                              :when (param? arg)]
+                              :when (param? arg [row col])]
                         (vswap! hits conj {:row row :col col :name arg :rule 3}))))
                   (when (and row (seq? head) (not (fn-form? head))
                              (not (and (symbol? (first head)) (#{"quote" "var"} (name (first head))))))

@@ -27,8 +27,10 @@
 (def analyzer-version
   "Bump when what normalize stores for a file changes. It is part of every file
   version key, so a new analyzer re-analyzes files instead of reusing facts made by
-  an older one (found 2026-12-20 with the delay fix, D1)."
-  4)
+  an older one (found 2026-12-20 with the delay fix, D1). 5: the reviewed clojure.core
+  table's call positions, force on a delay, objects that never leave the function (P0).
+  6: a name is a local only where its scope covers the call (P0)."
+  6)
 
 (def edamame-opts
   {:all true :read-cond :preserve :end-location true :location? seq?
