@@ -266,6 +266,8 @@ So caching or reordering needs `:pure` _and_ arguments that are immutable and co
 
 ### 7.2 Effects are a set, not a flag
 
+The short definition of every label, as the tools and the browsing page show it, is in `resources/labels.edn`. This section has the rules behind them.
+
 Binary pure/impure doesn't hold up in real code. Each var gets a set of effect keywords:
 
 | Effect | Examples (seed table, extensible) |

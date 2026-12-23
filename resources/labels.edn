@@ -1,0 +1,75 @@
+;; The data dictionary: what every label we show means. One place for all of them: the
+;; browsing page (hover texts and its Labels page) and `cg labels` read this file, and
+;; labels_test checks that no effect or summary is missing. The rules that decide which
+;; code gets which label are in docs/design/architecture.md §7.
+;;   :id     the label as the graph and the tools give it
+;;   :name   how the browsing page writes it
+;;   :means  the definition
+;;   :not    what it does not say, where that is easily misread
+;;   :eg     code that gets it
+[{:group :summary
+  :title "Summaries"
+  :about "What a function's side effects add up to."
+  :labels
+  [{:id :pure :name "pure" :means "Calling it changes nothing outside it, and the same argument values always give the same result."
+    :not "It may still throw or never finish. Caching or reordering also needs arguments that can't change." :eg "(defn square [x] (* x x))"}
+   {:id :deterministic :name "deterministic" :means "The same argument values always give the same result."
+    :not "It may log, print or change state on the way, so it can still be unsafe to run." :eg "(defn square [x] (println x) (* x x))"}
+   {:id :read-only :name "read-only" :means "Changes nothing, but the result depends on state or the clock, or is a new changeable object."
+    :eg "(defn now [] (System/currentTimeMillis))"}
+   {:id :pure-modulo-logging :name "pure except for logging" :means "Its only side effects are logging or printing."
+    :eg "(defn square [x] (log/info x) (* x x))"}
+   {:id :impure :name "has side effects" :means "At least one known effect. The effects say which."
+    :eg "(defn save [x] (spit \"x.edn\" x))"}
+   {:id :unknown :name "can't tell" :means "No known effect, but it calls something the analysis can't see into."
+    :not "It isn't a sign that something is wrong; it may well be pure." :eg "(defn twice [f x] (f (f x)))"}
+   {:id :maybe-more :name "maybe more" :means "Besides the effects shown, it calls something the analysis can't see into."}]}
+
+ {:group :effect
+  :title "Side effects"
+  :about "What a function does besides computing its result, or what its result depends on besides its arguments. A function has the effects of everything it calls."
+  :labels
+  [{:id :io/fs :name "files" :means "Reads or writes files." :eg "slurp, spit"}
+   {:id :io/net :name "network" :means "Talks to the network." :eg "an HTTP request"}
+   {:id :io/process :name "OS processes" :means "Starts or controls other programs." :eg "clojure.java.shell/sh"}
+   {:id :io/console :name "console" :means "Prints to the console, or reads from it. Reading adds “reads state”." :eg "println, read-line"}
+   {:id :io/log :name "logging" :means "Writes to a log." :eg "log/info, tap>"}
+   {:id :state/read :name "reads state" :means "Its result can depend on something that changes over time: an atom, a dynamic var, a system setting. Also when it uses what swap! returns." :eg "@counter"}
+   {:id :state/write :name "changes state" :means "Changes something others can see: an atom, a var, an array it was given."
+    :not "Changes to an object that never leaves the function don't count." :eg "(reset! counter 0)"}
+   {:id :state/new :name "makes changeable state" :means "Returns a new changeable object on every call." :eg "(defn new-cache [] (atom {}))"}
+   {:id :state/define :name "defines vars" :means "Defines or removes names while the program runs." :eg "intern, or a def inside a function"}
+   {:id :nondet :name "clock or randomness" :means "The result depends on the time or on chance." :eg "rand-int, random-uuid"}
+   {:id :nondet/run :name "differs per run" :means "Always the same within one run of the program, but may differ in the next." :eg "(hash (Object.))"}
+   {:id :concurrency :name "threads" :means "Starts, waits for or controls other threads." :eg "future, pmap"}
+   {:id :eval :name "runs code from data" :means "Loads or runs code chosen while the program runs. That code could do anything." :eg "eval, requiring-resolve"}]}
+
+ {:group :unknown
+  :title "Why we can't tell"
+  :about "Reasons why the analysis can't see everything a function does."
+  :labels
+  [{:id :unknown/param :name "a function passed in" :means "Calls a function it was given, so what happens depends on the caller." :eg "(defn twice [f x] (f (f x)))"}
+   {:id :unknown/dispatch :name "a call chosen at run time" :means "Which code runs is only decided while running, and not every candidate is known." :eg "a call through a var with a computed value"}
+   {:id :unknown/external :name "code outside this project" :means "Calls a library function whose effects we haven't listed."}
+   {:id :unknown/java :name "unlisted Java or JS code" :means "Calls a Java or JavaScript method whose effects we haven't listed."}
+   {:id :unknown/core :name "unlisted Clojure function" :means "Calls a clojure.core name that isn't in our reviewed table."}
+   {:id :unknown/declaration :name "a hand-made declaration that needs another look" :means "Somebody declared this function's effects by hand, and something it calls has gained an effect since."}]}
+
+ {:group :move
+  :title "Steps of a walk"
+  :about "How a walk through the code gets from one step to the next."
+  :labels
+  [{:id :call :name "Calls" :means "A plain call. You can see in the code which function comes next."}
+   {:id :dispatch :name "Reaches, chosen at run time," :means "The code alone doesn't say which function comes next: a protocol method, a function passed in, or a var holding another function."}
+   {:id :callback :name "Back into" :means "Runs a function that an earlier, still open function made and passed on."}
+   {:id :continue :name "Still in" :means "Goes on in the same function."}
+   {:id :return :name "Returns to" :means "The call is done, and an earlier function goes on."}]}
+
+ {:group :level
+  :title "Reading levels"
+  :about "Who an explanation is written for."
+  :labels
+  [{:id :level/l101 :name "101" :means "The idea in plain words, without code."}
+   {:id :level/l201 :name "201" :means "How it works: the common path, and how callers use it."}
+   {:id :level/l301 :name "301" :means "In depth: branches, edge cases and the reasons behind them."}
+   {:id :level/ai :name "AI" :means "Short and dense, for AI agents."}]}]

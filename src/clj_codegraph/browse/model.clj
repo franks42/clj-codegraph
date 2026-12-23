@@ -345,14 +345,14 @@
                    (mapv (fn [is] {:start (first is) :end (inc (last is)) :kind (aget kinds (first is))})))})))
 
 (defn- walk-definition
-  "{:path :row :source :links :calls} of a function on a walk, or nil if it's gone."
+  "{:path :row :source :doc :links :calls} of a function on a walk, or nil if it's gone."
   [ask pvars fqn]
   (when-let [d (try (ask :def {:name (str fqn) :source true})
                     (catch Exception e
                       (when-not (= :not-found (:type (ex-data e))) (throw e))))]
-    (let [{:keys [path row source]} (or (first (filter #(= :clj (:lang %)) (:items d))) (first (:items d)))
+    (let [{:keys [path row source doc]} (or (first (filter #(= :clj (:lang %)) (:items d))) (first (:items d)))
           used (get (usages-from ask fqn) path)]
-      {:path path :row row :source (str source)
+      {:path path :row row :source (str source) :doc doc
        :calls (set (map first used))
        :links (source-links (str source) row (get (columns ask fqn) [path row] 1)
                             (filterv (fn [[to]] (and (pvars to) (not= to fqn))) used))})))

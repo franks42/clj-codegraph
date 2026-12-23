@@ -14,6 +14,7 @@
 ;;        cg explain NAME [--ns-target]   (stored explanations of a var, or of a namespace)
 ;;        cg explain-add FILE.edn          (store explanations: {:author :basis :items [...]})
 ;;        cg explain-review KEY correct|minor-issues|wrong --author WHO [--notes TEXT]
+;;        cg labels [LABEL]   (what the labels mean, e.g. cg labels :state/read; needs no daemon)
 ;;        cg stats | cg snapshots | cg ping
 ;; Output is EDN. The snapshot defaults to the live worktree of the git repo you're in.
 (ns cg
@@ -123,9 +124,20 @@
                  "index" "jobs" "job" "diff" "events" "stats" "snapshots" "ping"
                  "explain" "explain-add" "explain-review"})
 
+(defn labels
+  "The data dictionary, or one label of it (:state/read or state/read)."
+  [nm]
+  (let [file (str (.getParentFile (.getParentFile (.getCanonicalFile (java.io.File. ^String *file*)))) "/resources/labels.edn")
+        all (mapcat :labels (edn/read-string (slurp file)))]
+    (if nm (filter #(= (str/replace nm #"^:" "") (subs (str (:id %)) 1)) all) all)))
+
 (let [[opts pos] (parse-args *command-line-args*)]
+  (when (= "labels" (first pos))
+    (let [found (labels (second pos))]
+      (when (empty? found) (binding [*out* *err*] (println "cg: no label" (second pos) "- see: cg labels")) (System/exit 1))
+      (pp/pprint (vec found)) (System/exit 0)))
   (if (or (empty? pos) (not (known-ops (first pos))))
-    (do (println "usage: cg def|source|callers|callees|effects|impact|keys|ns|ns-deps|find|q|at|explore|index|jobs|job|diff|events|explain|explain-add|explain-review|stats|snapshots|ping ...") (System/exit 1))
+    (do (println "usage: cg def|source|callers|callees|effects|impact|keys|ns|ns-deps|find|q|at|explore|index|jobs|job|diff|events|explain|explain-add|explain-review|labels|stats|snapshots|ping ...") (System/exit 1))
     (let [resp (call (request pos opts))]
       (if (contains? resp :ok)
         (if (= "explore" (first pos)) (println (:text (:ok resp))) (pp/pprint (:ok resp)))

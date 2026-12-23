@@ -44,9 +44,10 @@
     (is (= ["(defn f [x]" "(h x)"] (text :path)))
     (is (= ["(gone)"] missing))))
 
-(deftest signing-walk-is-well-formed
-  (let [{:keys [steps recorded]} (edn/read-string (slurp "docs/design/walk-trial/signet.signing.edn"))
-        order (:order recorded)]
+(deftest walks-are-well-formed
+  (doseq [w ["signing" "verifying"]
+          :let [{:keys [steps recorded]} (edn/read-string (slurp (str "docs/design/walk-trial/signet." w ".edn")))
+                order (:order recorded)]]
     (is (apply distinct? (map :id steps)))
     (doseq [[i s] (map-indexed vector steps)]
       (testing (:id s)
@@ -54,7 +55,7 @@
         (is (seq (:focus s)))
         (is (= (zero? i) (nil? (:move s))))
         (when (:parent s) (is (some #{(:parent s)} (map :id (take i steps))) "opened by an earlier step"))))
-    (is (= order (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
+    (is (= (filter (set (map :in steps)) order) (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
 
 (defn- http-get
   "[status body], over a plain socket so that the Host header can be chosen."
@@ -131,6 +132,21 @@
               (is (= 1 (times "has changed since this step")))
               (is (re-find #"class=\"at-focus\">\(<a href=[^>]+>b</a> x\)" body) "links survive inside the lit part"))
             (is (= 404 (first (get* (str base "/walk?name=nope"))))))
+          (testing "a draft: no texts yet, so the docstring shows"
+            (spit (io/file walks "d.edn")
+                  (pr-str {:id "d" :project (last (str/split base #"/")) :title "D" :summary "s" :author "cg-record" :draft true
+                           :steps '[{:id :a :title "a" :in fx.walked/a :focus ["(b x)"] :helpers [fx.walked/b]}]}))
+            (let [[status body] (get* (str base "/walk?name=d"))]
+              (is (= 200 status))
+              (is (str/includes? body "A draft made from a recorded run"))
+              (is (str/includes? body "no docstring"))
+              (is (str/includes? body "Small helpers on the way"))))
+          (testing "labels explain themselves"
+            (let [[status body] (get* "/labels")]
+              (is (= 200 status))
+              (is (str/includes? body "id=\"state-read\"")))
+            (is (re-find #"class=\"badge pure label\"|class=\"label badge pure\"" (second (get* (str base "/ns?name=fx.util")))))
+            (is (str/includes? (second (get* (str base "/ns?name=fx.util"))) "Calling it changes nothing outside it")))
           (testing "what isn't there"
             (is (= 404 (first (get* (str base "/var?name=fx.util%2Fnope")))))
             (is (= 404 (first (get* "/p/nope/"))))

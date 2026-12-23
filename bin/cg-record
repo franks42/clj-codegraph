@@ -1,0 +1,165 @@
+#!/usr/bin/env bb
+;; cg-record: run an expression in a scratch copy of a project and write the path it took
+;; through the code as a draft walk (docs/design/walkthroughs.md). THIS RUNS THE PROJECT'S CODE.
+;;
+;; Usage: cg-record [options] 'EXPR'        (in the project's directory)
+;;   --setup EXPR    run first, not recorded; what it defs can be used in EXPR
+;;   --aliases :a:b  deps.edn aliases to run with (not ones that have :main-opts)
+;;   --id NAME       the walk's id and file name (default: the function called)
+;;   --title TEXT    the walk's title
+;;   --out FILE      where to write the draft (default: docs/design/walk-trial here;
+;;                   never overwrites a file)
+;;   --steps N       at most about N steps (default 16)
+;;   --timeout SEC   stop the run after this long (default 60)
+;;   --network       let the run use the network
+;;   --no-sandbox    let the run do anything you can do
+;;
+;; The run gets a copy of the project's files (git's view: tracked and new, not ignored) in
+;; a temporary directory, removed afterwards. On macOS a sandbox also keeps it from writing
+;; anywhere else and from using the network. It can read your files. Elsewhere there is no
+;; sandbox, and cg-record asks for --no-sandbox before it runs anything.
+;; Arguments and results aren't recorded. EXPR is stored in the draft: put no secrets in it.
+(require '[babashka.classpath :as cp]
+         '[babashka.fs :as fs]
+         '[babashka.process :as p]
+         '[clojure.edn :as edn]
+         '[clojure.pprint :as pp]
+         '[clojure.string :as str])
+
+(def here (fs/parent (fs/parent (fs/canonicalize *file*))))
+(cp/add-classpath (str (fs/path here "src")))
+(require '[clj-codegraph.client :as client]
+         '[clj-codegraph.record :as record])
+
+(defn say [& xs] (binding [*out* *err*] (println (str "cg-record: " (str/join " " xs)))))
+(defn die [& xs] (apply say xs) (System/exit 1))
+
+(defn parse-args [args]
+  (loop [args args opts {}]
+    (if-let [a (first args)]
+      (let [k (keyword (str/replace a #"^--" ""))]
+        (cond
+          (#{"--setup" "--aliases" "--id" "--title" "--out"} a)
+          (recur (nnext args) (assoc opts k (or (second args) (die a "needs a value"))))
+          (#{"--steps" "--timeout"} a)
+          (recur (nnext args) (assoc opts k (or (some-> (second args) parse-long) (die a "needs a number"))))
+          (#{"--network" "--no-sandbox"} a) (recur (next args) (assoc opts k true))
+          (str/starts-with? a "--") (die "unknown option" a)
+          (:expr opts) (die "one expression, please; put it in quotes")
+          :else (recur (next args) (assoc opts :expr a))))
+      opts)))
+
+(defn git [dir & args] (:out (apply p/shell {:dir (str dir) :out :string} "git" args)))
+
+(defn copy-project!
+  "The files git knows of or would add, as they are now. Relative :local/root paths that
+  point outside the project keep pointing at the same place."
+  [root dir]
+  (doseq [f (remove str/blank? (str/split (git root "ls-files" "-co" "--exclude-standard" "-z") #"\u0000"))
+          :let [from (fs/path root f) to (fs/path dir f)]
+          :when (fs/regular-file? from)]
+    (fs/create-dirs (fs/parent to))
+    (fs/copy from to))
+  (let [deps (fs/file dir "deps.edn")]
+    (when-not (fs/exists? deps) (die "no deps.edn in" (str root) "- only projects run with the clojure command can be recorded"))
+    (spit deps (str/replace (slurp deps) #"(:local/root\s+\")(\.\.[^\"]*)\""
+                            (fn [[_ k path]] (str k (fs/normalize (fs/path root path)) "\""))))))
+
+(defn sandbox-profile [dir network?]
+  (str "(version 1)\n(allow default)\n" (when-not network? "(deny network*)\n")
+       "(deny file-write*)\n(allow file-write* (subpath " (pr-str (str dir)) ")"
+       " (literal \"/dev/null\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\"))\n"))
+
+(defn rows [ask query & inputs]
+  (:items (ask :q {:query query :inputs (vec inputs) :limit 1000000})))
+
+(defn project-code
+  "What the graph knows: {:nss :vars :libs}, for Clojure on the JVM, without the tests."
+  [ask]
+  (let [test? (fn [path] (re-find #"(^|/)test/" path))
+        vars (rows ask '[:find ?f ?p ?row ?er ?col ?src :in $ % ?snap
+                         :where [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                         [?v :var/fv ?fv] [?v :var/lang :clj] [?v :var/fqn ?f] [?v :var/row ?row]
+                         [?v :var/end-row ?er] [?v :var/col ?col] [?v :var/source ?src]])
+        usages (rows ask '[:find ?p ?from ?to ?r ?c ?er ?ec :in $ % ?snap
+                           :where [?s :snap/id ?snap] [?e :entry/snap ?s] [?e :entry/fv ?fv] [?e :entry/path ?p]
+                           [?u :usage/fv ?fv] [?u :usage/lang :clj] [?u :usage/from-fqn ?from] [?u :usage/to ?to]
+                           [?u :usage/row ?r] [?u :usage/col ?c] [?u :usage/end-row ?er] [?u :usage/end-col ?ec]])
+        usages (remove (comp test? first) usages)
+        by-fn (update-vals (group-by second usages) (fn [us] (mapv #(vec (drop 2 %)) us)))
+        ;; a declare comes before the definition: keep the longest
+        vars (into {} (for [[f _ row er col src] (sort-by #(count (last %)) (remove (comp test? second) vars))]
+                        [f {:row row :end-row er :col col :source src :usages (by-fn f)}]))
+        nss (set (map (comp symbol namespace) (keys vars)))]
+    {:nss nss :vars vars
+     :libs (vec (distinct (for [[_ _ to] usages
+                                :let [n (some-> (namespace to) symbol)]
+                                :when (and n (not (nss n)) (not (#{"?" "clojure.core" "cljs.core"} (str n))))]
+                            to)))}))
+
+(defn first-call [expr]
+  (try (some-> (first (filter #(and (seq? %) (symbol? (first %))) (tree-seq coll? seq (edn/read-string expr)))) first name)
+       (catch Exception _ nil)))
+
+(defn run-recorded!
+  "Runs the expression in the scratch copy; returns the recording."
+  [scratch {:keys [aliases timeout network no-sandbox]} orders]
+  (let [project (fs/path scratch "project") tmp (fs/create-dirs (fs/path scratch "tmp")) home (fs/create-dirs (fs/path scratch "home"))
+        out (str (fs/path scratch "recording.edn"))
+        m (str "-M" aliases)
+        ;; downloading comes first, outside the sandbox: it runs no project code
+        _ (when-not (zero? (:exit (p/shell {:dir (str project) :continue true :out :err} "clojure" "-P" m)))
+            (die "the project's dependencies can't be resolved"))
+        orders-file (str (fs/path scratch "orders.edn"))
+        profile (str (fs/path scratch "sandbox.sb"))
+        _ (spit orders-file (pr-str (assoc orders :out out)))
+        _ (spit profile (sandbox-profile scratch network))
+        cmd (concat (when-not no-sandbox ["sandbox-exec" "-f" profile])
+                    ["clojure" (str "-J-Dcg.record=" orders-file) (str "-J-Djava.io.tmpdir=" tmp) (str "-J-Duser.home=" home)
+                     "-J-XX:-UsePerfData" "-J-XX:-OmitStackTraceInFastThrow" m
+                     "-i" (str (fs/path here "resources" "record" "cg_recorder.clj"))])
+        proc (p/process cmd {:dir (str project) :out :err :err :inherit :in ""})
+        done (deref proc (* 1000 (or timeout 60)) ::timeout)]
+    (when (= ::timeout done) (p/destroy-tree proc) (die "stopped: the run took longer than" (or timeout 60) "seconds (--timeout)"))
+    (if (fs/exists? out) (edn/read-string (slurp out)) (die "the run failed before anything was recorded; see above"))))
+
+(let [{:keys [expr setup aliases id title steps no-sandbox] :as opts} (parse-args *command-line-args*)
+      _ (when-not expr (die "usage: cg-record [--setup EXPR] [--aliases :a:b] [--id NAME] [--out FILE] 'EXPR'"))
+      _ (when-not (or no-sandbox (fs/exists? "/usr/bin/sandbox-exec"))
+          (die "no sandbox on this system. The run could write anywhere and use the network; pass --no-sandbox if that's fine"))
+      {:keys [exit out]} (merge {:exit 1} (p/shell {:out :string :err :string :continue true} "git" "rev-parse" "--show-toplevel"))
+      _ (when-not (zero? exit) (die "not in a git repository"))
+      root (str/trim out)
+      project (fs/file-name root)
+      id (or id (first-call expr) (die "give the walk a name with --id"))
+      _ (when-not (re-matches #"[\w.!?*+<>=-]+" id) (die "--id: letters, digits, - and . please"))
+      file (fs/path (or (:out opts) (fs/path here "docs" "design" "walk-trial" (str project "." (str/replace id #"[^\w.-]" "") ".edn"))))
+      _ (when (fs/exists? file) (die (str file) "exists; choose another --id or --out"))
+      ask (client/asker (client/default-socket) root "cg-record")
+      _ (try (ask :index {:kind :worktree})
+             (catch Exception e (die (ex-message e) "- start the daemon with: bin/cg-daemon start")))
+      code (project-code ask)
+      scratch (fs/canonicalize (fs/create-temp-dir {:prefix "cg-record-"}))]
+  (.addShutdownHook (Runtime/getRuntime) (Thread. #(fs/delete-tree scratch {:force true})))
+  (copy-project! root (fs/path scratch "project"))
+  (let [r (run-recorded! scratch opts {:nss (vec (:nss code)) :libs (:libs code) :setup setup :expr expr :max-events 20000})
+        d (record/draft code r {:max-steps (or steps 16)})
+        walk (cond-> (array-map :id id :project project :title (or title id) :draft true
+                                :summary (str "Recorded from " expr) :author "cg-record")
+               true (assoc :recorded (cond-> {:on (str (java.time.LocalDate/now)) :commit (str/trim (git root "rev-parse" "--short" "HEAD"))
+                                              :expr expr :order (:order d)}
+                                       (not (str/blank? (git root "status" "--porcelain"))) (assoc :uncommitted-changes true)
+                                       setup (assoc :setup setup) aliases (assoc :aliases aliases)
+                                       (:threw r) (assoc :threw (:threw r)))
+                           :steps (:steps d)))]
+    (when (:threw r) (say "the expression threw" (:threw r) "-" (:message r)))
+    (when (:truncated? r) (say "a long run: only the first 20000 calls were recorded"))
+    (when (pos? (:other-threads d)) (say (:other-threads d) "calls on other threads aren't in the draft"))
+    (when (empty? (:steps d)) (die "the run went through no project function that could be recorded"))
+    (fs/create-dirs (fs/parent (fs/absolutize file)))
+    (spit (str file) (str ";; A draft made by cg-record: the steps come from a recorded run, the texts are still missing.\n"
+                          ";; Format: docs/design/walkthroughs.md\n"
+                          (with-out-str (pp/pprint walk))))
+    (println (str "wrote " file ": " (count (:steps d)) " steps, " (count (:order d)) " functions seen"
+                  (when (pos? (:left-out d)) (str ", " (:left-out d) " lighter ones left out (--steps)"))))
+    (println (str "the result was a " (or (:result-type r) (str "thrown " (:threw r)))))))

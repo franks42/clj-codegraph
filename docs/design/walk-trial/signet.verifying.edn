@@ -1,0 +1,95 @@
+;; A walk: one operation, step by step through the code. Format and reasons:
+;; docs/design/walkthroughs.md. Started from a draft made by bin/cg-record.
+{:id "verifying"
+ :project "signet"
+ :title "Verifying a signed message"
+ :summary "How signet decides whether a signed envelope is genuine, and what that does and doesn't tell you."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ :recorded {:on "2026-12-23" :commit "5ed7f76" :aliases ":sodium"
+            :setup "(def e (signet.sign/sign-edn! {:hello \"world\"}))"
+            :expr "(signet.sign/verify-edn e)"
+            :order [signet.sign/verify-edn signet.key/lookup signet.key/parse-kid signet.encoding/base64url->bytes signet.key/->Ed25519PublicKey signet.sign/verify signet.vault/handle? signet.key/public-key signet.key/signing-public-key signet.impl.sodium/ed25519-verify signet.impl.sodium/sha-256]}
+ :purpose
+ {"101" "Somebody sends you a signed message. Is it really from them, and did nobody change it? This is the other half of signing."
+          "201" "This follows `(verify-edn e)` for a good envelope from `sign-edn!`, without saying who you expect. Everything happens in the open: only public keys are used, and the vault isn't involved."
+          "301" "The common path of [[signet.sign/verify-edn]]. `verify-edn` stays in charge and goes on after each check, so you see it five times. Compare the picture with signing, where the work moves ever deeper towards the key."
+          "ai" "Operation: `signet.sign/verify-edn` → result map, never throws. Scenario: valid envelope, unregistered Ed25519 signer, no `:signer` or `:now`, `:sodium` backend."}
+ :steps
+ [  {:id :form :short "Does it look right?" :title "Does it look like a signed envelope?"
+   :in signet.sign/verify-edn
+   :focus ["(not= :signet/signed (:type signed-envelope)) (invalid :not-signed)\n       (not (map? envelope))            (invalid :malformed-envelope)\n       (not (bytes? signature))         (invalid :missing-signature)\n       (not (uuidv7/uuidv7? request-id)) (invalid :bad-request-id)\n       (and (some? expires) (not (int? expires))) (invalid :bad-expires)"]
+   :carrying "what somebody sent you: an envelope with a signature"
+   :branches [["Any of these checks fails:" "it stops here and returns `{:valid? false}` with the reason."]]
+   :text {"101" "Somebody hands you a sealed envelope. Before looking at the seal, signet checks that it is an envelope at all, with a signature and a proper number on it."
+          "201" "Five quick checks on the form, in order. Whatever is wrong comes back as a reason, such as `:missing-signature`. `verify-edn` never throws, because its input comes from strangers."
+          "301" "The `:type` tag sits outside the signed bytes, so it can be checked but not trusted. The request id must be a real UUIDv7, because its timestamp is used later."
+          "ai" "Guards in `cond`: `:not-signed`, `:malformed-envelope`, `:missing-signature`, `:bad-request-id`, `:bad-expires`. Returns `{:valid? false :error …}`; never throws."}}
+  {:id :who :short "Who says so?" :title "Whose signature should it be?"
+   :in signet.key/lookup :move :call :parent :form
+   :focus ["(or (get @store kid-str)\n       (parse-kid kid-str))"]
+   :carrying "the name of the signer, as written on the envelope"
+   :branches [["You know this key already:" "the stored record is used, and the next step is skipped."]]
+   :text {"101" "The envelope says who signed it. signet looks for that person's public key: first in your address book, and if they aren't there, in the name itself."
+          "201" "`:signer` is a _kid_, a name that contains the public key. If you registered this key, the stored record is used. Otherwise it's read from the name."
+          "301" "Looking up never registers anything. If it did, strangers could fill the verifier's memory by sending envelopes with made-up names."
+          "ai" "`(or (get @store kid) (parse-kid kid))`. Reads the key store; never writes it. nil → `:unknown-signer`."}}
+  {:id :parse :short "Key from the name" :title "Read the public key from the name"
+   :in signet.key/parse-kid :move :call :parent :who
+   :focus ["(str/split kid-str #\":\")" "[\"ed25519\" 32]   (->Ed25519PublicKey :signet/ed25519-public-key :Ed25519 x)"]
+   :carrying "the signer's public key"
+   :branches [["The name is malformed:" "there is no key, and the answer is `:unknown-signer`."]]
+   :text {"101" "A signer's name in signet isn't \"Alice\": it's the public key itself, written as text. So anyone can check a signature without asking a directory first."
+          "201" "`urn:signet:pk:ed25519:…` is split at the colons, and the last part is decoded to 32 bytes: the public key."
+          "301" "The algorithm and the length are checked together, so a key of the wrong size can't get through under another algorithm's name. Anything malformed gives nil, not an exception."
+          "ai" "`urn:signet:pk:<alg>:<base64url>` → key record; `[alg length]` must match; else nil. Pure."}}
+  {:id :bytes :short "Make the same bytes" :title "Make exactly the same bytes again"
+   :in signet.sign/verify-edn :move :continue
+   :focus ["canonical (try (cedn/canonical-bytes envelope)\n                            (catch #?(:clj Exception :cljs :default) _ nil))"]
+   :carrying "the envelope as bytes, made by you"
+   :text {"101" "The signature was made over one exact way of writing the envelope. signet writes the envelope down in that same way again. If one character was changed on the way, the result is different."
+          "201" "The same `cedn/canonical-bytes` as in signing. The sender didn't send these bytes, and doesn't have to: equal data gives equal bytes."
+          "301" "This is why the canonical form matters. The receiver never sees the signed bytes, so both sides must produce them independently. Content without a canonical form gives `:not-canonicalizable`."
+          "ai" "`(cedn/canonical-bytes envelope)`; exception → nil → `:not-canonicalizable`."}}
+  {:id :check :short "Compare" :title "Hand over key, bytes and signature"
+   :in signet.sign/verify :move :call :parent :bytes
+   :focus ["(let [pub (key/public-key (if (vault/handle? k) (vault/public-key k) k))" "(impl/ed25519-verify x message-bytes signature-bytes)"]
+   :carrying "the public key, the bytes and the signature"
+   :branches [["The key is a secp256k1 key:" "another library does the check, on the JVM only."]]
+   :text {"101" "Now the three things come together: the signer's public key, the envelope as written, and the signature."
+          "201" "[[signet.sign/verify]] is the counterpart of [[signet.sign/sign]]. It picks the check that belongs to the kind of key: here Ed25519."
+          "301" "`verify` also accepts a vault handle, and then uses the vault's _public_ side. Compare this with signing: no gate, no provider, nothing lent, because no secret is involved anywhere."
+          "ai" "`(verify k bytes sig)`; public key only; dispatch on `:crv`. Throws `::unsupported-curve`, which `verify-edn` turns into false."}}
+  {:id :math :short "Do they match?" :title "Does the signature match?"
+   :in signet.impl.sodium/ed25519-verify :move :dispatch :parent :check
+   :focus ["(na/ed25519-verify? pub-bytes message-bytes signature-bytes)"]
+   :carrying "yes or no"
+   :text {"101" "This is the moment of truth. The mathematics says yes only if this signature was made with the secret key that belongs to this public key, for exactly these bytes."
+          "201" "One call to libsodium. A malformed key or signature simply means no."
+          "301" "The backend was chosen when signet was loaded, so the call goes through a var that holds the backend's function. That's why the code graph can't see it, and the recorded run can."
+          "ai" "`signet.impl/ed25519-verify` → backend `:sodium` → `na/ed25519-verify?`. Boolean, never throws."}}
+  {:id :time :short "Still in time?" :title "Is it still in time?"
+   :in signet.sign/verify-edn :move :continue
+   :focus ["ts       (uuidv7/extract-ts request-id)\n                 now      (or now #?(:clj  (System/currentTimeMillis)\n                                     :cljs (.getTime (js/Date.))))\n                 expired? (and (some? expires) (> now expires))"]
+   :carrying "the answer, and how old the envelope is"
+   :branches [["There is an end date, and it has passed:" "the signature still checks out, but the answer is `:expired`."]]
+   :text {"101" "A signature can be genuine and still too old, like a ticket for yesterday's train. signet compares the envelope's end date, if it has one, with the clock."
+          "201" "The time it was signed comes out of the request id. `:expires` is optional: without it, an envelope never expires."
+          "301" "The only place where the clock is read, and you can pass `:now` yourself, which makes it testable. The signing time is the signer's own claim: signed, but not proven."
+          "ai" "`expired?` = `:expires` present and `now > expires`. `:now` in opts replaces the clock. `ts` is the signer's claim."}}
+  {:id :trust :short "Genuine, but who?" :title "Genuine isn't the same as trusted"
+   :in signet.sign/verify-edn :move :continue
+   :focus ["verified (when (some? expected)\n                            (and sig-ok? (not expired?) (expected-kid? expected signer)))\n                 valid?   (and sig-ok? (not expired?) (if (some? expected) verified true))"]
+   :carrying "the verdict"
+   :branches [["You passed `:signer`, and it's somebody else:" "the answer is `:unexpected-signer`."]]
+   :text {"101" "The seal is genuine. But whose seal is it? Anyone can make a key and sign with it. If you say who you expect, signet also checks that it's them."
+          "201" "`:valid?` alone means that the envelope is consistent: signed by whoever it names. Pass `:signer` with the kid you expect, or a set of them, and `:valid?` also requires that."
+          "301" "The mistake to avoid when using this function: `(when (:valid? r) …)` without `:signer` accepts a perfectly valid envelope from a stranger. Whether the signer _may_ do something is a third question, and not signet's."
+          "ai" "Without `:signer`: `valid?` = sig-ok and not expired: self-consistency only, a stranger's envelope passes. With `:signer`: also `:verified?`, and `valid?` requires it. Authorization is out of scope."}}
+  {:id :answer :short "The answer" :title "Report everything it found"
+   :in signet.sign/verify-edn :move :return
+   :focus ["{:valid?           valid?\n                      :signature-valid? sig-ok?\n                      :message          message\n                      :signer           signer"]
+   :carrying "the message, the signer and the verdict"
+   :text {"101" "You get the message back, with the name of the signer and the verdict. Nothing secret was needed: that's the point of a public key."
+          "201" "The result has the message, the signer, the times and two digests. When it isn't valid, `:error` says why."
+          "301" "`:digest` identifies this signed envelope, `:message-digest` its content whoever signs it. The message is in the result even when the verdict is no, so look at `:valid?` first."
+          "ai" "Keys: `:valid? :signature-valid? :message :signer :request-id :timestamp :age-ms :digest :message-digest`, plus `:verified?`, `:expires :expired?`, `:error`. `:message` is present even when invalid."}}]}

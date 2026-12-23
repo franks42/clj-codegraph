@@ -832,6 +832,15 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 - **Many of the 29 lost ones return state by accident:** `(defn configure! [opts] (swap! config merge opts))` returns the whole config. True, but probably not meant; ending with `nil` would make it deterministic.
 - **Limits:** a caller that throws away the result of `configure!` still inherits `:state/read`. File and network I/O always rule out `:deterministic`, also when only writing. `tap>` counts as logging, though it returns whether the queue had room.
 
+## Recording runs, the verifying walk, and the label dictionary (2026-12-23, done: report back)
+
+- **`bin/cg-record`** turns a run into a draft walk (`walkthroughs.md`, "Recording a run"). Recording signing or verifying takes 2 to 3 s when the dependencies are already there.
+- **Signing, against the hand-made walk:** the draft has all 11 of its functions in the same order, including the three calls the graph can't see, plus two lighter ones (`default-signing-key`, `check-handle`). 16 steps against 14.
+- **Verifying:** the draft had 10 steps, the finished walk has 9. Two draft steps were dropped (`public-key`, `sha-256`), and the checks on time and on the signer became steps of their own. They call nothing in the project, so a recording can't show them.
+- **stroopwafel's `evaluate`** (40 functions, nearly all in one namespace) gives a usable list of 17 steps with 34 lighter ones left out, but the picture says little when everything is in one lane.
+- **Surprise:** checking the verifying texts against the source found a wrong count ("four checks", there are five). No tool would have caught it; it's the kind of mistake a review has to find.
+- **Label dictionary:** `resources/labels.edn` defines every label we show (35: summaries, effects, reasons for unknown, moves of a walk, reading levels). The browsing page shows a definition on hover or keyboard focus and lists them all at `/labels`; `cg labels [LABEL]` prints them. `labels_test` fails when an effect, a summary or a move has no definition.
+
 ## Open questions
 
 - **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
@@ -839,6 +848,18 @@ From Frank's list of function properties. The definitions are in design §7.1 an
   - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`.
   - **Safe to repeat** (idempotent): simple cases can be recognized (`(swap! a assoc :status :active)` yes, `(swap! a update :retries inc)` no); the rest declared.
   - **Associative, commutative, inverse of:** declared, and tested with generated inputs. Later.
+
+- **Where effects come in, and where they're only inherited (raised 2026-12-23, Frank).** Show how a function got its labels, so that you can trace where state is changed, and see where a function could be split into a pure `foo` and a thin `foo!` around it.
+  - **We have the facts:** for each effect the graph keeps the next call on the way to its origin (`cg effects NAME`, `:why`). It doesn't yet say plainly "introduced here" or "inherited", and there is no list of origins.
+  - **Measured on the live worktrees, 2026-12-23** (JVM side, no tests, all definitions):
+
+    | Repo          | Definitions | Known effect | Introduces one itself | Only inherits | Changes state | Introduces that itself |
+    | ------------- | ----------- | ------------ | --------------------- | ------------- | ------------- | ---------------------- |
+    | signet        | 540         | 235          | 107                   | 128           | 122           | 48                     |
+    | bb-mcp-server | 1980        | 1284         | 1001                  | 283           | 550           | 262                    |
+    | stroopwafel   | 71          | 8            | 5                     | 3             | 0             | 0                      |
+
+  - **Suggestion:** (1) tell introduced and inherited labels apart on the page and in `cg effects`; (2) a list per project of the functions that introduce an effect, with how many inherit it from each; (3) later, point out long functions that introduce an effect as candidates for a split. As a hint, never as a score.
 
 - **Walks through the code** (2026-12-22): does stepping through signing help you, is the picture right, and what comes next? The questions are in `walkthroughs.md`, Open questions.
 
@@ -899,6 +920,8 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 
 ## Decisions
 
+- 2026-12-23: when we suggest splitting a function into a pure part and a thin `foo!`, the pure part is a `defn-` with a plain name, or `foo*`, not `-foo` (Frank). Why: a leading dash already marks protocol methods, as in signet.
+- 2026-12-23: one data dictionary for all classification labels, shown on hover in the UIs (Frank). Why: a label is only useful when everybody reads it the same way.
 - 2026-12-23: `:deterministic` means that the same argument values give the same result; logging, printing to the console and changing state don't rule it out (Frank). Why: they are side effects, but never decide the result. Safety to run is a separate question, answered by the effects.
 - 2026-12-23: walks (one operation, step by step through the code) are the foundation for explaining a project (Frank, after trying the signing prototype). Why: a purpose gives the call graph a direction.
 - 2026-12-22: `String/format` is `:state/read`, like `clojure.core/format` (Frank). Why: it uses the default locale too. By name only: a literal format string doesn't make it pure, and the `.format` method stays pure.

@@ -15,7 +15,7 @@ Frank's idea (2026-12-22), with a first prototype. A project has a few things it
 cd ~/Development/signet && ../clj-codegraph/bin/cg-browse
 ```
 
-On the project page, choose "Signing a message". Step with the buttons, the arrow keys, or by clicking the picture. The level switch changes the whole page.
+On the project page, choose "Signing a message" or "Verifying a signed message". Step with the buttons, the arrow keys, or by clicking the picture. The level switch changes the whole page.
 
 ## What you see
 
@@ -46,18 +46,40 @@ One EDN file per walk, for now in `docs/design/walk-trial/`. Nothing goes into t
 - The choice of steps and the texts are written by a model and not reviewed. No tool checks that a sentence is true.
 - The recording covers one scenario: the second `sign-edn!`, with the libsodium backend. The branches were read from the code, not run.
 
-## How it was made
+## Recording a run (`bin/cg-record`)
+
+`cg-record` runs an expression in a scratch copy of a project and writes the path it took as a draft walk. It runs the project's code, so it only ever starts by hand.
+
+```bash
+cd ~/Development/signet
+../clj-codegraph/bin/cg-record --aliases :sodium --id verify-draft \
+  --setup '(def e (signet.sign/sign-edn! {:hello "world"}))' \
+  '(signet.sign/verify-edn e)'
+```
+
+- **The draft** has the steps in time order, with the code that runs in each, the kind of move, loops folded into one step ("3 times"), and small helpers only named. It has no texts: the page marks it as a draft and shows docstrings instead.
+- **How it sees more than the graph:** it wraps the project's functions and the library functions they call, and at each call it looks at the open stack frames. Those show closures and protocol methods, with their lines.
+- **Safety:** the run gets a copy of the project. On macOS a sandbox also blocks writing anywhere else and all network use; it can still read your files. Without a sandbox it refuses to run unless you pass `--no-sandbox`. Arguments and results aren't recorded, but the expression itself is stored in the draft.
+- **Never overwrites** a file.
+
+What it can't do:
+
+- It sees calls, not decisions. In verifying, "is it still in time?" and "is it who I expected?" call nothing in the project, so I added those steps by hand.
+- Only projects that run with the `clojure` command, and only the main thread. Calls on other threads are counted and reported.
+- Macros, functions with primitive arguments and functions captured before the recording started aren't seen themselves. A `defmethod` isn't named.
+
+## How the signing walk was made
 
 1. Read the code from the entry point.
 2. Record a real run in a scratch copy of signet: wrap the functions, sign twice, keep the order and the stack at the moment of signing.
 3. Choose the steps: leave out helpers that don't move the story on, and split a function that is visited more than once.
 4. Write the texts, and check every step against the graph and the recording.
 
-Steps 2 and 4 can become tools. Step 3 is judgement.
+Step 2 is now a tool, and the page does the checking of step 4. Step 3 and the texts are judgement.
 
 ## Next steps to consider
 
-1. A `cg record` command that runs an expression in a scratch copy and proposes the steps. Recording runs the project's code, so it must stay an explicit action.
+1. ~~A `cg record` command that runs an expression in a scratch copy and proposes the steps.~~ Done 2026-12-23, see "Recording a run".
 2. A second scenario on the same walk (first use, or a key record instead of a handle), to show how the path differs.
 3. Store walks like explanations: in the database, pinned to code hashes, reviewable.
 4. `cg walk NAME` and an MCP tool, so an AI gets the AI-level text in one call.

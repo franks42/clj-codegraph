@@ -130,3 +130,10 @@ main:has(.walk) { max-width: 1400px; }
 .at-focus { background: color-mix(in srgb, var(--used) 20%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--used) 20%, transparent); border-radius: 2px; }
 .walk-parts .chip.off { opacity: .35; } .walk-parts .chip.on { border-color: var(--line); } .walk-parts .chip.here { border-color: var(--used); }
 @media (max-width: 900px) { .step { grid-template-columns: minmax(0, 1fr); } }
+
+#label-tip { position: fixed; z-index: 2; max-width: 380px; padding: 8px 12px; white-space: pre-line; pointer-events: none;
+  background: var(--text); color: var(--bg); border-radius: 6px; font: 13px/1.45 system-ui, sans-serif; }
+a.badge:hover { text-decoration: none; background: var(--panel); }
+a.move { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.labels-link { margin-left: auto; font-size: 13px; } header .labels-link + form { margin-left: 0; }
+table.labels td:first-child { white-space: nowrap; } tr[id] { scroll-margin-top: 80px; } tr:target { background: var(--panel); }

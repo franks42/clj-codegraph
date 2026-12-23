@@ -3,45 +3,18 @@
   Content comes from clj-codegraph.browse.model; this namespace only talks to the
   daemon and turns that data into HTML. Listens on 127.0.0.1 only."
   (:require [clj-codegraph.browse.model :as model]
+            [clj-codegraph.client :as client]
+            [clj-codegraph.labels :as labels]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [hiccup2.core :as h]
             [org.httpkit.server :as http])
-  (:import [java.net URLDecoder URLEncoder UnixDomainSocketAddress]
-           [java.nio.channels Channels SocketChannel]))
+  (:import [java.net URLDecoder URLEncoder]))
 
 ;;; ---------------------------------------------------------------- the daemon
 
-(defn- connect
-  "A busy daemon can refuse a connection for a moment (its accept queue is full), so
-  try for about half a second before calling it down."
-  [socket]
-  (loop [tries 5]
-    (let [ch (try (SocketChannel/open (UnixDomainSocketAddress/of ^String socket))
-                  (catch java.io.IOException _ nil))]
-      (cond ch ch
-            (pos? tries) (do (Thread/sleep 100) (recur (dec tries)))
-            :else (throw (ex-info (str "no daemon at " socket) {:type :no-daemon}))))))
-
-(defn- call [socket req]
-  (with-open [ch (connect socket)]
-    (let [w (java.io.PrintWriter. (Channels/newWriter ch "UTF-8"))
-          r (java.io.BufferedReader. (Channels/newReader ch "UTF-8"))]
-      (.println w (pr-str req))
-      (.flush w)
-      (let [line (or (.readLine r) (throw (ex-info "the daemon closed the connection" {:type :no-daemon})))
-            resp (edn/read-string line)]
-        (if (contains? resp :ok)
-          (:ok resp)
-          (throw (ex-info (str (:error resp)) (assoc (:data resp) :type (:type resp)))))))))
-
-(defn asker
-  "The model's `ask` for one repo's live worktree (repo nil: only operations that need none)."
-  [socket repo]
-  (fn [op args]
-    (call socket (cond-> {:op op :args args :client "cg-browse" :req-id (str (random-uuid))}
-                   repo (assoc :repo repo)))))
+(def ^:private asker client/asker)
 
 (defn- refresher
   "A fn that brings a repo's worktree snapshot up to date before a page is built, at
@@ -82,27 +55,27 @@
 
 (defn- counted [n word] (str n " " word (when (not= 1 n) "s")))
 
-(def ^:private effect-words
-  {:io/fs "files" :io/net "network" :io/console "console" :io/log "logging" :io/process "OS processes"
-   :nondet "clock or randomness" :state/read "reads state" :state/write "changes state"
-   :state/define "defines vars" :concurrency "threads" :eval "runs code from data"
-   :unknown/dispatch "a call chosen at run time" :unknown/external "code outside this project"
-   :unknown/java "unlisted Java or JS code" :unknown/param "a function passed in"
-   :unknown/declaration "a hand-made declaration that needs another look"})
-
-(defn- effect-text [e] (get effect-words e (str e)))
+(defn- effect-text [e] (labels/label-name e))
 (defn- unknown? [e] (= "unknown" (namespace e)))
 
+(defn- label-link
+  "A label that explains itself: its definition on hover or focus, and in full on the
+  Labels page. here: what it's about in this place."
+  ([id class text] (label-link id class text nil))
+  ([id class text here]
+   [:a.label {:class class :href (str "/labels#" (labels/anchor id))
+              :title (str/join "\n" (remove nil? [(labels/explain id) here]))}
+    text]))
+
 (defn- effect-badges [summary effects]
-  (case summary
-    :pure [:span.badge.pure "pure"]
-    :unknown [:span.badge.unknown {:title (str "Can't tell because of: " (str/join ", " (map effect-text effects)))} "can't tell"]
-    :effects (list (for [e (remove unknown? effects)] [:span.badge.effect (effect-text e)])
-                   (when (some unknown? effects)
-                     [:span.badge.unknown {:title (str "Also, can't tell because of: "
-                                                       (str/join ", " (map effect-text (filter unknown? effects))))}
-                      "maybe more"]))
-    nil))
+  (let [because #(str "Here because of: " (str/join ", " (map effect-text (filter unknown? effects))))]
+    (case summary
+      :pure (label-link :pure "badge pure" "pure")
+      :unknown (label-link :unknown "badge unknown" (labels/label-name :unknown) (because))
+      :effects (list (for [e (remove unknown? effects)] (label-link e "badge effect" (effect-text e)))
+                     (when (some unknown? effects)
+                       (label-link :maybe-more "badge unknown" (labels/label-name :maybe-more) (because))))
+      nil)))
 
 (def ^:private token-re
   ;; string, comment, character, keyword, any other word
@@ -171,6 +144,7 @@
             [:a {:href "/"} "Projects"]
             (when project (list [:span.sep "/"] [:a {:href (str *base* "/")} (:id project)]))
             (for [c crumbs] (list [:span.sep "/"] c))]
+           [:a.labels-link {:href "/labels"} "What the labels mean"]
            (when project
              [:form {:action (str *base* "/search") :role "search"}
               [:input {:type "search" :name "q" :value (or search-text "") :placeholder "Search names and docs ( / )"
@@ -246,6 +220,10 @@
            (str/join ", " (for [[v n] (frequencies (map :review/verdict reviews))] (str n " " (str/replace (name v) "-" " ")))) ".")
       "Not reviewed yet.")]))
 
+(defn- level-button [l]
+  (let [id (keyword "level" (if (= l "ai") l (str "l" l)))]
+    [:button.label {:type "button" :data-level l :aria-pressed "false" :title (labels/explain id)} (labels/label-name id)]))
+
 (defn- explanation-block
   "One aspect's explanations with a level switch. Without JavaScript every level shows."
   [title by-level]
@@ -255,7 +233,7 @@
       [:h2 title]
       [:div.levels {:role "group" :aria-label "Reading level"}
        (for [l ["101" "201" "301" "ai"] :when (by-level l)]
-         [:button {:type "button" :data-level l :aria-pressed "false"} (if (= l "ai") "AI" l)])]]
+         (level-button l))]]
      (for [l ["101" "201" "301" "ai"] :let [x (by-level l)] :when x]
        [:div.level {:data-level l}
         [:p.level-name (level-names l)]
@@ -296,8 +274,8 @@
                          ", and " (counted (:tests totals) "test namespace"))]
             (when (seq walks)
               [:section [:h2 "Walks through the code"]
-               [:ul.plain (for [{:keys [id title summary]} walks]
-                            [:li [:a {:href (walk-url id)} title] [:span.what summary]])]])
+               [:ul.plain (for [{:keys [id title summary draft]} walks]
+                            [:li [:a {:href (walk-url id)} title] (when draft [:span.badge.explained "draft"]) [:span.what summary]])]])
             [:section
              [:h2 "Map"]
              [:p.dim "Each namespace sits above the ones it uses: start at the top for the big picture, at the bottom for the building blocks. "
@@ -368,7 +346,7 @@
                                   "the function changed after it was declared.")])))
            (empty? effects) [:p "Pure: nothing it calls has a side effect."]
            :else [:dl (for [{:keys [effect chain]} why]
-                        (list [:dt [:span {:class (str "badge " (if (unknown? effect) "unknown" "effect"))} (effect-text effect)]]
+                        (list [:dt (label-link effect (str "badge " (if (unknown? effect) "unknown" "effect")) (effect-text effect))]
                               [:dd.mono (interpose [:span.sep " → "]
                                                    (for [{:keys [text fqn]} chain]
                                                      (if fqn [:a {:href (var-url fqn)} text] text)))]))])]))
@@ -395,7 +373,7 @@
     (layout opts (str fqn) [(ns-link ns) [:span.mono (str name)]] nil
             [:h1.mono (str name)]
             [:p (when (:defined-by d) [:span.badge (str (:defined-by d))]) (when (:private? d) [:span.badge "private"])
-             (when summary (list [:span.dim "side effects: "] (if (= :pure summary) [:span.badge.pure "none (pure)"]
+             (when summary (list [:span.dim "side effects: "] (if (= :pure summary) (label-link :pure "badge pure" "none (pure)")
                                                                   (effect-badges summary (distinct (mapcat :effects effects))))))]
             (when (seq (:arglists d))
               [:pre.usage (str/join "\n" (for [a (:arglists d)]
@@ -478,25 +456,27 @@
          (label "in-words" (or (:short s) (:title s)))
          (label "in-code" (name (:in s)))])]]))
 
-(def ^:private move-words
-  {:call "Calls" :dispatch "Reaches, chosen at run time," :callback "Back into" :continue "Still in" :return "Returns to"})
-
 (def ^:private evidence-words
   {:start "Where the walk starts." :same "Continues in a function that is already open."
    :graph "The code graph has this call."
    :recorded "The code graph can't see where this call lands; a recorded run shows it."
    :none "Nothing confirms this step: neither the code graph nor a recorded run."})
 
-(defn- walk-step [{:keys [id number title in ns move text branches carrying stack evidence code]}]
+(defn- walk-step [{:keys [id number title in ns move text branches carrying stack evidence code times helpers]}]
   [:article.step {:id (str "step-" number) :data-ns (str ns) :data-id (name id)}
    [:div.step-text
     [:p.not-101.stack (interpose [:span.sep "›"] (for [f stack] [:span {:title (str f)} (name f)]))]
     [:h2 (str number ". " title)]
-    [:p.not-101.dim (get move-words move "Starts in") " " (var-link in)]
+    [:p.not-101.dim (if move (label-link move "move" (labels/label-name move)) "Starts in") " " (var-link in)
+     (when times (str " (" times " times)"))]
     (when (or (nil? code) (seq (:missing code)))
       [:p.stale "The code here has changed since this step was written."])
     (for [l levels :when (get text l)]
       [:div.level {:data-level l} [:p.level-name (level-names l)] (markdown (get text l))])
+    (when (empty? text)
+      (if (str/blank? (:doc code)) [:p.dim "No explanation yet, and no docstring."] (docstring-html (:doc code))))
+    (when (seq helpers)
+      [:p.not-101.dim "Small helpers on the way: " (interpose ", " (for [h helpers] (var-link h ns))) "."])
     (when carrying [:p.carrying [:strong "In hand: "] (inline carrying)])
     (when (seq branches)
       [:div.not-101 [:h3 "It can also go another way"]
@@ -509,14 +489,16 @@
                     (str/join "\n" (range (:row code) (+ (:row code) (count (str/split (:source code) #"\n" -1)))))]
        [:pre [:code (marked-code code)]]]])])
 
-(defn- walk-html [opts {:keys [title purpose steps functions lanes project recorded author] :as walk}]
+(defn- walk-html [opts {:keys [title purpose steps functions lanes project recorded author draft] :as walk}]
   (let [on? (set lanes)
         {:keys [namespaces vars]} (:totals project)]
     (layout opts title ["Walks" title] nil
             [:div.walk.explain {:data-levels (str/join " " levels)}
              [:div.explain-head [:h1 title]
               [:div.levels {:role "group" :aria-label "Reading level"}
-               (for [l levels] [:button {:type "button" :data-level l :aria-pressed "false"} (if (= l "ai") "AI" l)])]]
+               (for [l levels] (level-button l))]]
+             (when draft
+               [:p.stale "A draft made from a recorded run. The steps haven't been chosen or explained by anyone yet; where there is a docstring, you see that."])
              (for [l levels :when (get purpose l)] [:div.level {:data-level l} (markdown (get purpose l))])
              (walk-map walk)
              [:div.walk-nav
@@ -531,7 +513,7 @@
                (for [{:keys [namespaces]} (:layers project)]
                  [:div.layer (for [{:keys [ns]} namespaces]
                                [:a.chip {:href (ns-url ns) :data-part (str ns) :class (if (on? ns) "on" "off")} (str ns)])])]]
-             [:p.prov (str "Written by " author ". Not reviewed yet. "
+             [:p.prov (str (if draft "Made" "Written") " by " author ". Not reviewed yet. "
                            (when recorded (str "Checked against a run recorded on " (:on recorded) " at commit " (:commit recorded) ".")))]])))
 
 (defn- walks-in
@@ -555,6 +537,20 @@
             [:section [:h2 "Definitions"]
              (when (> total (count vars)) [:p.dim (str "Showing " (count vars) " of " total ".")])
              [:ul.plain (for [{:keys [fqn doc]} vars] [:li (var-link fqn) (when doc [:span.what doc])])]])))
+
+(defn- labels-html []
+  (layout nil "Labels" ["Labels"] nil
+          [:h1 "What the labels mean"]
+          [:p.dim "Point at a label anywhere to see its definition. How the analysis decides which code gets which label is in docs/design/architecture.md, section 7."]
+          (for [{:keys [title about] defs :labels} @labels/groups]
+            [:section [:h2 title] [:p.dim about]
+             [:div.wide
+              [:table.labels
+               [:thead [:tr [:th "Label"] [:th "In the tools"] [:th "What it means"] [:th "Example"]]]
+               [:tbody (for [{:keys [id name means eg] no :not} defs]
+                         [:tr {:id (labels/anchor id)}
+                          [:td name] [:td.mono.dim (if (= "level" (namespace id)) "" (str id))]
+                          [:td means (when no [:span.dim " " no])] [:td.mono eg]])]]]])))
 
 (defn- error-html [opts title & text]
   (layout opts title nil nil [:h1 title] [:p text]))
@@ -626,6 +622,7 @@
             :else
             (case (:uri req)
               "/" (html 200 (projects-html (projects)))
+              "/labels" (html 200 (labels-html))
               "/style.css" (asset "style.css" "text/css; charset=utf-8")
               "/browse.js" (asset "browse.js" "text/javascript; charset=utf-8")
               (not-found)))

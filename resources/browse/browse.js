@@ -100,3 +100,32 @@ if (walk) {
   });
   go(fromHash());
 }
+// Labels: the definition in a box of our own, at once, for the mouse and the keyboard.
+const labelled = document.querySelectorAll(".label[title]");
+if (labelled.length) {
+  const box = document.createElement("div");
+  box.id = "label-tip";
+  box.setAttribute("role", "tooltip");
+  box.hidden = true;
+  document.body.append(box);
+  const hide = () => { box.hidden = true; };
+  labelled.forEach((el) => {
+    const text = el.title;
+    el.removeAttribute("title");
+    el.setAttribute("aria-describedby", "label-tip");
+    const show = () => {
+      box.textContent = text;
+      box.hidden = false;
+      const at = el.getBoundingClientRect(), own = box.getBoundingClientRect();
+      const below = at.bottom + 6;
+      box.style.left = `${Math.max(8, Math.min(at.left, document.documentElement.clientWidth - own.width - 8))}px`;
+      box.style.top = `${below + own.height > window.innerHeight ? at.top - own.height - 6 : below}px`;
+    };
+    el.addEventListener("mouseenter", show);
+    el.addEventListener("focus", () => { if (el.matches(":focus-visible")) show(); });
+    el.addEventListener("mouseleave", hide);
+    el.addEventListener("blur", hide);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+  window.addEventListener("scroll", hide, true);
+}
