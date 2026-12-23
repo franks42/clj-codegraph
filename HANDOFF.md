@@ -8,8 +8,8 @@
 **Next up (approved 2026-12-22):** P0 of `docs/design/klara-lessons.md` (false "pure" results; table reviewed in `core-table-review.md`), then map keys read and added per function. Stop and report after P0's measurements, before P1.
 
 **Where things stand (2026-12-22, before a reboot):**
-- **P0 is done, tested and measured, but not committed.** All tests pass and clj-kondo is clean. Results and surprises: `notes.md`, "P0 wired in". New files: `src/clj_codegraph/coretable.clj`, `src/clj_codegraph/fresh.clj`, `test-resources/fixture-repo/src/probe/`, `tools/effects/measure.clj`; changes in `effects.clj`, `normalize.clj`, `params.clj`, `store.clj`, `delays.clj`, `analyze.clj` (analyzer version 6), `effects-seed.edn`, `effects_test.clj` and the docs.
-- **Waiting for Frank:** (1) the OK to commit and push P0 to `m1-indexer`; (2) the three P0 follow-ups in `notes.md` Open questions (atom `:concurrency` label, `format` by literal, a ClojureScript names list).
+- **P0 is done, tested, measured, and committed and pushed as `7e3dd81`.** All tests pass and clj-kondo is clean. Results and surprises: `notes.md`, "P0 wired in". New files: `src/clj_codegraph/coretable.clj`, `src/clj_codegraph/fresh.clj`, `test-resources/fixture-repo/src/probe/`, `tools/effects/measure.clj`; changes in `effects.clj`, `normalize.clj`, `params.clj`, `store.clj`, `delays.clj`, `analyze.clj` (analyzer version 6), `effects-seed.edn`, `effects_test.clj` and the docs.
+- **Waiting for Frank:** the three P0 follow-ups in `notes.md` Open questions (atom `:concurrency` label, `format` by literal, a ClojureScript names list).
 - **Then:** map keys read and added per function (approved; first version: direct lookups, destructuring, `assoc`, `update`, and say what it misses). P1 waits for Frank's go.
 - **Other open items for Frank** (`notes.md` Open questions): his verdict on the `signet.vault` explanations trial, and how the review panel works.
 - **Two untracked files aren't ours:** `docs/design/s4-panel/responses/qwen/run2-answers.jsonl` and `run3-answers.jsonl`. Leave them alone.
