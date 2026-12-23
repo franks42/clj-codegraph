@@ -415,10 +415,13 @@
 
 (defn effects
   "Effect set per :lang with views, one why-chain per effect, and how it was decided.
-  A multi-arity var also gets :arities {k {:effects :views :why}} (design O12)."
-  [ctx {:keys [name ns]}]
+  A multi-arity var also gets :arities {k {:effects :views :why}} (design O12).
+  A declared var also gets :inferred, what its code gives without the declaration, and
+  :context-changed when a callee gained effects since it was pinned (P1-a).
+  :pin adds {:hash :context}: what to put next to :effects in effects.edn."
+  [ctx {:keys [name ns pin]}]
   (let [fqn (resolved! ctx name ns)
-        {:keys [result]} (snapshot-effects ctx)
+        {:keys [result graph]} (snapshot-effects ctx)
         entries (for [lang [:clj :cljs]
                       :let [node [:var fqn lang] r (get result node)]
                       :when r]
@@ -438,11 +441,26 @@
                                                            :views (fx/views ae)
                                                            :why (into (sorted-map) (for [e ae] [e (fx/why-chain result an e)]))}])))
                       (:stale-override r) (assoc :stale-override (:stale-override r))
-                      (:unpinned-override r) (assoc :unpinned-override true))))]
+                      (:unpinned-override r) (assoc :unpinned-override true)
+                      (:override-without-effects r) (assoc :override-without-effects true)
+                      (:declared r)
+                      (assoc :inferred (let [res (assoc-in result [node :effects] (:inferred r))]
+                                         (into (sorted-map) (for [e (keys (:inferred r))] [e (fx/why-chain res node e)]))))
+                      (:context-changed r) (assoc :context-changed (:context-changed r))
+                      (:unpinned-context r) (assoc :unpinned-context true))))]
     (when (empty? entries)
       (throw (ex-info (str "no effect data for " fqn " (macro, or not defined in this snapshot)")
                       {:type :not-found :fqn fqn})))
-    {:fqn fqn :items (vec entries)}))
+    (cond-> {:fqn fqn :items (vec entries)}
+      pin (assoc :pin {:hash (:var/hash (first (var-versions ctx fqn)))
+                       ;; one entry serves both languages: the union of their contexts, without
+                       ;; the doubt a callee's own stale declaration adds
+                       :context (into (sorted-map)
+                                      (for [[callee effs] (apply merge-with into
+                                                                 (for [lang [:clj :cljs] :let [node [:var fqn lang]] :when (get result node)]
+                                                                   (fx/context graph result node)))
+                                            :let [effs (disj effs fx/stale-declaration)] :when (seq effs)]
+                                        [callee effs]))}))))
 
 (defn- test-var? [fqn]
   (let [ns (namespace fqn)]

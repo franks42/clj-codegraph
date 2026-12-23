@@ -273,6 +273,7 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:unknown/java` | Java interop not on the allow-list (`Math/*` and `String` methods are allowed) |
 | `:unknown/external` | a call into a library var with no analysis and no seed entry |
 | `:unknown/param` | the function calls one of its own parameters or locals (higher-order) |
+| `:unknown/declaration` | a declared function whose callees gained effects since it was pinned (§7.4), or one that calls it |
 | `:unknown/dispatch` | a multimethod or protocol call where not all implementations are known |
 
 **Derived views:** `:pure` = empty set. `:pure-modulo-logging` = only `:io/log` (and optionally `:io/console`). `:deterministic` = no `:state/read`, `:nondet`, `:nondet/run`, `:state/new` or I/O. `:nondet/run` and `:state/new` change nothing, so they don't need approval to run (O6), though they aren't `:pure`. `:unknown` = only `:unknown/*` effects. Views are queries, not stored labels.
@@ -320,6 +321,8 @@ Some cases can only be settled at runtime (which function actually flows in). Ob
 5. **Multimethods and protocols:** a call site joins the effects of every known implementation. If implementations could exist outside the analyzed code, add `:unknown/dispatch`.
 6. **External libraries:** use the seed table entry if there is one. Otherwise use clj-kondo analysis of dependency jars if enabled (O4). Otherwise add `:unknown/external`.
 7. **Declared effects win.** `^{:effects #{}}` metadata on a var, or an `effects.edn` override file, replaces the inferred local set and is marked `:declared`. This lets a human say "observationally pure" (for example, local transients or a memo cache) and handles library macros. Metadata lives in the source, so it's versioned with the var automatically. An `effects.edn` entry (or an agent's override) names a FQN and records the `:var/hash` it was made against; if the var's hash has changed, the declaration is stale and not applied (§6.5).
+    - **Pinned to its context too (P1-a, 2026-12-22).** An entry can also record `:context`: the effects its direct project callees had, pure ones left out, so `{}` means all were pure. When a callee gains an effect, the declared set is kept, `:unknown/declaration` is added, and callers inherit it, so nobody sees a false "pure". `cg effects NAME` then shows what was gained (`:context-changed`) and what the code itself gives (`:inferred`). A lost effect doesn't count.
+    - `cg effects NAME --pin` prints the `:hash` and `:context` to put next to `:effects`. An entry without `:effects` pins the var's metadata declaration.
 
 Recomputing the whole fixpoint after every file change is fine. A few thousand vars take milliseconds, and full recompute is simpler and less bug-prone than incremental updates.
 

@@ -276,7 +276,7 @@ This is a small part of M4b: a fixed list of libraries, without classpath resolu
 4. P1-a and P1-b. P1-c if Frank says go.
 5. **Stop and report before P2.**
 
-_Status 2026-12-22:_ steps 0–3 done; results in `notes.md`, "P0 wired in". P1 waits for Frank.
+_Status 2026-12-22:_ steps 0–3 done; results in `notes.md`, "P0 wired in". P1-a done the same day (`notes.md`, "P1-a"); P1-b and P1-c wait for Frank.
 
 Accept P0 when:
 

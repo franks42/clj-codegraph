@@ -86,7 +86,8 @@
    :nondet "clock or randomness" :state/read "reads state" :state/write "changes state"
    :state/define "defines vars" :concurrency "threads" :eval "runs code from data"
    :unknown/dispatch "a call chosen at run time" :unknown/external "code outside this project"
-   :unknown/java "unlisted Java or JS code" :unknown/param "a function passed in"})
+   :unknown/java "unlisted Java or JS code" :unknown/param "a function passed in"
+   :unknown/declaration "a hand-made declaration that needs another look"})
 
 (defn- effect-text [e] (get effect-words e (str e)))
 (defn- unknown? [e] (= "unknown" (namespace e)))
@@ -350,10 +351,16 @@
               [:section [:h2 (str "Private (" (count private) ")")] (vars-table private)]))))
 
 (defn- why-html [{:keys [effects langs]}]
-  (for [{:keys [lang declared? why effects]} effects]
+  (for [{:keys [lang declared? why effects gained in-doubt?]} effects]
     [:div.why
      (when (< 1 langs) [:h3 (if (= :clj lang) "Clojure" "ClojureScript")])
-     (cond declared? [:p "Declared by hand: " (if (seq effects) (str/join ", " (map effect-text effects)) "pure") "."]
+     (cond declared? (let [effects (remove #{:unknown/declaration} effects)]
+                       (list [:p "Declared by hand: " (if (seq effects) (str/join ", " (map effect-text effects)) "pure") "."]
+                             (when in-doubt?
+                               [:p.stale "This needs another look: "
+                                (if (seq gained)
+                                  (str (str/join "; " (for [[f es] gained] (str f " now also has: " (str/join ", " (map effect-text es))))) ".")
+                                  "the function changed after it was declared.")])))
            (empty? effects) [:p "Pure: nothing it calls has a side effect."]
            :else [:dl (for [{:keys [effect chain]} why]
                         (list [:dt [:span {:class (str "badge " (if (unknown? effect) "unknown" "effect"))} (effect-text effect)]]

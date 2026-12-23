@@ -314,6 +314,7 @@
                      {:path path :row from :source source :links (linked path from 1 source)}))
      :effects (vec (for [e fx]
                      {:lang (:lang e) :declared? (= :declared (:source e)) :effects (:effects e)
+                      :gained (get-in e [:context-changed :gained]) :in-doubt? (boolean (:context-changed e))
                       :why (vec (for [[k chain] (:why e)] {:effect k :chain (mapv step chain)}))}))
      :summary (effect-summary (all-effects fx))
      :callers {:total (count (remove #(= :defmethod (:kind %)) sites))

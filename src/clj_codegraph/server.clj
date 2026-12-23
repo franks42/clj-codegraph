@@ -33,7 +33,7 @@
   (d/q '[:find ?t . :in $ ?id :where [?s :snap/id ?id] [?s :snap/indexed-at ?t]] db snap-id))
 
 (defn- cached-effects [db snap-id fvs]
-  (let [v (snapshot-version db snap-id)
+  (let [v [(snapshot-version db snap-id) (fx/overrides-version db snap-id)]
         hit (get @effects-cache snap-id)]
     (if (= v (:version hit))
       (:value hit)

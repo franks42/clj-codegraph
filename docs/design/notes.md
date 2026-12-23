@@ -794,6 +794,17 @@ Surprises:
 - **In `(-> x (format "abc"))` the literal isn't the format string.** Looking only at the call would have made a false pure; steps of `->` and its kin don't count.
 - **Few functions gain a label:** only 3 become pure, because most callers of `format` also print or read files.
 
+## P1-a: declarations pinned to their context (2026-12-22, done: report back)
+
+The error it closes: a function declared pure stayed pure, and so did its callers, when something it calls started writing files. How it works now: design §7.4, item 7.
+
+- **Acceptance met:** the `a.b` / `a.c` example flags both `f` and `top`, as `:unknown/declaration`, with the callee and the effect it gained. Tests: `declarations_test.clj` (also several arities, mutual recursion, declarations that rely on other declarations, pinned metadata).
+- **Differs from the review's design:** the pin holds the callees' effect sets, not a hash of them. That is readable in `effects.edn`, says what changed, and lets a callee become purer without raising an alarm.
+- **Also fixed:** the daemon didn't notice an edited `effects.edn` until a source file changed.
+- **No effect on the three repos today:** none of them declares effects. Results on the pinned commits are identical (0 vars changed, S4 the same).
+- **Limits:** only project callees are watched, not library updates or changes to our own effect tables. A `.cljc` function has one context for both languages, so an effect already recorded for one hides the same effect appearing in the other.
+- **Not done:** sharing this with explanations (O14), which are still pinned only to the code they describe.
+
 ## Open questions
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
@@ -842,6 +853,7 @@ Surprises:
 - **Which map keys does a function read and add? (raised 2026-12-22, Frank)** Clojure code passes maps along and adds keys on the way, and many functions look at only a few keys. That doesn't touch purity (the same input still gives the same output), but it is the implicit data contract: `authorize` needs `:user/id` and `:roles`, `enrich` adds `:session/expires`. Uses: impact of renaming a key, the thread of work in explanations (what each step reads and adds), cache keys. clj-kondo already reports keyword uses and `{:keys …}` destructuring, so a first version covering direct lookups, destructuring, `assoc` and `update` is cheap; keys passed on to other functions, computed keys and `select-keys` are the rabbit hole. Proposal: after P0, a first version that says what it doesn't cover. Worth it?
   - _Frank, 2026-12-22:_ yes, after P0.
   - Done 2026-12-22; see "Map keys per function" above.
+- **What should a declaration without a pin mean? (raised 2026-12-22)** `^{:effects #{}}` in the source, or an entry with only `:effects`, still wins forever; `cg effects` just marks it `:unpinned-context`. So the error P1-a closes stays open for these. Options: keep it (the author is trusted), or treat it as doubtful whenever the code itself gives more effects than declared. Suggestion: keep it, but list unpinned declarations somewhere visible once a repo uses them.
 - **Three follow-ups from P0 (raised 2026-12-22):**
   1. A function returning a new atom is labelled `:impure`, because `atom` carries `:concurrency` (Q13) and the views count `:concurrency` as impure; one returning a transient is `:read-only`. Keep, or count `:concurrency` from making an atom, ref or agent as safe, like `:state/new`? Suggestion: keep; a factory of shared state deserves a look.
   2. `format` by name: refine it to pure when the format string is a literal without locale-sensitive conversions (`%d`, `%f`, `%e`, `%g`, `%,`)? It makes 30 vars read state, `signet.encoding/bytes->hex` among them. Suggestion: yes, small.

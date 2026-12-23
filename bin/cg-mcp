@@ -66,7 +66,7 @@
                 {"depth" {:type "integer" :description "Levels to follow (default 1)."}
                  "external" {:type "boolean" :description "Include vars outside the project."}})
          ["name"])
-   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library)."
+   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library); unknown/declaration: a hand-made declaration that needs another look."
          name-props ["name"])
    (tool "impact" "Everything that transitively calls a var, grouped by namespace, with the tests that reach it: what a change to this var can break."
          (merge name-props page-props) ["name"])

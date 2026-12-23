@@ -2,6 +2,7 @@
 ;; cg: thin bb client for the clj-codegraph query server (design §8.1).
 ;; Usage: cg <op> [name] [--ns NS] [--depth N] [--limit N] [--offset N] [--source]
 ;;           [--direction in|out] [--external] [--include-comments] [--snap ID]
+;;        cg effects NAME --pin   (also {:hash :context} to pin an effects.edn entry with)
 ;;        cg keys NAME   (the map keys a function reads and adds, per argument)
 ;;        cg find <text> | cg q '<datalog>' [--inputs '<edn vector>']
 ;;        cg at <path> <line> [--col N] [--source]   (the var and form at a position)
@@ -38,7 +39,7 @@
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (second args)) pos)
         (#{"--depth" "--limit" "--offset" "--col" "--lines"} a)
         (recur (nnext args) (assoc opts (keyword (subs a 2)) (parse-long (second args))) pos)
-        (#{"--source" "--external" "--include-comments" "--commit" "--no-wait" "--effects" "--ns-target"} a)
+        (#{"--source" "--external" "--include-comments" "--commit" "--no-wait" "--effects" "--ns-target" "--pin"} a)
         (recur (next args) (assoc opts (keyword (subs a 2)) true) pos)
         :else (recur (next args) opts (conj pos a)))
       [opts pos])))
@@ -74,7 +75,7 @@
 (defn request [[op & pos] opts]
   (let [op (keyword op)
         nm (first pos)
-        base (select-keys opts [:ns :depth :limit :offset :source :direction :external :include-comments])
+        base (select-keys opts [:ns :depth :limit :offset :source :direction :external :include-comments :pin])
         args (case op
                (:def :source :callers :callees :effects :impact :keys) (assoc base :name nm)
                (:ns :ns-deps) (assoc base :name nm)

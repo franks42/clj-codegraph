@@ -65,8 +65,18 @@
 
 ;;; ---------------------------------------------------------------- overrides (effects.edn)
 
+(defn overrides-version
+  "Changes when a worktree's effects.edn does. It isn't an indexed file, so the
+  snapshot's own version doesn't say; a commit's effects.edn never changes."
+  [db snap-id]
+  (let [{:snap/keys [kind repo]} (d/pull db '[:snap/kind {:snap/repo [:repo/path]}] [:snap/id snap-id])]
+    (when (and (= :worktree kind) (:repo/path repo))
+      (let [f (io/file (:repo/path repo) "effects.edn")] [(.lastModified f) (.length f)]))))
+
 (defn- read-overrides
-  "effects.edn of the snapshot's repo: {fqn {:effects #{…} :hash \"…\"?}}, or {}."
+  "effects.edn of the snapshot's repo, or {}: {fqn {:effects #{…} :hash \"…\"? :context {…}?}}.
+  :hash pins the entry to the function's source, :context to its callees' effects (see
+  apply-declarations). An entry without :effects pins the var's ^{:effects …} metadata."
   [db snap-id]
   (let [{:snap/keys [kind commit repo]} (d/pull db '[:snap/kind :snap/commit {:snap/repo [:repo/path]}] [:snap/id snap-id])
         root (:repo/path repo)
@@ -233,23 +243,39 @@
                     acc var-info)
         ;; declared effects replace the var's whole set (metadata, then effects.edn pinned to the hash)
         decl (fn [acc [_ f lang :as node] effs src]
-               (let [d {:local (into {} (for [e effs] [e {:declared src}])) :edges {} :declared src}]
+               (let [d {:local (into {} (for [e effs] [e {:declared src}])) :edges {} :declared src}
+                     family (cons node (map #(vector :arity f lang %) (arity-keys [f lang])))
+                     ;; what the code itself says, kept to check the declaration against
+                     raw (or (get-in acc [node :raw])
+                             {:local (apply merge (map #(get-in acc [% :local]) (reverse family)))
+                              :edges (apply dissoc (apply merge (map #(get-in acc [% :edges]) (reverse family))) family)})]
                  ;; a declaration covers every arity: callers of one arity see it too
                  (reduce (fn [acc a] (assoc acc [:arity f lang a] (assoc d :arity-of node)))
-                         (assoc acc node d)
+                         (assoc acc node (assoc d :raw raw))
                          (arity-keys [f lang]))))
         acc (reduce (fn [acc [[f lang] {:keys [declared]}]]
                       (if (and declared (get acc [:var f lang])) (decl acc [:var f lang] declared :meta) acc))
                     acc var-info)]
-    (reduce (fn [acc [f {:keys [effects hash]}]]
+    (reduce (fn [acc [f {:keys [effects hash context] :as entry}]]
               (let [f (symbol f)
                     targets (filter #(get acc [:var f %]) [:clj :cljs])]
                 (reduce (fn [acc lang]
-                          (let [cur (:hash (var-info [f lang]))]
-                            (if (and hash (not= hash cur))
-                              (assoc-in acc [[:var f lang] :stale-override] {:pinned hash :current cur})
-                              (cond-> (decl acc [:var f lang] (set effects) :effects-edn)
-                                (nil? hash) (assoc-in [[:var f lang] :unpinned-override] true)))))
+                          (let [node [:var f lang]
+                                cur (:hash (var-info [f lang]))
+                                stale (when (and hash (not= hash cur)) {:pinned hash :current cur})
+                                own? (contains? entry :effects)]
+                            (cond
+                              ;; the entry's own declaration: a stale one isn't applied
+                              (and own? stale) (assoc-in acc [node :stale-override] stale)
+                              own? (cond-> (decl acc node (set effects) :effects-edn)
+                                     context (assoc-in [node :pinned-context] context)
+                                     (nil? hash) (assoc-in [node :unpinned-override] true))
+                              ;; pins for the metadata's declaration
+                              (get-in acc [node :declared])
+                              (cond-> acc
+                                context (assoc-in [node :pinned-context] context)
+                                stale (assoc-in [node :stale-override] stale))
+                              :else (assoc-in acc [node :override-without-effects] true))))
                         acc targets)))
             acc overrides)))
 
@@ -291,7 +317,8 @@
                                    (succ n)))
                          {} scc)]
          (reduce (fn [res n]
-                   (assoc res n (merge (select-keys (get nodes n) [:declared :stale-override :unpinned-override :arity-of])
+                   (assoc res n (merge (select-keys (get nodes n) [:declared :stale-override :unpinned-override
+                                                                   :override-without-effects :arity-of])
                                        {:effects (merge eff (get-in nodes [n :local]))
                                         :scc-size (count scc)})))
                  res scc)))
@@ -356,6 +383,74 @@
         next-n (recur next-n (if own-arity? chain (conj chain (node-label n))) (conj seen n))
         :else (conj chain (node-label n))))))
 
+;;; ---------------------------------------------------------------- declarations and their context (P1-a)
+
+(def stale-declaration
+  "Added to a declared function when a function it calls has gained effects since the
+  declaration was pinned: someone has to look again. Callers inherit it, like any effect."
+  :unknown/declaration)
+
+(defn- raw-edges
+  "The project functions a node really calls, also when a declaration replaced its edges."
+  [nodes [_ f lang :as node]]
+  (or (get-in nodes [node :raw :edges])
+      (let [family (cons node (filter #(= [:arity f lang] (take 3 %)) (keys (get-in nodes [node :edges]))))]
+        (apply dissoc (apply merge (map #(get-in nodes [% :edges]) family)) family))))
+
+(defn context
+  "The effects of a function's direct project callees: {callee #{effects}}, pure ones left
+  out, so {} says that all of them are pure. What a declaration relies on."
+  [nodes res node]
+  (into (sorted-map)
+        (for [[label ts] (group-by node-label (keys (raw-edges nodes node)))
+              :let [effs (into (sorted-set) (mapcat #(keys (get-in res [% :effects]))) ts)]
+              :when (seq effs)]
+          [label effs])))
+
+(defn- gained
+  "Effects in the current context that the pinned one doesn't have. An effect that went
+  away leaves a declaration safe, so it doesn't count."
+  [pinned current]
+  (into (sorted-map)
+        (for [[callee effs] current
+              :let [new (into (sorted-set) (remove (set (get pinned callee))) effs)]
+              :when (seq new)]
+          [callee new])))
+
+(defn apply-declarations
+  "Propagate, with every declaration checked against its pin. When a callee has gained
+  effects since (or a metadata pin's source hash is old), the declared set is kept, plus
+  stale-declaration. Repeats until no more change, because a declared function that calls
+  one now in doubt is in doubt too. Declared nodes also get what the code itself gives:
+  :inferred {effect witness}, and :context-changed or :unpinned-context."
+  [nodes]
+  (let [declared (filter (fn [n] (and (= :var (first n)) (get-in nodes [n :declared]))) (keys nodes))
+        flag (fn [nodes [_ f lang :as n]]
+               (reduce (fn [acc m] (assoc-in acc [m :local stale-declaration] {:declared :context-changed}))
+                       nodes
+                       (cons n (filter #(= [:arity f lang] (take 3 %)) (keys nodes)))))
+        doubt (fn [res n]
+                (let [{:keys [pinned-context stale-override]} (get nodes n)
+                      g (when pinned-context (gained pinned-context (context nodes res n)))]
+                  (cond-> {} (seq g) (assoc :gained g) stale-override (assoc :source stale-override))))]
+    ;; flagged keeps the reason from the round that found it: later rounds would add a
+    ;; function's own doubt, coming back to it through recursion
+    (loop [flagged {} cur nodes]
+      (let [res (propagate cur)
+            new (into {} (for [n declared :when (not (flagged n)) :let [why (doubt res n)] :when (seq why)] [n why]))]
+        (if (seq new)
+          (recur (into flagged new) (reduce flag cur (keys new)))
+          (reduce (fn [out n]
+                    (let [inferred (reduce (fn [acc c]
+                                             (merge (into {} (for [e (keys (get-in res [c :effects]))]
+                                                               [e {:via (second c) :node c}]))
+                                                    acc))
+                                           (get-in nodes [n :raw :local]) (keys (raw-edges nodes n)))]
+                      (update out n #(cond-> (assoc % :inferred inferred)
+                                       (flagged n) (assoc :context-changed (flagged n))
+                                       (nil? (get-in nodes [n :pinned-context])) (assoc :unpinned-context true)))))
+                  res declared))))))
+
 ;;; ---------------------------------------------------------------- entry point
 
 (defn compute
@@ -365,8 +460,9 @@
         facts (snapshot-facts db fvs)
         overrides (read-overrides db snap-id)
         nodes (local-effects facts overrides)
-        res (propagate nodes)]
+        res (apply-declarations nodes)]
     {:result res
+     :graph nodes ; for `context`
      :nodes (count res)
      :overrides (count overrides)
      :ms (Math/round (/ (- (System/nanoTime) t0) 1e6))}))
