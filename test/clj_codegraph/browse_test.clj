@@ -10,6 +10,7 @@
             [clj-codegraph.server :as server]
             [clj-codegraph.store :as store]
             [clj-codegraph.test-util :as tu]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -32,6 +33,29 @@
     (is (= '[["u/g" n.u/g] ["h" n/h]] (map (juxt text :fqn) links))
         "only where the text really is that name")))
 
+;;; walks
+
+(deftest paint-test
+  (let [src "(defn f [x]\n  (g x)\n  (h x))"
+        {:keys [spans missing]} (model/paint src ["(g x)" "(gone)"] ["(h x)"])
+        text (fn [k] (mapv #(subs src (:start %) (:end %)) (filter #(= k (:kind %)) spans)))]
+    (is (= src (apply str (map #(subs src (:start %) (:end %)) spans))) "nothing is lost")
+    (is (= ["(g x)"] (text :focus)))
+    (is (= ["(defn f [x]" "(h x)"] (text :path)))
+    (is (= ["(gone)"] missing))))
+
+(deftest signing-walk-is-well-formed
+  (let [{:keys [steps recorded]} (edn/read-string (slurp "docs/design/walk-trial/signet.signing.edn"))
+        order (:order recorded)]
+    (is (apply distinct? (map :id steps)))
+    (doseq [[i s] (map-indexed vector steps)]
+      (testing (:id s)
+        (is (= #{"101" "201" "301" "ai"} (set (keys (:text s)))))
+        (is (seq (:focus s)))
+        (is (= (zero? i) (nil? (:move s))))
+        (when (:parent s) (is (some #{(:parent s)} (map :id (take i steps))) "opened by an earlier step"))))
+    (is (= order (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
+
 (defn- http-get
   "[status body], over a plain socket so that the Host header can be chosen."
   [port path host]
@@ -44,11 +68,12 @@
 
 (deftest browse-end-to-end
   (let [repo (tu/fixture-repo)
+        walks (tu/temp-dir "cg-walks")
         db-dir (tu/temp-dir "cg-bdb")
         sock (str (tu/temp-dir "cg-bsock") "/cg.sock")
         conn (store/open db-dir)
         {:keys [server queue]} (server/start! conn sock :background? true)
-        pb (doto (ProcessBuilder. ["bb" "bin/cg-browse" repo "--port" "0" "--no-open"]) (.redirectErrorStream true))
+        pb (doto (ProcessBuilder. ["bb" "bin/cg-browse" repo "--port" "0" "--no-open" "--walks" walks]) (.redirectErrorStream true))
         _ (.put (.environment pb) "CG_SOCKET" sock)
         proc (.start pb)]
     (try
@@ -88,6 +113,24 @@
               (is (str/includes? body "&lt;s&gt;"))
               (is (str/includes? body "Written by test on"))
               (is (str/includes? body "Not reviewed yet."))))
+          (testing "a walk: each step says how we know, and a snippet that's gone is reported"
+            (spit (io/file repo "src/fx/walked.clj") "(ns fx.walked)\n(defn b [x] (inc x))\n(defn a [x]\n  (b x))\n")
+            (spit (io/file walks "w.edn")
+                  (pr-str {:id "w" :project (last (str/split base #"/")) :title "A <walk>" :summary "s" :author "test"
+                           :steps '[{:id :a :title "Start" :in fx.walked/a :focus ["(b x)"] :text {"101" "Go."}}
+                                    {:id :b :title "Then" :in fx.walked/b :move :call :parent :a :focus ["(dec x)"] :text {"101" "On."}}
+                                    {:id :c :title "Odd" :in fx.walked/a :move :call :parent :b :focus ["(b x)"] :text {"101" "Hm."}}]}))
+            (Thread/sleep 1100)
+            (is (str/includes? (second (get* (str base "/"))) "walk?name=w"))
+            (let [[status body] (get* (str base "/walk?name=w"))
+                  times (fn [s] (count (re-seq (re-pattern s) body)))]
+              (is (= 200 status))
+              (is (str/includes? body "A &lt;walk&gt;"))
+              (is (= 1 (times "The code graph has this call")))
+              (is (= 1 (times "Nothing confirms this step")))
+              (is (= 1 (times "has changed since this step")))
+              (is (re-find #"class=\"at-focus\">\(<a href=[^>]+>b</a> x\)" body) "links survive inside the lit part"))
+            (is (= 404 (first (get* (str base "/walk?name=nope"))))))
           (testing "what isn't there"
             (is (= 404 (first (get* (str base "/var?name=fx.util%2Fnope")))))
             (is (= 404 (first (get* "/p/nope/"))))
@@ -99,4 +142,4 @@
         (jobs/stop! queue)
         (.close ^java.nio.channels.ServerSocketChannel server)
         (store/close conn)
-        (tu/delete-tree db-dir) (tu/delete-tree repo)))))
+        (tu/delete-tree db-dir) (tu/delete-tree walks) (tu/delete-tree repo)))))

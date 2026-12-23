@@ -72,6 +72,7 @@
   nil)
 (defn- ns-url [n] (str *base* "/ns?name=" (enc n)))
 (defn- var-url [f] (str *base* "/var?name=" (enc f)))
+(defn- walk-url [id] (str *base* "/walk?name=" (enc id)))
 
 (defn- ns-link [n] [:a {:href (ns-url n)} (str n)])
 (defn- var-link
@@ -284,7 +285,7 @@
             :data-uses (str/join " " uses) :data-used-by (str/join " " used-by)}
    (str ns)])
 
-(defn- project-html [opts {:keys [layers tests totals]}]
+(defn- project-html [opts {:keys [layers tests totals walks]}]
   (let [title (:id opts)
         row (fn [{:keys [ns doc vars uses used-by tested-by]}]
               [:tr [:td (ns-link ns)] [:td.what doc]
@@ -293,6 +294,10 @@
             [:h1 title]
             [:p.dim (str (counted (:namespaces totals) "namespace") " with " (counted (:vars totals) "definition")
                          ", and " (counted (:tests totals) "test namespace"))]
+            (when (seq walks)
+              [:section [:h2 "Walks through the code"]
+               [:ul.plain (for [{:keys [id title summary]} walks]
+                            [:li [:a {:href (walk-url id)} title] [:span.what summary]])]])
             [:section
              [:h2 "Map"]
              [:p.dim "Each namespace sits above the ones it uses: start at the top for the big picture, at the bottom for the building blocks. "
@@ -422,6 +427,123 @@
                      (when (> (:total tests) (count (:items tests))) [:p.dim (str "The nearest " (count (:items tests)) " are shown.")]))
                [:p.dim "None found."])])))
 
+;;; ---------------------------------------------------------------- walks
+
+(def ^:private levels ["101" "201" "301" "ai"])
+
+(defn- marked-code
+  "Source in spans: what's happening now, the rest of this walk's path, everything else."
+  [{:keys [source links spans]}]
+  (for [{:keys [start end kind]} spans
+        :let [inside (for [l links :when (<= start (:start l) (:end l) end)]
+                       (-> l (update :start - start) (update :end - start)))]]
+    [:span {:class (str "at-" (name kind))} (code (subs source start end) inside)]))
+
+(defn- wrap-name
+  "A label in lines of at most about n characters, broken after a space, - or /."
+  [s n]
+  (reduce (fn [lines part]
+            (let [l (peek lines)]
+              (if (<= (count (str/trimr (str l part))) n) (conj (pop lines) (str l part)) (conj lines part))))
+          [""] (re-seq #"[^ /-]*[ /-]?" (str s))))
+
+(defn- walk-map
+  "The path as a picture: a lane per namespace, time from left to right."
+  [{:keys [lanes steps]}]
+  (let [col 94 lane 76 top 22
+        x (fn [i] (+ 48 (* col i)))
+        y (fn [s] (+ top (* lane (.indexOf ^java.util.List lanes (:ns s)))))
+        width (* col (count steps)) height (* lane (count lanes))
+        r 13]
+    [:div.walk-map
+     [:svg {:viewBox (str "0 0 " width " " height) :role "group" :aria-label "The path, step by step"}
+      [:defs [:marker {:id "tip" :viewBox "0 0 8 8" :refX 7 :refY 4 :markerWidth 7 :markerHeight 7 :orient "auto"}
+              [:path {:d "M0 0 L8 4 L0 8 z"}]]]
+      (for [[i n] (map-indexed vector lanes)]
+        [:g [:rect {:class (str "lane" (when (odd? i) " odd")) :x 0 :y (* i lane) :width width :height lane}]
+         [:text {:class "lane-name" :x 8 :y (- (* (inc i) lane) 7)} (str n)]])
+      (for [[i [a b]] (map-indexed vector (partition 2 1 steps))
+            :let [x1 (+ (x i) r) x2 (- (x (inc i)) r 2) mid (/ (+ x1 x2) 2.0)]]
+        [:path {:class (str "hop" (when (= :return (:move b)) " return") (when (= :recorded (:evidence b)) " recorded"))
+                :data-to (inc i) :marker-end "url(#tip)"
+                :d (str "M" x1 " " (y a) " C" mid " " (y a) " " mid " " (y b) " " x2 " " (y b))}])
+      (for [[i s] (map-indexed vector steps)
+            :let [label (fn [class text]
+                          [:text {:class class :x (x i) :y (+ (y s) r 13)}
+                           (for [[j l] (map-indexed vector (wrap-name text 15))]
+                             [:tspan {:x (x i) :dy (if (zero? j) 0 12)} (str/trim l)])])]]
+        [:a {:class "stop" :href (str "#step-" (:number s)) :data-step i :aria-label (str "Step " (:number s) ": " (:title s))}
+         [:circle {:cx (x i) :cy (y s) :r r}]
+         [:text {:class "stop-number" :x (x i) :y (+ (y s) 4)} (:number s)]
+         (label "in-words" (or (:short s) (:title s)))
+         (label "in-code" (name (:in s)))])]]))
+
+(def ^:private move-words
+  {:call "Calls" :dispatch "Reaches, chosen at run time," :callback "Back into" :continue "Still in" :return "Returns to"})
+
+(def ^:private evidence-words
+  {:start "Where the walk starts." :same "Continues in a function that is already open."
+   :graph "The code graph has this call."
+   :recorded "The code graph can't see where this call lands; a recorded run shows it."
+   :none "Nothing confirms this step: neither the code graph nor a recorded run."})
+
+(defn- walk-step [{:keys [id number title in ns move text branches carrying stack evidence code]}]
+  [:article.step {:id (str "step-" number) :data-ns (str ns) :data-id (name id)}
+   [:div.step-text
+    [:p.not-101.stack (interpose [:span.sep "›"] (for [f stack] [:span {:title (str f)} (name f)]))]
+    [:h2 (str number ". " title)]
+    [:p.not-101.dim (get move-words move "Starts in") " " (var-link in)]
+    (when (or (nil? code) (seq (:missing code)))
+      [:p.stale "The code here has changed since this step was written."])
+    (for [l levels :when (get text l)]
+      [:div.level {:data-level l} [:p.level-name (level-names l)] (markdown (get text l))])
+    (when carrying [:p.carrying [:strong "In hand: "] (inline carrying)])
+    (when (seq branches)
+      [:div.not-101 [:h3 "It can also go another way"]
+       [:ul (for [[when-text then-text] branches] [:li [:strong (inline when-text)] " " (inline then-text)])]])
+    [:p.prov.not-101 (evidence-words evidence)]]
+   (when code
+     [:figure.code.not-101
+      [:figcaption (str (:path code) ":" (:row code))]
+      [:div.scroll [:pre.nums {:aria-hidden "true"}
+                    (str/join "\n" (range (:row code) (+ (:row code) (count (str/split (:source code) #"\n" -1)))))]
+       [:pre [:code (marked-code code)]]]])])
+
+(defn- walk-html [opts {:keys [title purpose steps functions lanes project recorded author] :as walk}]
+  (let [on? (set lanes)
+        {:keys [namespaces vars]} (:totals project)]
+    (layout opts title ["Walks" title] nil
+            [:div.walk.explain {:data-levels (str/join " " levels)}
+             [:div.explain-head [:h1 title]
+              [:div.levels {:role "group" :aria-label "Reading level"}
+               (for [l levels] [:button {:type "button" :data-level l :aria-pressed "false"} (if (= l "ai") "AI" l)])]]
+             (for [l levels :when (get purpose l)] [:div.level {:data-level l} (markdown (get purpose l))])
+             (walk-map walk)
+             [:div.walk-nav
+              [:button {:type "button" :data-go "-1"} "← Back"] [:button {:type "button" :data-go "1"} "Next →"]
+              [:span.dim.walk-count {:aria-live "polite"}] [:span.dim.not-101 "Arrow keys work too."]]
+             [:div.steps (map walk-step steps)]
+             [:section.not-101
+              [:h2 "The parts of the project that take part"]
+              [:p.dim (str functions " of " vars " definitions, in " (count (filter on? (mapcat #(map :ns (:namespaces %)) (:layers project))))
+                           " of " namespaces " namespaces, have a step on this path. Small helpers they call aren't counted.")]
+              [:div.walk-parts
+               (for [{:keys [namespaces]} (:layers project)]
+                 [:div.layer (for [{:keys [ns]} namespaces]
+                               [:a.chip {:href (ns-url ns) :data-part (str ns) :class (if (on? ns) "on" "off")} (str ns)])])]]
+             [:p.prov (str "Written by " author ". Not reviewed yet. "
+                           (when recorded (str "Checked against a run recorded on " (:on recorded) " at commit " (:commit recorded) ".")))]])))
+
+(defn- walks-in
+  "The walks written for a project: the .edn files in dir whose :project is id."
+  [dir id]
+  (when dir
+    (->> (.listFiles (io/file dir))
+         (filter #(str/ends-with? (.getName ^java.io.File %) ".edn"))
+         sort
+         (map #(edn/read-string (slurp %)))
+         (filterv #(= id (:project %))))))
+
 (defn- search-html [opts {:keys [text namespaces vars total]}]
   (layout opts (str "Search: " text) ["Search"] text
           [:h1 (if (str/blank? text) "Search" (str "Results for “" text "”"))]
@@ -463,17 +585,20 @@
 
 (defn- project-page
   "[render model] for a path below /p/<id>, or nil."
-  [ask lines path req]
+  [ask lines walks path req]
   (case path
-    "/" [project-html #(model/project ask)]
+    "/" [project-html #(assoc (model/project ask) :walks (walks))]
+    "/walk" (when-let [w (first (filter #(= (param req "name") (:id %)) (walks)))]
+              [walk-html #(model/walk-page ask w)])
     "/ns" [namespace-html #(model/namespace-page ask (param req "name"))]
     "/var" [var-html #(model/var-page ask lines (param req "name"))]
     "/search" [search-html #(model/search ask (param req "q"))]
     nil))
 
 (defn handler
-  "The request handler. opts: :socket of the daemon, :show? which project paths to offer."
-  [{:keys [socket show?]}]
+  "The request handler. opts: :socket of the daemon, :show? which project paths to offer,
+  :walks the directory with walks."
+  [{:keys [socket show? walks]}]
   (let [refresh! (refresher socket)
         projects #(model/projects (asker socket nil) show?)
         not-found #(html 404 (error-html nil "Page not found" "Go back to the " [:a {:href "/"} "projects"] "."))]
@@ -488,7 +613,8 @@
             id (if-let [{repo :path :as project} (first (filter #(= id (:id %)) (projects)))]
                  (binding [*base* (str "/p/" (enc id))]
                    (try
-                     (if-let [[render model] (project-page (asker socket repo) (partial file-lines repo) path req)]
+                     (if-let [[render model] (project-page (asker socket repo) (partial file-lines repo)
+                                                           #(walks-in walks id) path req)]
                        (do (refresh! repo) (html 200 (render project (model))))
                        (not-found))
                      (catch Exception e

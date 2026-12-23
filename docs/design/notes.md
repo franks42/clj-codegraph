@@ -805,7 +805,18 @@ The error it closes: a function declared pure stayed pure, and so did its caller
 - **Limits:** only project callees are watched, not library updates or changes to our own effect tables. A `.cljc` function has one context for both languages, so an effect already recorded for one hides the same effect appearing in the other.
 - **Not done:** sharing this with explanations (O14), which are still pinned only to the code they describe.
 
+## Walks through the code, prototype (2026-12-22, for Frank to try)
+
+Frank's idea: explain an operation, such as signing in signet, as a directed path through the code. Thinking, format, limits and questions: `walkthroughs.md`. The walk: `walk-trial/signet.signing.edn`. The page: `bin/cg-browse`, project page, "Signing a message".
+
+- **The call graph alone isn't enough.** 3 of the 14 steps go through a protocol method or a closure (`-sign`, `with-material`, the backend function), and those are the steps where the secret key is used. A recorded run gave their order and exact lines.
+- **It takes a small part of the project:** 11 of 541 definitions and 4 of 19 namespaces have a step.
+- **Time order isn't file order:** `vault/sign` and `sign-edn` are each in more than one step, with other functions in between.
+- No daemon or database change: a walk is a file, joined with the current code when the page loads (1.8 s, not optimized).
+
 ## Open questions
+
+- **Walks through the code** (2026-12-22): does stepping through signing help you, is the picture right, and what comes next? The questions are in `walkthroughs.md`, Open questions.
 
 - **Go or kill after M6? (raised 2026-12-20)** S5 failed its own criterion: at best 9% fewer tokens, no clear quality gain. Design §9 says to stop at "useful CLI for humans" then. Recommendation: follow it, so no M4b and no M7 on the strength of token savings. The one thing that could change this is a small follow-up, with the criterion fixed beforehand: wide-search tasks only, on a much larger repo, A against B3 and A2.
     - _Answer (Frank, 2026-12-21):_ "Keep going - one use case is for humans to be able to browse the code thru namespaces and dependencies, and get helpful walkthroughs of code." See Decisions.
@@ -864,6 +875,7 @@ The error it closes: a function declared pure stayed pure, and so did its caller
 
 ## Decisions
 
+- 2026-12-23: walks (one operation, step by step through the code) are the foundation for explaining a project (Frank, after trying the signing prototype). Why: a purpose gives the call graph a direction.
 - 2026-12-22: `String/format` is `:state/read`, like `clojure.core/format` (Frank). Why: it uses the default locale too. By name only: a literal format string doesn't make it pure, and the `.format` method stays pure.
 - 2026-12-22: the three P0 follow-ups (Frank): a function returning a new atom stays `:impure`; `format` with a literal, locale-insensitive format string is pure; a short list of ClojureScript-only core names. Why: a factory of shared state deserves a look; the other two remove noise without risking a false pure.
 - 2026-12-22: go for P0 of `klara-lessons.md` (the reviewed `clojure.core` table, unlisted means unknown, local objects, false-pure tests), then a first version of map keys read and added per function. Why: Frank.

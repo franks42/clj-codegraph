@@ -323,6 +323,85 @@
                :external (->> callees (remove :in-snapshot) (map :fqn) distinct by-str vec)}
      :tests (get-in d [:card :tests])}))
 
+;;; ---------------------------------------------------------------- walks
+
+(defn paint
+  "Splits source into [{:start :end :kind}] covering all of it: :focus for the
+  snippets in focus, :path for the first line and the snippets in path, :off for the
+  rest. Returns {:spans :missing}, missing being the snippets that aren't there."
+  [source focus path]
+  (let [n (count source)
+        kinds (object-array (repeat n :off))
+        fill! (fn [kind snippet]
+                (when-let [i (and (seq snippet) (str/index-of source snippet))]
+                  (doseq [j (range i (+ i (count snippet)))] (aset kinds j kind))
+                  true))]
+    (doseq [j (range (or (str/index-of source "\n") n))] (aset kinds j :path))
+    (run! #(fill! :path %) path)
+    (let [missing (vec (remove #(fill! :focus %) focus))]
+      {:missing missing
+       :spans (->> (range n)
+                   (partition-by #(aget kinds %))
+                   (mapv (fn [is] {:start (first is) :end (inc (last is)) :kind (aget kinds (first is))})))})))
+
+(defn- walk-definition
+  "{:path :row :source :links :calls} of a function on a walk, or nil if it's gone."
+  [ask pvars fqn]
+  (when-let [d (try (ask :def {:name (str fqn) :source true})
+                    (catch Exception e
+                      (when-not (= :not-found (:type (ex-data e))) (throw e))))]
+    (let [{:keys [path row source]} (or (first (filter #(= :clj (:lang %)) (:items d))) (first (:items d)))
+          used (get (usages-from ask fqn) path)]
+      {:path path :row row :source (str source)
+       :calls (set (map first used))
+       :links (source-links (str source) row (get (columns ask fqn) [path row] 1)
+                            (filterv (fn [[to]] (and (pvars to) (not= to fqn))) used))})))
+
+(defn- stack-of
+  "The functions open at step i, outermost first: the chain of :parent steps."
+  [steps by-id i]
+  (loop [s (steps i) out ()]
+    (let [out (conj out (:in s))]
+      (if-let [p (by-id (:parent s))] (recur p out) (vec out)))))
+
+(defn- evidence
+  "How we know that a walk gets to this step: :start, :same (goes on in a function
+  already open), :graph (the code graph has the call), :recorded (only a recorded
+  run shows it, as for a call through a protocol) or :none."
+  [{:keys [in parent call-in move calls]} by-id defs recorded]
+  (let [caller (or call-in (:in (by-id parent)))]
+    (cond (nil? move) :start
+          (#{:continue :return :callback} move) :same
+          (contains? (:calls (defs caller)) (or calls in)) (if calls (if (recorded in) :recorded :none) :graph)
+          (recorded in) :recorded
+          :else :none)))
+
+(defn walk-page
+  "A walk (see docs/design/walkthroughs.md) joined with the code as it is now: every
+  step gets its source with the parts in focus and on the path marked, the open
+  functions, and the evidence for it."
+  [ask walk]
+  (let [steps (vec (:steps walk))
+        by-id (into {} (map (juxt :id identity)) steps)
+        fns (vec (distinct (map :in steps)))
+        pvars (project-vars ask)
+        defs (into {} (pmap (fn [f] [f (walk-definition ask pvars f)]) fns))
+        recorded (set (get-in walk [:recorded :order]))
+        path-of (update-vals (group-by :in steps) #(mapcat :focus %))
+        p (project ask)]
+    (assoc walk
+           :lanes (vec (distinct (map (comp symbol namespace) fns)))
+           :functions (count fns)
+           :project p
+           :steps (vec (map-indexed
+                        (fn [i {:keys [in focus] :as s}]
+                          (let [d (defs in)]
+                            (assoc s :number (inc i) :ns (symbol (namespace in))
+                                   :stack (stack-of steps by-id i)
+                                   :evidence (evidence s by-id defs recorded)
+                                   :code (when d (merge (dissoc d :calls) (paint (:source d) focus (path-of in)))))))
+                        steps)))))
+
 ;;; ---------------------------------------------------------------- search
 
 (defn search

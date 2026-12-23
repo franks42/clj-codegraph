@@ -92,3 +92,41 @@ dl { margin: 0; } dt { margin-top: 8px; } dd { margin: 2px 0 0; overflow-wrap: a
 .prov { margin-top: 14px; color: var(--dim); font-size: 13px; }
 .stale { padding: 6px 10px; border-left: 3px solid var(--effect); color: var(--effect); }
 .badge.explained { margin-left: 8px; color: var(--link); }
+
+main:has(.walk) { max-width: 1400px; }
+.walk.explain { max-width: none; margin-top: 0; padding: 0; background: none; }
+.walk > .level { max-width: 86ch; }
+.js .walk[data-shown="101"] .not-101 { display: none; }
+.walk-map { overflow-x: auto; margin: 16px 0 0; border: 1px solid var(--line); border-radius: 8px; }
+.walk-map svg { display: block; width: 100%; min-width: 1040px; }
+.lane { fill: var(--bg); } .lane.odd { fill: var(--panel); }
+.lane-name { fill: var(--dim); font: 11px ui-monospace, Menlo, monospace; }
+.hop { fill: none; stroke: var(--dim); stroke-width: 1.5; opacity: .35; }
+.hop.recorded { stroke-dasharray: 5 4; }
+.hop.done { opacity: .8; } .hop.now { stroke: var(--used); stroke-width: 3; opacity: 1; }
+#tip path { fill: context-stroke; }
+.stop circle { fill: var(--bg); stroke: var(--dim); stroke-width: 1.5; }
+.stop text { text-anchor: middle; fill: var(--dim); font: 11px system-ui, sans-serif; }
+.stop .in-code { font: 10px ui-monospace, Menlo, monospace; }
+.stop.done circle { stroke: var(--text); } .stop.done text { fill: var(--text); }
+.stop.now circle { fill: var(--used); stroke: var(--used); } .stop.now text { fill: var(--text); font-weight: 600; }
+.stop.now .stop-number { fill: var(--bg); }
+.stop:hover { text-decoration: none; } .stop:hover circle { stroke: var(--link); }
+.walk[data-shown="101"] .in-code, .walk:not([data-shown="101"]) .in-words { display: none; }
+.walk-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 14px 0; }
+.walk-nav button { padding: 5px 14px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; cursor: pointer; }
+.walk-nav button:disabled { opacity: .4; cursor: default; }
+.step { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 32px; margin-bottom: 24px; }
+.js .step { display: none; } .js .step.now { display: grid; }
+.walk[data-shown="101"] .step { grid-template-columns: minmax(0, 75ch); font-size: 17px; }
+.step h2 { margin: 4px 0 6px; font-size: 20px; }
+.step .stack { margin: 0; color: var(--dim); font: 12px/1.6 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+.step .stack span:last-child { color: var(--text); font-weight: 600; }
+.carrying { padding: 6px 10px; background: var(--panel); border-radius: 6px; }
+.step .code { align-self: start; margin: 0; }
+.step .scroll { max-height: 62vh; overflow: auto; align-items: flex-start; }
+.at-off { opacity: .28; }
+.at-focus { background: color-mix(in srgb, var(--used) 20%, transparent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--used) 20%, transparent); border-radius: 2px; }
+.walk-parts .chip.off { opacity: .35; } .walk-parts .chip.on { border-color: var(--line); } .walk-parts .chip.here { border-color: var(--used); }
+@media (max-width: 900px) { .step { grid-template-columns: minmax(0, 1fr); } }

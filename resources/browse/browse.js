@@ -41,6 +41,7 @@ const nearest = (have, want) =>
 const showLevel = (want) => {
   document.querySelectorAll(".explain").forEach((block) => {
     const level = nearest(block.dataset.levels.split(" "), want);
+    block.dataset.shown = level;
     block.querySelectorAll(".level").forEach((p) => p.classList.toggle("shown", p.dataset.level === level));
     block.querySelectorAll(".levels button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.level === level)));
   });
@@ -53,3 +54,49 @@ document.querySelectorAll(".levels button").forEach((b) =>
     try { localStorage.setItem("cg-level", b.dataset.level); } catch (_) {}
     showLevel(b.dataset.level);
   }));
+// A walk: one step at a time, with the picture, the code and the parts in step.
+const walk = document.querySelector(".walk");
+if (walk) {
+  const steps = [...walk.querySelectorAll(".step")];
+  steps.forEach((s) => s.removeAttribute("id")); // so that #step-3 selects a step without scrolling the page
+  const [back, next] = walk.querySelectorAll(".walk-nav button");
+  let at = 0;
+  const centre = () => {
+    const box = steps[at].querySelector(".scroll"), focus = steps[at].querySelector(".at-focus");
+    if (box && focus) {
+      box.scrollTop += focus.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+    }
+  };
+  const go = (i) => {
+    at = Math.max(0, Math.min(steps.length - 1, i));
+    steps.forEach((s, j) => s.classList.toggle("now", j === at));
+    walk.querySelectorAll(".stop").forEach((s, j) => {
+      s.classList.toggle("now", j === at);
+      s.classList.toggle("done", j < at);
+      if (j === at) s.setAttribute("aria-current", "step"); else s.removeAttribute("aria-current");
+    });
+    walk.querySelectorAll(".hop").forEach((h) => {
+      const to = Number(h.dataset.to);
+      h.classList.toggle("now", to === at);
+      h.classList.toggle("done", to < at);
+    });
+    walk.querySelectorAll("[data-part]").forEach((c) => c.classList.toggle("here", c.dataset.part === steps[at].dataset.ns));
+    walk.querySelector(".walk-count").textContent = `Step ${at + 1} of ${steps.length}`;
+    back.disabled = at === 0;
+    next.disabled = at === steps.length - 1;
+    history.replaceState(null, "", `#step-${at + 1}`);
+    centre();
+  };
+  const fromHash = () => (Number((location.hash.match(/^#step-(\d+)$/) || [])[1]) || 1) - 1;
+  walk.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => go(at + Number(b.dataset.go))));
+  walk.querySelectorAll(".stop").forEach((s) =>
+    s.addEventListener("click", (e) => { e.preventDefault(); go(Number(s.dataset.step)); }));
+  walk.querySelectorAll(".levels button").forEach((b) => b.addEventListener("click", centre));
+  window.addEventListener("hashchange", () => go(fromHash()));
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || document.activeElement.tagName === "INPUT") return;
+    if (e.key === "ArrowRight") { e.preventDefault(); go(at + 1); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); go(at - 1); }
+  });
+  go(fromHash());
+}

@@ -1,0 +1,145 @@
+;; A walk: one operation, step by step through the code. Format and reasons:
+;; docs/design/walkthroughs.md. Shown by bin/cg-browse on the project's page.
+{:id "signing"
+ :project "signet"
+ :title "Signing a message"
+ :summary "What happens between handing signet a message and getting it back signed."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ ;; the project functions a real run went through (libsodium backend, second
+ ;; call of sign-edn!, so the default key existed); from a scratch copy
+ :recorded {:on "2026-12-22" :commit "5ed7f76"
+            :order [signet.sign/sign-edn! signet.vault/ensure-default-signing-key! signet.sign/sign-edn
+                    signet.sign/sign signet.vault/sign signet.vault/run-op signet.vault/with-read
+                    signet.vault/provider-of signet.vault/lending-provider signet.vault.sodium/sodium-provider
+                    signet.impl.sodium/ed25519-sign]}
+ :purpose
+ {"101" "You have a message, and you want others to be able to check that it came from you and that nobody changed it. Signing adds a _signature_: a short code that only your secret key can make, and that anyone with your public key can check.\n\nFollow the message as it goes through signet. The thing to watch is the secret key: **the message travels to the key, and the key never travels to the message.**"
+  "201" "This follows `(sign-edn! {:hello \"world\"})` in the common case: a default signing key already exists, and signet runs on its default backend, libsodium. The path has two halves. In `signet.sign` the message becomes an envelope and then exact bytes. In `signet.vault` those bytes go to the key, through checks that every use of a secret passes."
+  "301" "The common path of [[signet.sign/sign-edn!]], with the lock, the auto-lock hook and the calls that are only decided at run time. Four functions are visited more than once, or run a function passed in by an earlier one: that's where reading the files top to bottom loses the thread."
+  "ai" "Operation: `signet.sign/sign-edn!` → signed envelope. Scenario: default key exists, `:sodium` backend, default vault. Secret bytes stay inside the provider. Steps marked as recorded pass through a protocol method or a closure and are missing from static callees."}
+ :steps
+ [{:id :ask :short "You ask" :title "You ask for a signature"
+   :in signet.sign/sign-edn!
+   :focus ["(sign-edn (vault/ensure-default-signing-key!) payload opts)"]
+   :carrying "your message, `{:hello \"world\"}`"
+   :text {"101" "You hand over a message. You don't say which key to use, so signet will use your usual identity."
+          "201" "`sign-edn!` is the convenience for scripts: it fills in the default key and leaves the work to [[signet.sign/sign-edn]]. Clojure works out the arguments first, so finding the key comes before anything else."
+          "301" "One line, two steps of the walk: the inner call to [[signet.vault/ensure-default-signing-key!]] runs first. The `!` is there because that call may create a key. Production code should call [[signet.sign/sign-edn]] with a key it chose."
+          "ai" "`(sign-edn! payload [opts])` = `(sign-edn (vault/ensure-default-signing-key!) payload opts)`. Argument evaluated first; may create a key."}}
+  {:id :identity :short "Find your identity" :title "Find your identity"
+   :in signet.vault/ensure-default-signing-key! :move :call :parent :ask
+   :focus ["(default-signing-key vault-id)"]
+   :carrying "a _handle_: the name of your key, not the key"
+   :branches [["The first time, when there is no key yet:" "it generates one inside the vault and makes it the default."]
+              ["Two threads both come here first:" "each makes a key, one wins, and the other key is destroyed."]]
+   :text {"101" "signet looks up your identity and gets a _ticket_ for your key, like a cloakroom ticket. The key itself stays locked away. From here on, only the ticket is passed around."
+          "201" "The default vault remembers which key is the default. It answers with a handle, a small record with the key's public identifier and the vault's name. Because `or` stops at the first answer, the rest of this function is skipped."
+          "301" "The `or` short-circuits on the common path. The dimmed part is a race handled on purpose: generate first, then `swap-vals!`, and whoever finds a key already there destroys their own and returns the winner's."
+          "ai" "Common path: `(default-signing-key :default)` → KeyHandle; `or` short-circuits. Otherwise generate, `swap-vals!`, loser `destroy!`s its key."}}
+  {:id :envelope :short "Fill the envelope" :title "Put the message in an envelope"
+   :in signet.sign/sign-edn :move :call :parent :ask
+   :focus ["request-id (uuidv7/uuidv7)" "signer (key/kid keypair)" "envelope (cond-> {:message    payload\n                           :signer     signer\n                           :request-id request-id}"]
+   :carrying "an envelope: the message, who signs it, and a unique number"
+   :branches [["You gave a `:ttl`:" "the envelope also gets an `:expires` time."]]
+   :text {"101" "The message goes into an envelope, together with your public name and a unique number. The signature will cover all of it, so nobody can put your message in a different envelope later."
+          "201" "The envelope is a plain map with three keys. `:signer` is the _kid_, which contains your public key, so whoever receives it knows what to check against. `:request-id` is a UUIDv7: unique, and it carries the time it was made."
+          "301" "This is where the operation stops being repeatable: the request id reads the clock and draws random bits, so signing the same message twice gives two different envelopes. `:expires` is computed from the time inside the request id, not from a second look at the clock."
+          "ai" "envelope = `{:message payload :signer kid :request-id uuidv7}`, plus `:expires` (ms, from the uuid's timestamp) when `(:ttl opts)`. Nondeterministic here only."}}
+  {:id :canonical :short "Make exact bytes" :title "Turn it into exact bytes"
+   :in signet.sign/sign-edn :move :continue :parent :ask
+   :focus ["canonical (cedn/canonical-bytes envelope)" "sig (sign keypair canonical)"]
+   :carrying "the envelope as bytes"
+   :branches [["The message holds something with no canonical form:" "this throws, and nothing gets signed."]]
+   :text {"101" "Two people can write the same thing with different spacing or order. So the envelope is first written down in one agreed way, down to the last character. Now everyone will be checking the same thing."
+          "201" "A signature covers bytes, not a Clojure map. `cedn/canonical-bytes` writes equal data as equal bytes, whatever the order of the keys. The receiver does the same before checking."
+          "301" "The canonical form (cedn) is a library's job, so the walk doesn't go in. Note what is signed: the envelope, not the `:type` tag around it. That's why `verify-edn` checks the tag but can't call it authenticated."
+          "ai" "`(cedn/canonical-bytes envelope)` → bytes; throws when the payload isn't canonical EDN. The outer `:type` isn't covered by the signature."}}
+  {:id :choose :short "Ticket or key?" :title "Is it a ticket or a key?"
+   :in signet.sign/sign :move :call :parent :envelope
+   :focus ["(if (vault/handle? k)\n    (vault/sign k message-bytes)"]
+   :carrying "the handle and the bytes"
+   :branches [["It's a key record with its own private part:" "`sign-with-keypair` signs right here, and the vault isn't involved. secp256k1 keys always go this way."]]
+   :text {"101" "signet looks at what it was given. It's a ticket, so the work has to be done where the key is kept: the vault."
+          "201" "The fork in the road. A handle goes to the vault; a key record that carries its own secret is used directly. Our key is a handle, so the other half of this function plays no part."
+          "301" "This `if` is the border between the two halves of the walk. Everything after it knows about vaults and nothing about envelopes. The same [[signet.sign/sign]] serves callers that have their own bytes, such as block chains."
+          "ai" "`(vault/handle? k)` → `vault/sign`; else `sign-with-keypair` (dispatch on `:crv`, needs `:d`)."}}
+  {:id :vault :short "Into the vault" :title "Hand it to the vault"
+   :in signet.vault/sign :move :call :parent :choose
+   :focus ["(run-op h \"sign\" (fn [p kid]"]
+   :carrying "the handle, the bytes, and a job to do later"
+   :text {"101" "At the vault's counter, the request is written on a slip: \"sign this\". The slip will only be carried out once the checks are done."
+          "201" "`vault/sign` doesn't sign yet. It describes the job as a function, `(fn [p kid] …)`, and gives it to [[signet.vault/run-op]], the doorway that every use of a secret key goes through. The body of that function runs four steps from now."
+          "301" "Inversion of control: the operation-specific part is a closure over `message-bytes`, and `run-op` decides when it runs and under which lock. In the file these lines come first; in time they come later."
+          "ai" "`(run-op h \"sign\" f)`; `f` is a closure `[p kid]`, run later under the read gate (step 10)."}}
+  {:id :checks :short "Checks at the door" :title "Pass the checks at the door"
+   :in signet.vault/run-op :move :call :parent :vault
+   :focus ["(check-handle h what)" "(let [v (vault (:vault h))]" "(when-not (quiet? v (:kid h)) (note-use! v))"]
+   :carrying "the vault the handle names"
+   :branches [["It isn't a handle:" "throws `::not-a-handle`."]
+              ["The vault is a file that has been idle too long:" "noting the use locks it, and step 9 then fails with `::vault-locked`."]]
+   :text {"101" "Is this a real ticket? Which vault is it for? The visit is also written in the logbook, because a vault that nobody uses for a while locks itself."
+          "201" "Three things happen for every operation, not just signing: check the handle, find the vault it names, and note that the key is being used. The last one drives the auto-lock of vault files; for a vault in memory it does nothing."
+          "301" "The use is noted _before_ taking the gate. It may lock the vault, which destroys entries and needs the whole gate, so doing it while holding a permit would be a deadlock. `quiet?` skips it for temporary and internal entries."
+          "ai" "`check-handle` → `vault` (`::unknown-vault`) → `note-use!` unless `quiet?`. Outside the gate on purpose: `note-use!` may lock the vault, which needs the write gate."}}
+  {:id :gate :short "Hold the door" :title "Hold the door open"
+   :in signet.vault/with-read :move :call :parent :checks
+   :focus ["(do (.acquire g)\n                   (try (binding [*held* (assoc *held* g :read)] (f))\n                        (finally (.release g))))"]
+   :carrying "a place inside: the key can't be destroyed now"
+   :branches [["This thread is already inside an operation on this vault:" "it goes straight on, without a second permit."]]
+   :text {"101" "Someone might be about to throw this key away. While you're inside, they have to wait. Others who only want to use a key can come in at the same time."
+          "201" "The gate is a lock that lets many readers in together, but makes destroying a key wait until all of them are out. `finally` gives the place back, even if signing fails."
+          "301" "A semaphore used as a read/write lock: an operation takes one of 65,536 permits, a destroy takes all of them. `*held*` makes it reentrant for this thread. `(f)` runs the function that `run-op` passed in, so the next two steps happen inside this `try`."
+          "ai" "Read side of the vault gate (fair Semaphore, 1 permit; destroy takes all 65536). Reentrant through `*held*`. Calls `run-op`'s closure `#(f (provider-of h) (:kid h))` inside."}}
+  {:id :provider :short "Who has the key?" :title "Find who holds the key"
+   :in signet.vault/provider-of :move :call :parent :gate :call-in signet.vault/run-op
+   :focus ["(let [v (vault (:vault h))\n        p (:provider v)]" "\n    p)"]
+   :carrying "the provider that holds the key"
+   :branches [["The key was destroyed:" "throws `::destroyed-key`."]
+              ["The vault file is locked:" "throws `::vault-locked`. Unlock it and try again."]]
+   :text {"101" "Different clerks can look after keys in different ways. The vault finds the clerk who has yours, and makes sure the key is still there."
+          "201" "A _provider_ is the part that really holds secrets. This finds the vault's provider and checks that it still has the key. The two dimmed `when`s are the ways this can fail."
+          "301" "It looks the vault up again and checks inside the gate, so no destroy can slip in between \"it's there\" and \"use it\". A missing key gets one of two errors: locked, if the vault is a locked file, otherwise destroyed."
+          "ai" "Under the gate: `(:provider v)`; missing kid → `::vault-locked` if locked, else `::destroyed-key`."}}
+  {:id :job :short "Do the job" :title "Now do the job on the slip"
+   :in signet.vault/sign :move :callback :parent :gate
+   :focus ["(when-not (= :ed25519 (-alg p kid))" "(-sign p kid message-bytes)"]
+   :carrying "the provider, the key's name and the bytes"
+   :branches [["The key is for agreeing on secrets (X25519), not for signing:" "throws `::wrong-algorithm`."]]
+   :text {"101" "Everything checks out, so the slip is carried out. One last question first: is this a key for signing? Then the clerk is asked to sign."
+          "201" "We're back in `vault/sign`, in the function it prepared at step 6. It checks that this is a signing key and asks the provider to sign. Note what it passes on: the key's _name_, not the key."
+          "301" "The closure from step 6, now running under the gate. `-sign` is a protocol method, so the code doesn't say which implementation answers. With the default backend it's the libsodium provider."
+          "ai" "Closure from step 6: `(-alg p kid)` must be `:ed25519`, then protocol call `(-sign p kid message-bytes)`. Implementation chosen by the vault's provider."}}
+  {:id :lend :short "Borrow the key" :title "The clerk borrows the key"
+   :in signet.vault/lending-provider :move :dispatch :parent :job :calls signet.vault/-sign
+   :focus ["(-sign [_ kid message]\n        #?(:clj (with-material kid #(impl/ed25519-sign % message))"]
+   :carrying "another job: \"sign with whatever key you're lent\""
+   :branches [["The keys live on a device or in an agent:" "such a provider implements `-sign` itself, and never lends the key at all."]]
+   :text {"101" "The clerk doesn't own the key either. They borrow it for this one job, and have to give it back right after."
+          "201" "All of signet's own providers are built here, and signing is one line of it: borrow the key with `with-material`, and sign with it. The dimmed lines are the other things a provider can do, such as decrypting."
+          "301" "The second inversion: `with-material` gets the function `#(impl/ed25519-sign % message)` and calls it with the key. So no code outside the storage function ever holds a reference to the secret after the call."
+          "ai" "`lending-provider`'s reify: `-sign` = `(with-material kid #(impl/ed25519-sign % message))`. `with-material` is a function from the provider's map: `:unknown/param` for static analysis."}}
+  {:id :storage :short "Out of the safe" :title "The key comes out of the safe"
+   :in signet.vault.sodium/sodium-provider :move :dispatch :parent :lend
+   :focus [":with-material (fn [kid f] (f (:secret (get @secrets kid))))"]
+   :carrying "the secret key, in protected memory"
+   :branches [["signet runs on Java's own cryptography instead:" "`memory-provider` lends a _copy_ and wipes it afterwards."]]
+   :text {"101" "This is the only moment in the whole journey when the secret key is touched. It's used right where it's kept, and nothing else gets to see it."
+          "201" "The provider looks up the secret by the key's name and lends it to the function it was given. The secret sits in memory that libsodium guards: other code can't read it by accident."
+          "301" "`f` receives the nacljc secret object, not bytes. nacljc makes the memory readable for the length of the call and closes it again, so the secret never reaches the Clojure heap."
+          "ai" "`:with-material (fn [kid f] (f (:secret (get @secrets kid))))`. Passes a nacljc secret (guarded memory), not a byte array."}}
+  {:id :sign :short "Sign!" :title "The signature is made"
+   :in signet.impl.sodium/ed25519-sign :move :dispatch :parent :storage
+   :focus ["(na/ed25519-sign seed-bytes message-bytes)"]
+   :carrying "the signature: 64 bytes, safe to show anyone"
+   :text {"101" "The key and the bytes come together, and out comes the signature. It proves that the key was used, but nobody can work out the key from it."
+          "201" "The actual cryptography, Ed25519, is one call to libsodium. Everything before it was about getting the right bytes to the right key, safely."
+          "301" "The call goes through `signet.impl`, which picks the backend once, when it loads. The parameter is named `seed-bytes`, but here it's a guarded secret. Ed25519 is deterministic: the same key and bytes always give the same signature."
+          "ai" "`signet.impl/ed25519-sign` resolves at load to the backend's function; `:sodium` → `na/ed25519-sign`. 64 bytes, deterministic."}}
+  {:id :return :short "Seal and return" :title "Seal it and hand it back"
+   :in signet.sign/sign-edn :move :return :parent :ask
+   :focus ["{:type      :signet/signed\n      :envelope  envelope\n      :signature sig}"]
+   :carrying "the signed envelope, ready to send"
+   :text {"101" "The key is put away, the door is released, and you get your envelope back with the signature attached. Anyone can now check it."
+          "201" "On the way back every step cleans up after itself: the key is no longer lent, and the gate is released. `sign-edn` puts the envelope and the signature together in a map. The receiver checks it with [[signet.sign/verify-edn]]."
+          "301" "Only the signature crosses back over the vault's border. The result has the envelope as data, not the canonical bytes, so the receiver has to make those again: a difference in canonicalization would show up as a bad signature."
+          "ai" "Returns `{:type :signet/signed :envelope envelope :signature sig}`. Inverse: `verify-edn`, which recomputes the canonical bytes."}}]}

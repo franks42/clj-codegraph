@@ -3,10 +3,11 @@
 ;; dependencies, then definitions with linked source, callers and side effects.
 ;; Read-only, on 127.0.0.1; the data comes from the daemon (bin/cg-daemon).
 ;;
-;; Usage: cg-browse [REPO] [--port N] [--no-open]
+;; Usage: cg-browse [REPO] [--port N] [--walks DIR] [--no-open]
 ;;   REPO       start at this git repo (default: the one you're in, else the project
 ;;              list); every other indexed project is one click away
 ;;   --port     default 7979; if it's taken, a free one
+;;   --walks    where the walks through the code are (default: docs/design/walk-trial here)
 ;;   --no-open  print the address without opening the browser
 ;; Pages show the files as they are now: the worktree is re-indexed when a page loads.
 (require '[babashka.classpath :as cp]
@@ -25,6 +26,7 @@
     (if-let [a (first args)]
       (case a
         "--port" (recur (nnext args) (assoc opts :port (or (some-> (second args) parse-long) (die "--port needs a number"))))
+        "--walks" (recur (nnext args) (assoc opts :walks (or (second args) (die "--walks needs a directory"))))
         "--no-open" (recur (next args) (assoc opts :open false))
         (if (str/starts-with? a "-") (die "unknown option" a) (recur (next args) (assoc opts :repo a))))
       opts)))
@@ -36,13 +38,14 @@
        (not-any? #(fs/starts-with? path %)
                  [(fs/path (System/getProperty "user.home") ".clj-codegraph") "/tmp" "/private/tmp"])))
 
-(let [{:keys [repo port open]} (parse-args *command-line-args*)
+(let [{:keys [repo port open walks]} (parse-args *command-line-args*)
       _ (when (and repo (not (fs/directory? repo))) (die "no such directory:" repo))
       {:keys [exit out]} (p/shell {:dir (or repo ".") :out :string :err :string :continue true}
                                   "git" "rev-parse" "--show-toplevel")
       root (when (zero? exit) (str/trim out))
       _ (when (and repo (not root)) (die "not in a git repository:" repo))
       opts {:show? show?
+            :walks (or walks (str (fs/path (fs/parent (fs/parent (fs/canonicalize *file*))) "docs" "design" "walk-trial")))
             :socket (or (System/getenv "CG_SOCKET") (str (System/getProperty "user.home") "/.clj-codegraph/cg.sock"))}
       path (if root
              (try (web/project-url-path opts root)
