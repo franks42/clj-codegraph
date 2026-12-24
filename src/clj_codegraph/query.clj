@@ -413,6 +413,8 @@
   [result fqn lang]
   (sort-by #(str (nth % 3)) (filter #(and (= :arity (first %)) (= fqn (second %)) (= lang (nth % 2))) (keys result))))
 
+(declare retries-of)
+
 (defn effects
   "Effect set per :lang with views, one why-chain per effect, and how it was decided.
   A multi-arity var also gets :arities {k {:effects :views :why}} (design O12).
@@ -420,10 +422,12 @@
   :context-changed when a callee gained effects since it was pinned (P1-a).
   :introduces and :inherits say where each effect comes in: {effect what-does-it} for the
   ones it brings in itself, {effect [callees]} for the ones it gets from what it calls.
+  :may-repeat lists its calls of swap! and the like whose function has side effects.
   :pin adds {:hash :context}: what to put next to :effects in effects.edn."
   [ctx {:keys [name ns pin]}]
   (let [fqn (resolved! ctx name ns)
         {:keys [result graph] :as computed} (snapshot-effects ctx)
+        again (filter #(and (= fqn (:fqn %)) (seq (:effects %))) (retries-of ctx))
         entries (for [lang [:clj :cljs]
                       :let [node [:var fqn lang] r (get result node)]
                       :when r]
@@ -455,6 +459,7 @@
       (throw (ex-info (str "no effect data for " fqn " (macro, or not defined in this snapshot)")
                       {:type :not-found :fqn fqn})))
     (cond-> {:fqn fqn :items (vec entries)}
+      (seq again) (assoc :may-repeat (mapv #(dissoc % :fqn) again))
       pin (assoc :pin {:hash (:var/hash (first (var-versions ctx fqn)))
                        ;; one entry serves both languages: the union of their contexts, without
                        ;; the doubt a callee's own stale declaration adds
@@ -486,6 +491,25 @@
         {:keys [totals items]} (fx/origins (snapshot-effects ctx)
                                            (if wanted #{wanted} (complement fx/unknown?)) (complement test?))]
     (assoc (page items opts) :totals totals)))
+
+(defn- retries-of
+  "fx/retries as places in files, once for a .cljc call: [{:op :path :row :fqn :effects …}]."
+  [{:keys [db fvs path-of] :as ctx}]
+  (->> (fx/retries db fvs (snapshot-effects ctx))
+       (group-by (juxt :fv :row :col))
+       (map (fn [[[fv] g]]
+              (cond-> (-> (first g) (dissoc :fv :lang :col) (assoc :path (path-of fv) :effects (apply merge (map :effects g))))
+                (some :unclear? g) (assoc :unclear? true))))
+       (sort-by (juxt :path :row))))
+
+(defn retries
+  "Places where a function with side effects is given to swap!, swap-vals!, alter or
+  commute, which may run it more than once; without the tests. :unclear says in how many
+  more the function can't be seen well enough to tell."
+  [ctx opts]
+  (let [all (remove #(or (re-find #"(^|/)test/" (str (:path %))) (some-> (:fqn %) test-var?)) (retries-of ctx))
+        {hits true unclear false} (group-by (comp boolean seq :effects) all)]
+    (assoc (page hits opts) :unclear (count unclear))))
 
 (defn impact
   "Everything that can reach a var: transitive callers grouped by namespace, and the tests among them."
@@ -838,4 +862,4 @@
 
 (def ops
   {:def def* :source source :callers callers :callees callees :ns ns* :ns-deps ns-deps :find find* :q q
-   :effects effects :origins origins :impact impact :at at :explore explore :keys map-keys})
+   :effects effects :origins origins :retries retries :impact impact :at at :explore explore :keys map-keys})

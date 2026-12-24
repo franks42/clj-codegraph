@@ -296,6 +296,8 @@
                             [:li [:a {:href (walk-url id)} title] (when draft [:span.badge.explained "draft"]) [:span.what summary]])]])
             [:p [:a {:href (str *base* "/origins")} "Where side effects come in"]
              [:span.what "The definitions that introduce one themselves, and how many others inherit it."]]
+            [:p [:a {:href (str *base* "/retries")} "Side effects that may happen again"]
+             [:span.what "Functions with side effects given to swap!, which may run them more than once."]]
             [:section
              [:h2 "Map"]
              [:p.dim "Each namespace sits above the ones it uses: start at the top for the big picture, at the bottom for the building blocks. "
@@ -394,7 +396,14 @@
      (when (seq tests)
        [:details [:summary (str "In " (counted (count tests) "test namespace"))] (map group tests)])]))
 
-(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests explanations origins]}]
+(defn- repeat-html
+  "One call of swap! or the like: what may happen again, and through what."
+  [{:keys [op effects]}]
+  (list [:code op] " may run its function again, and that function has side effects:"
+        [:ul.plain (for [[e chain] effects]
+                     [:li (label-link e "badge effect" (effect-text e)) " " [:span.mono (str/join " → " chain)]])]))
+
+(defn- var-html [opts {:keys [fqn ns name definitions methods effects summary callers callees tests explanations origins may-repeat]}]
   (let [d (first definitions)]
     (layout opts (str fqn) [(ns-link ns) [:span.mono (str name)]] nil
             [:h1.mono (str name)]
@@ -423,6 +432,11 @@
               (when (seq (:external callees))
                 [:details [:summary (counted (count (:external callees)) "library function")]
                  [:ul.plain (for [f (:external callees)] [:li.mono (str f)])]])]]
+            (when (seq may-repeat)
+              [:section [:h2 "May run more than once"]
+               (for [{:keys [path row] :as r} may-repeat]
+                 [:div.why [:p.dim (str path ":" row)] (repeat-html r)])
+               [:p [:a {:href (str *base* "/retries")} "Why that matters, and all such places"]]])
             (when (seq effects)
               [:section [:h2 "Side effects, and where they come from"] (why-html {:effects effects :langs (count effects)})])
             [:section [:h2 (str "Tests that reach it (" (:total tests 0) ")")]
@@ -430,6 +444,20 @@
                (list [:ul.plain (for [t (:items tests)] [:li (var-link t)])]
                      (when (> (:total tests) (count (:items tests))) [:p.dim (str "The nearest " (count (:items tests)) " are shown.")]))
                [:p.dim "None found."])])))
+
+(defn- retries-html [opts {:keys [items unclear]}]
+  (layout opts "Side effects that may happen again" ["May run more than once"] nil
+          [:h1 "Side effects that may happen again"]
+          [:p [:code "swap!"] " gives the current value to a function and stores the result. When another thread changed the value in between, it runs the function again. "
+           [:code "swap-vals!"] ", " [:code "alter"] " and " [:code "commute"] " do the same. So a side effect in that function can happen more than once."]
+          [:p.dim "Look at each one before you change it. Logging twice is usually fine. A value kept from a first attempt that didn't count can be a real mistake. "
+           "Now and then this is a false alarm: a function that only makes another function gets the effects of the one it makes."]
+          (if (seq items)
+            (for [{:keys [fqn path row] :as r} items]
+              [:section [:h2 (if fqn (var-link fqn) "While loading")] [:p.dim (str path ":" row)] (repeat-html r)])
+            [:p "None found."])
+          (when (pos? unclear)
+            [:p.dim (str "In " (counted unclear "more place") " the function can't be seen well enough to tell.")])))
 
 (defn- origins-html [opts {:keys [effects]}]
   (layout opts "Where side effects come in" ["Side effects"] nil
@@ -635,6 +663,7 @@
               [walk-html #(model/walk-page ask w)])
     "/ns" [namespace-html #(model/namespace-page ask (param req "name"))]
     "/var" [var-html #(model/var-page ask lines (param req "name"))]
+    "/retries" [retries-html #(model/retries-page ask)]
     "/origins" [origins-html #(model/origins-page ask)]
     "/search" [search-html #(model/search ask (param req "q"))]
     nil))

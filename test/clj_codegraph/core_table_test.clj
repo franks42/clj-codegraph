@@ -9,7 +9,7 @@
 (def table (edn/read-string (slurp (io/resource "effects/clojure.core.edn"))))
 (def seed (edn/read-string (slurp (io/resource "effects-seed.edn"))))
 (def known-effects
-  #{:io/fs :io/net :io/process :io/console :io/log :state/read :state/write :state/define
+  #{:io/fs :io/net :io/process :io/console :io/log :state/read :state/settings :state/write :state/define
     :nondet :nondet/run :state/new :concurrency :eval :unknown/java :unknown/external :unknown/param :unknown/dispatch})
 
 (def macro-names

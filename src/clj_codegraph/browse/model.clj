@@ -107,12 +107,14 @@
         (every? #(= "unknown" (namespace %)) effects) :unknown
         :else :effects))
 
-(defn- effects-of
-  "Effect entries per :lang, or nil for a var without effect data (macros)."
+(defn- effects-answer
+  "The daemon's answer about a var's effects, or nil for one without effect data (macros)."
   [ask fqn]
-  (try (:items (ask :effects {:name (str fqn)}))
+  (try (ask :effects {:name (str fqn)})
        (catch Exception e
          (when-not (= :not-found (:type (ex-data e))) (throw e)))))
+
+(defn- effects-of [ask fqn] (:items (effects-answer ask fqn)))
 
 (defn- all-effects [entries]
   (when (seq entries) (vec (sort (distinct (mapcat :effects entries))))))
@@ -135,6 +137,16 @@
           from (apply merge-with into (map #(update-vals (:inherits %) set) entries))]
       (into {} (for [e (all-effects entries)]
                  [e (cond-> {} (in e) (assoc :by (in e)) (seq (get from e)) (assoc :from (by-str (get from e))))])))))
+
+(defn retries-page
+  "Functions with side effects given to swap! and its kin."
+  [ask]
+  (try (let [{:keys [items unclear]} (ask :retries {:limit no-limit})]
+         {:items items :unclear unclear})
+       (catch Exception e
+         (throw (if (= :unknown-op (:type (ex-data e)))
+                  (ex-info "the daemon is older than this page" {:type :old-daemon} e)
+                  e)))))
 
 (defn origins-page
   "Where side effects come into the project, per effect, the ones most others inherit first."
@@ -312,7 +324,7 @@
         cols (columns ask fqn)
         sites (:items (ask :callers {:name (str fqn) :limit no-limit}))
         callees (:items (ask :callees {:name (str fqn) :external true :limit no-limit}))
-        fx (effects-of ask fqn)
+        {fx :items again :may-repeat} (effects-answer ask fqn)
         linked (fn [path row col source] (source-links source row col (get usages path)))
         step (fn [sym] (let [k (known-in pvars sym)] (cond-> {:text (str sym)} (and k (not= k fqn)) (assoc :fqn k))))]
     {:fqn fqn
@@ -343,6 +355,7 @@
                                                            :by (get-in e [:introduces k]) :from (get-in e [:inherits k])}))}))
      :summary (effect-summary (all-effects fx))
      :origins (origins-of fx)
+     :may-repeat again
      :callers {:total (count (remove #(= :defmethod (:kind %)) sites))
                :groups (group-callers (remove #(= :defmethod (:kind %)) sites))}
      :callees {:project (->> callees (filter :in-snapshot) (map :fqn) distinct by-str vec)

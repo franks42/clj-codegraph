@@ -87,11 +87,16 @@
    :usage/pure-literal? {:db/valueType :db.type/boolean}
    ;; a call whose value is thrown away; only recorded for core/result-reads-state? (clj-codegraph.results)
    :usage/discarded? {:db/valueType :db.type/boolean}
+   ;; inside a function that swap! and its kin may run more than once: "swap! row col" of
+   ;; that call (clj-codegraph.retries); :usage/retry-unclear? on the swap! call itself
+   :usage/retry      {:db/valueType :db.type/string}
+   :usage/retry-unclear? {:db/valueType :db.type/boolean}
    :usage/row        {:db/valueType :db.type/long}
    :usage/col        {:db/valueType :db.type/long}
    :usage/end-row    {:db/valueType :db.type/long}
    :usage/end-col    {:db/valueType :db.type/long}
    :var/declared-effects {:db/valueType :db.type/string}
+   :var/dynamic?     {:db/valueType :db.type/boolean}
    ;; interop calls inside one file version
    :interop/fv       {:db/valueType :db.type/ref}
    :interop/kind     {:db/valueType :db.type/keyword}
@@ -104,11 +109,13 @@
    :interop/from-fqn {:db/valueType :db.type/symbol}
    :interop/from-arity {:db/valueType :db.type/long}
    :interop/local-only? {:db/valueType :db.type/boolean}
+   :interop/retry    {:db/valueType :db.type/string}
    ;; :unknown/param evidence inside one file version
    :param/fv         {:db/valueType :db.type/ref}
    :param/name       {:db/valueType :db.type/symbol}
    :param/rule       {:db/valueType :db.type/long}
    :param/lang       {:db/valueType :db.type/keyword}
+   :param/retry      {:db/valueType :db.type/string}
    :param/row        {:db/valueType :db.type/long}
    :param/col        {:db/valueType :db.type/long}
    :param/owner-kind {:db/valueType :db.type/keyword}

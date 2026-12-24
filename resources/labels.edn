@@ -15,7 +15,7 @@
     :not "It may still throw or never finish. Caching or reordering also needs arguments that can't change." :eg "(defn square [x] (* x x))"}
    {:id :deterministic :name "deterministic" :means "The same argument values always give the same result."
     :not "It may log, print or change state on the way, so it can still be unsafe to run." :eg "(defn square [x] (println x) (* x x))"}
-   {:id :read-only :name "read-only" :means "Changes nothing, but the result depends on state or the clock, or is a new changeable object."
+   {:id :read-only :name "read-only" :means "Changes nothing, but the result depends on state, settings or the clock, or is a new changeable object."
     :eg "(defn now [] (System/currentTimeMillis))"}
    {:id :pure-modulo-logging :name "pure except for logging" :means "Its only side effects are logging or printing."
     :eg "(defn square [x] (log/info x) (* x x))"}
@@ -34,7 +34,9 @@
    {:id :io/process :name "OS processes" :means "Starts or controls other programs." :eg "clojure.java.shell/sh"}
    {:id :io/console :name "console" :means "Prints to the console, or reads from it. Reading adds “reads state”." :eg "println, read-line"}
    {:id :io/log :name "logging" :means "Writes to a log." :eg "log/info, tap>"}
-   {:id :state/read :name "reads state" :means "Its result can depend on something that changes over time: an atom, a dynamic var, a system setting. Also when it uses what swap! returns." :eg "@counter"}
+   {:id :state/read :name "reads state" :means "Its result can depend on something that changes over time: an atom, or a dynamic var the project defines. Also when it uses what swap! returns." :eg "@counter"}
+   {:id :state/settings :name "depends on settings" :means "Its result can depend on how the program or the computer is set up: print settings, language and region, environment variables, or which types and methods are defined."
+    :not "Settings rarely change while a program runs, so this isn't where to look for changing state. But the function isn't pure." :eg "pr-str, format, isa?, (System/getenv \"HOME\")"}
    {:id :state/write :name "changes state" :means "Changes something others can see: an atom, a var, an array it was given."
     :not "Changes to an object that never leaves the function don't count." :eg "(reset! counter 0)"}
    {:id :state/new :name "makes changeable state" :means "Returns a new changeable object on every call." :eg "(defn new-cache [] (atom {}))"}
@@ -52,6 +54,13 @@
     :not "Something else it calls may have the same side effect too." :eg "(defn save! [x] (spit \"x.edn\" x))"}
    {:id :origin/inherited :name "inherited" :means "The function has the side effect only because something it calls, or passes on, has it. Shown as an outlined label."
     :eg "(defn save-all! [xs] (run! save! xs))"}]}
+
+ {:group :warning
+  :title "Worth a look"
+  :about "Not mistakes by themselves, but places where a side effect can surprise you."
+  :labels
+  [{:id :retry :name "may run more than once" :means "The function has a side effect and is given to swap!, swap-vals!, alter or commute. Those run it again when another thread was faster, so the side effect can happen again."
+    :not "It may be harmless: a second log line, say, or a value that is simply written again." :eg "(swap! a (fn [m] (println \"adding\") (assoc m :k 1)))"}]}
 
  {:group :unknown
   :title "Why we can't tell"

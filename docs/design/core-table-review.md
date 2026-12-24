@@ -482,6 +482,7 @@ One line per first character. Note the line and name the function. In the EDN th
 - **Q8 `read-string`** (EDN 269, Frank, 2026-12-22, with a question mark): :eval, since #=() can change the runtime; also :state/read for *read-eval* and the data-reader vars
 - **Q9 `force`** (EDN 270, Frank, 2026-12-22): :state/read like deref; on a known delay it needs the same rule as D1
 - **Q10 `*out*`** (EDN 271, Frank, 2026-12-22): reading any dynamic var is :state/read
+- **Q5, Q6 and Q10, changed** (Frank, 2026-12-23): settings get their own label, `:state/settings`: the print, reader and compiler vars, `*out*`, `*err*` and `*in*`, `pr-str` and its kin, `format`, the type hierarchy (`isa?`, `satisfies?`, `parents` with one argument, …) and method tables. Not pure either way. Other dynamic vars stay `:state/read`. The tables above show the first decision; the EDN file is current
 - **Q11 `persistent!`** (EDN 272, Frank, 2026-12-22): a transient used only inside a function must not taint it; P0-b covers this, so wire the table in together with P0-b
 - **Q12 `re-find`** (EDN 273, Frank, 2026-12-22): with one argument it advances a Matcher, so :state/read and :state/write; with two it uses a private Matcher and stays pure. Needs the lookup by argument count
 - **Q13 `agent`** (EDN 274, Frank, 2026-12-22): atom, ref and agent all get :concurrency, the reason they exist, plus :state/new

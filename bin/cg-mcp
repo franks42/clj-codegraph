@@ -66,7 +66,7 @@
                 {"depth" {:type "integer" :description "Levels to follow (default 1)."}
                  "external" {:type "boolean" :description "Include vars outside the project."}})
          ["name"])
-   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library); unknown/declaration: a hand-made declaration that needs another look. :introduces are the effects it brings in itself, :inherits the ones it gets from what it calls."
+   (tool "effects" "A var's side effects (io/fs, io/net, state/read, state/settings, state/write, nondet, eval, …), propagated through everything it calls, with a why-chain for each effect and per-arity sets. Empty means pure; unknown/* means the analysis can't see (a callback, a protocol, a library); unknown/declaration: a hand-made declaration that needs another look. :introduces are the effects it brings in itself, :inherits the ones it gets from what it calls. :may-repeat: side effects inside a function given to swap! or the like, which may run it again."
          name-props ["name"])
    (tool "origins" "Where side effects come into the project: the vars that introduce one themselves, what does it, and how many others inherit it from each. Name an effect (state/write, io/fs, …) to see only that one. Use it to find where state is changed or I/O happens."
          (merge {"name" {:type "string" :description "An effect, e.g. state/write (default: all known effects)."}} page-props) [])

@@ -279,6 +279,7 @@ Binary pure/impure doesn't hold up in real code. Each var gets a set of effect k
 | `:io/log` | `clojure.tools.logging/*`, `taoensso.timbre/*`, `taoensso.trove/*`, telemetry |
 | `:state/write` | `swap!`, `reset!`, `compare-and-set!`, `vreset!`, `vswap!`, `alter`, `ref-set`, `commute`, `send`, `alter-var-root`, `set!` |
 | `:state/read` | `deref`/`@` of an atom, ref or volatile (makes the result depend on time); also `swap!`, `swap-vals!`, `reset-vals!`, `compare-and-set!`, `vswap!`, `alter`, `commute`, `alter-var-root` and `alter-meta!` when the value they return is used, and `read-line` (P1-b) |
+| `:state/settings` | depends on how the program or machine is set up: print settings (`pr-str`), locale (`format`), system properties and environment, the type hierarchy and method tables (`isa?`, `satisfies?`, `get-method`), and Clojure's own configuration vars (`*out*`, `*print-length*`, …). Not pure and not deterministic, but not program state either. Every other dynamic var, a project's own included, is `:state/read`. _Split off from `:state/read` 2026-12-23_ |
 | `:state/define` | `intern`, runtime `def`, `create-ns`, `remove-ns` |
 | `:nondet` | `rand`, `rand-int`, `rand-nth`, `shuffle`, `random-uuid`, `System/currentTimeMillis`, `System/nanoTime`, `java.time` "now" |
 | `:nondet/run` | the same within one run, may differ between runs: `hash` (identity hashes). _Added 2026-12-22_ |
@@ -364,6 +365,7 @@ All outputs are compact EDN or JSON with hard size limits. They report counts ("
 | `effects` | FQN | effect set, view labels, why-chain per effect, inferred vs declared |
 | `keys` | FQN | map keys read and added, per argument, as paths with lines; what it is passed on to, and what was missed (added 2026-12-22) |
 | `origins` | effect? | where effects come in: the vars that introduce one themselves, what does it, and how many others inherit it from each (added 2026-12-23) |
+| `retries` | | functions with side effects given to `swap!`, `swap-vals!`, `alter` or `commute`, which may run them again; `effects` has the ones of a single var as `:may-repeat` (added 2026-12-23) |
 | `find` | text | name and docstring search (substring or full-text) |
 | `unused` | ns prefix | vars with no usages (excluding entry points and tests) |
 | `q` | Datalog query | escape hatch, read-only |

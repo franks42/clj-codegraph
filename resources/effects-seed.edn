@@ -87,14 +87,14 @@
  ;; Interop.
  :static
  {;; the default locale, like clojure.core/format (Frank, 2026-12-22); before the pure class java.lang.String
-  java.lang.String/format #{:state/read}
+  java.lang.String/format #{:state/settings}
   java.lang.System/exit #{:io/process} java.lang.System/currentTimeMillis #{:nondet} java.lang.System/nanoTime #{:nondet}
-  java.lang.System/getProperty #{:state/read} java.lang.System/getenv #{:state/read} java.lang.System/setProperty #{:state/read :state/write} ; returns the old value
+  java.lang.System/getProperty #{:state/settings} java.lang.System/getenv #{:state/settings} java.lang.System/setProperty #{:state/read :state/write} ; returns the old value
   java.lang.Thread/sleep #{:concurrency} java.lang.Thread/currentThread #{:concurrency}
   ;; D2 (2026-12-20): looking up or observing a process is :nondet; starting or controlling one is :io/process
   java.lang.ProcessHandle/of #{:nondet} java.lang.ProcessHandle/current #{:nondet}
   java.lang.Runtime/getRuntime #{:io/process} java.io.File/createTempFile #{:io/fs}
-  java.time.Instant/now #{:nondet} java.time.ZoneId/systemDefault #{:state/read} java.lang.Class/forName #{:eval}
+  java.time.Instant/now #{:nondet} java.time.ZoneId/systemDefault #{:state/settings} java.lang.Class/forName #{:eval}
   java.util.UUID/randomUUID #{:nondet}
   ;; java.util.Arrays (P0-a, 2026-12-22): these change the array they are given; writes to an array
   ;; the function made itself don't count (P0-b). The rest of Arrays that is pure is listed here too.
@@ -121,7 +121,7 @@
  ;; what's behind it (file, pipe, socket, string) is unknown. clojure.core/read-line stays :io/console.
  :method-effects
  {exists #{:io/fs} delete #{:io/fs} listFiles #{:io/fs} mkdirs #{:io/fs} isFile #{:io/fs} isDirectory #{:io/fs}
-  getAbsolutePath #{:state/read} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
+  getAbsolutePath #{:state/settings} getCanonicalPath #{:io/fs} createNewFile #{:io/fs} renameTo #{:io/fs}
   start #{:io/process :concurrency} waitFor #{:io/process} isAlive #{:nondet} pid #{:nondet}
   destroy #{:io/process} destroyForcibly #{:io/process} exec #{:io/process} directory #{:io/process}
   interrupt #{:concurrency} cancel #{:concurrency} shutdown #{:concurrency} shutdownNow #{:concurrency}

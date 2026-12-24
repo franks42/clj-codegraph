@@ -152,15 +152,23 @@
               (is (= 200 status))
               (is (str/includes? body "id=\"state-write\""))
               (is (str/includes? body "fx.origin/bump!"))))
+          (testing "side effects that may happen again: the list, and on the function's own page"
+            (let [[status body] (get* (str base "/retries"))]
+              (is (= 200 status))
+              (is (str/includes? body "fx.retry%2Fnamed-bad%21"))
+              (is (not (str/includes? body "fx.retry%2Fnamed-good%21"))))
+            (is (str/includes? (second (get* (str base "/var?name=fx.retry/named-bad!"))) "May run more than once"))
+            (is (not (str/includes? (second (get* (str base "/var?name=fx.retry/named-good!"))) "May run more than once"))))
           (testing "a daemon from before the origins: the pages still work, and say what's missing"
             (with-redefs [fx/origin (constantly nil)
-                          q/ops (dissoc q/ops :origins)]
+                          q/ops (dissoc q/ops :origins :retries)]
               (let [[status body] (get* (str base "/ns?name=fx.origin"))]
                 (is (= 200 status))
                 (is (str/includes? body "badge effect"))
                 (is (str/includes? body "bin/cg-daemon restart")))
               (is (= 200 (first (get* (str base "/var?name=fx.origin/bump-twice!")))))
-              (let [[status body] (get* (str base "/origins"))]
+              (doseq [page ["/origins" "/retries"]
+                      :let [[status body] (get* (str base page))]]
                 (is (= 503 status))
                 (is (str/includes? body "bin/cg-daemon restart")))))
           (testing "labels explain themselves"

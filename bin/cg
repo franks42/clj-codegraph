@@ -4,6 +4,7 @@
 ;;           [--direction in|out] [--external] [--include-comments] [--snap ID]
 ;;        cg effects NAME --pin   (also {:hash :context} to pin an effects.edn entry with)
 ;;        cg origins [EFFECT]   (where side effects come in, and how many inherit them; e.g. state/write)
+;;        cg retries   (functions with side effects given to swap! and its kin, which may run them again)
 ;;        cg keys NAME   (the map keys a function reads and adds, per argument)
 ;;        cg find <text> | cg q '<datalog>' [--inputs '<edn vector>']
 ;;        cg at <path> <line> [--col N] [--source]   (the var and form at a position)
@@ -121,7 +122,7 @@
     (.flush w)
     (edn/read-string (.readLine r))))
 
-(def known-ops #{"def" "source" "callers" "callees" "effects" "origins" "impact" "keys" "ns" "ns-deps" "find" "q" "at" "explore"
+(def known-ops #{"def" "source" "callers" "callees" "effects" "origins" "retries" "impact" "keys" "ns" "ns-deps" "find" "q" "at" "explore"
                  "index" "jobs" "job" "diff" "events" "stats" "snapshots" "ping"
                  "explain" "explain-add" "explain-review"})
 
@@ -138,7 +139,7 @@
       (when (empty? found) (binding [*out* *err*] (println "cg: no label" (second pos) "- see: cg labels")) (System/exit 1))
       (pp/pprint (vec found)) (System/exit 0)))
   (if (or (empty? pos) (not (known-ops (first pos))))
-    (do (println "usage: cg def|source|callers|callees|effects|origins|impact|keys|ns|ns-deps|find|q|at|explore|index|jobs|job|diff|events|explain|explain-add|explain-review|labels|stats|snapshots|ping ...") (System/exit 1))
+    (do (println "usage: cg def|source|callers|callees|effects|origins|retries|impact|keys|ns|ns-deps|find|q|at|explore|index|jobs|job|diff|events|explain|explain-add|explain-review|labels|stats|snapshots|ping ...") (System/exit 1))
     (let [resp (call (request pos opts))]
       (if (contains? resp :ok)
         (if (= "explore" (first pos)) (println (:text (:ok resp))) (pp/pprint (:ok resp)))

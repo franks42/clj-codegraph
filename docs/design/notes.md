@@ -851,11 +851,22 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 - **Surprise:** a new page with an old daemon crashed on most pages, because the origins were missing from the answer. The page now works without them and says when the daemon needs a restart. Tests had only covered new with new.
 - **What it shows in signet:** 48 places change state, and 74 more definitions only inherit that. Of the places that read state on the JVM and in ClojureScript, 38 dereference something, but 10 only use `pr-str`, which depends on the `*print-…*` settings, and 3 only `isa?`, which reads the global hierarchy. `signet.vault/throw-locked` is one of them, and 114 definitions inherit from it. Right by our rules (decided 2026-12-22), but not what you look for when you trace state.
 
+## Settings apart from state, and side effects that may happen again (2026-12-23, done: report back)
+
+- **New label `:state/settings`, "depends on settings"** (Frank): print settings, locale, environment, type hierarchy and method tables, and Clojure's own configuration vars. Such a function still isn't pure.
+- **Effect:** definitions that read state went from 206 to 191 in signet, 851 to 772 in bb-mcp-server and 3 to 0 in stroopwafel (pinned commits). In signet the places where reading state comes in went from 64 to 52. No function became or stopped being pure; S4 still has 0 false pures (exact matches 67 → 66, because the S4 labels were made before the split).
+- **Bug fixed:** a project's own dynamic vars weren't seen as state, although the rule said so since 2026-12-22. Three functions in signet gained `:state/read` (`with-read`, `with-write`, `created!`). None had counted as pure.
+- **The `swap!` check:** `cg retries`, the page "Side effects that may happen again", and `:may-repeat` in `cg effects NAME`. It looks at the function given to `swap!`, `swap-vals!`, `alter` or `commute`, also inside `partial`, `comp` and `fnil`, in `->`, and passed on to `update` and the like. What runs only once, such as the arguments, doesn't count.
+- **Found in the three repos:** 5 places out of about 360 calls, each read in the source: 1 bug, 2 that may log twice, 1 harmless (`wrap-rate-limit` writes its value again on every attempt), 1 false alarm. In 13 more the function can't be seen.
+- **The bug:** `mcp-nrepl.state.messages/dequeue-message!` in bb-mcp-server can hand the same message to two callers. The first attempt keeps the message; if another thread takes the last one in between, the retry finds an empty queue but still returns the kept message. Shown with a simulation of the same logic. `swap-vals!` would avoid it: take the message from the old value it returns. Not changed; it's Frank's repo.
+- **The false alarm:** `signet.vault.file/on-use` only *makes* a function, but has the effects of the one it makes. That's a limit of the effect analysis in general, not only of this check.
+- **Analyzer version 9:** files are analyzed again when their project is next indexed.
+
 ## Open questions
 
 - **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
   - **Can throw** (partial): report explicit throws with their place and condition, and otherwise "no throw found", never "total". Agreed as the next property in outline; not started. For Clojure, "accepts nil" is a useful special case: `(first nil)` is fine, `(inc nil)` throws.
-  - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`.
+  - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`. _Done for `swap!`, `swap-vals!`, `alter` and `commute` (2026-12-23), see "Settings apart from state". Not started: `memoize` and `fold`, which the three repos don't use._
   - **Safe to repeat** (idempotent): simple cases can be recognized (`(swap! a assoc :status :active)` yes, `(swap! a update :retries inc)` no); the rest declared.
   - **Associative, commutative, inverse of:** declared, and tested with generated inputs. Later.
 
@@ -870,7 +881,7 @@ From Frank's list of function properties. The definitions are in design §7.1 an
     | stroopwafel   | 71          | 8            | 5                     | 3             | 0             | 0                      |
 
   - **Suggestion:** (1) tell introduced and inherited labels apart on the page and in `cg effects`; (2) a list per project of the functions that introduce an effect, with how many inherit it from each; (3) later, point out long functions that introduce an effect as candidates for a split. As a hint, never as a score.
-  - _Done 2026-12-23: (1) and (2), see "Where effects come in". Open: (3), and whether `pr-str` and `isa?` should stand apart from reading an atom._
+  - _Done 2026-12-23: (1) and (2), see "Where effects come in". Settings such as `pr-str` and `isa?` got their own label the same day. Open: (3)._
 
 - **Walks through the code** (2026-12-22): does stepping through signing help you, is the picture right, and what comes next? The questions are in `walkthroughs.md`, Open questions.
 
@@ -931,6 +942,7 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 
 ## Decisions
 
+- 2026-12-23: reading settings (`pr-str`, `format`, `isa?` and the like) gets its own label, `:state/settings`, apart from `:state/read` (Frank). Why: "reads state" should point to real program state. Changes the decisions of 2026-12-22 on `pr-str`, `satisfies?`, `format` and `*out*`; they still aren't pure.
 - 2026-12-23: when we suggest splitting a function into a pure part and a thin `foo!`, the pure part is a `defn-` with a plain name, or `foo*`, not `-foo` (Frank). Why: a leading dash already marks protocol methods, as in signet.
 - 2026-12-23: one data dictionary for all classification labels, shown on hover in the UIs (Frank). Why: a label is only useful when everybody reads it the same way.
 - 2026-12-23: `:deterministic` means that the same argument values give the same result; logging, printing to the console and changing state don't rule it out (Frank). Why: they are side effects, but never decide the result. Safety to run is a separate question, answered by the effects.

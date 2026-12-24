@@ -93,12 +93,13 @@
 ;;; ---------------------------------------------------------------- facts for one snapshot
 
 (defn- snapshot-facts [db fvs]
-  {:vars (d/q '[:find ?f ?lang ?vd ?macro ?decl ?hash ?ns ?fv ?lit
+  {:vars (d/q '[:find ?f ?lang ?vd ?macro ?decl ?hash ?ns ?fv ?lit ?dyn
                 :in $ [?fv ...]
                 :where [?v :var/fv ?fv] [?v :var/fqn ?f] [?v :var/lang ?lang] [?v :var/value-def? ?vd]
                 [?v :var/macro? ?macro] [?v :var/hash ?hash] [?v :var/ns ?ns]
                 [(get-else $ ?v :var/declared-effects "") ?decl]
-                [(get-else $ ?v :var/value-literal? false) ?lit]]
+                [(get-else $ ?v :var/value-literal? false) ?lit]
+                [(get-else $ ?v :var/dynamic? false) ?dyn]]
               db fvs)
    :arities (d/q '[:find ?f ?lang ?a
                    :in $ [?fv ...]
@@ -146,9 +147,10 @@
 
 (def ^:private skipped-owners #{:comment :def :ns})
 
-(defn local-effects
-  "Nodes with :local {effect witness} and :edges {target-node kind}."
-  [{:keys [vars arities varargs usages interops params fv-ns]} overrides]
+(defn- index-facts
+  "Lookups over a snapshot's vars: {:var-info :arity-keys} and the functions :node-of (who
+  a usage belongs to) and :target-node (what it calls, nil outside the project)."
+  [{:keys [vars arities varargs]}]
   (let [fixed (reduce (fn [m [f lang a]] (update m [f lang] (fnil conj #{}) a)) {} arities)
         vmin (into {} (for [[f lang m] varargs] [[f lang] m]))
         ;; arity keys of multi-arity vars only; single-arity vars keep one node (O12)
@@ -156,8 +158,8 @@
                                   :let [ks (cond-> (vec (sort (get fixed k))) (vmin k) (conj :varargs))]
                                   :when (>= (count ks) 2)]
                               [k ks]))
-        var-info (into {} (for [[f lang vd macro decl hash ns _ lit] vars]
-                            [[f lang] {:value-def? vd :value-literal? lit :macro? macro :hash hash :ns ns
+        var-info (into {} (for [[f lang vd macro decl hash ns _ lit dyn] vars]
+                            [[f lang] {:value-def? vd :value-literal? lit :dynamic? dyn :macro? macro :hash hash :ns ns
                                        :declared (when (seq decl) (edn/read-string decl))}]))
         node-of (fn [ok from lang ns fa]
                   (cond
@@ -176,8 +178,38 @@
                                       (and (vmin [t l]) (>= n (vmin [t l]))) :varargs))]
                         (cond (nil? l) nil
                               a [:arity t l a]
-                              :else [:var t l])))
-        acc (into {} (for [[k] var-info :when (not (:macro? (var-info k)))] [[:var (first k) (second k)] {:local {} :edges {}}]))
+                              :else [:var t l])))]
+    {:var-info var-info :arity-keys arity-keys :node-of node-of :target-node target-node}))
+
+(defn- usage-effects
+  "What one usage of a var does by itself: {:edge node-it-calls :effects {effect by}}, or
+  nil for one that doesn't count."
+  [{:keys [var-info target-node]} {:keys [owner-kind to kind lang n force? local? literal? discarded?]}]
+  (let [tn (target-node to lang (if (= :call kind) n -2))
+        vi (when tn (var-info [(second tn) (nth tn 2)]))]
+    (cond
+      force? nil ; forcing a delay: its body's effects sit where the delay is made (D1)
+      ;; a write to, or the making of, an object that never leaves the function (P0-b)
+      local? nil
+      ;; a call its literal argument makes pure: (format "%02x" b) (P0 follow-up 2)
+      literal? nil
+      (:macro? vi) nil ; macros expand away
+      tn {:edge tn
+          :effects (cond-> {}
+                     ;; calling a var whose value was computed (not literal data): any function
+                     ;; could run, e.g. a backend facade (def f (resolve …)) (S4, 2026-12-20)
+                     (and (= :call kind) (:value-def? vi) (not (:value-literal? vi))) (assoc :unknown/dispatch (second tn))
+                     ;; any dynamic var is state (Q10, Frank 2026-12-22), the project's own too
+                     (:dynamic? vi) (assoc :state/read (second tn)))}
+      :else {:effects (into {} (for [e (cond-> (seed-effects to (if (= :call kind) n -1) (contains? #{:var :impl} owner-kind))
+                                         ;; what swap! returns depends on the state it changes (P1-b)
+                                         (and (not discarded?) (reads-state-for-result? to)) (conj :state/read))]
+                                 [e (core-name to)]))})))
+
+(defn local-effects
+  "Nodes with :local {effect witness} and :edges {target-node kind}."
+  [{:keys [usages interops params fv-ns]} {:keys [var-info arity-keys node-of] :as index} overrides]
+  (let [acc (into {} (for [[k] var-info :when (not (:macro? (var-info k)))] [[:var (first k) (second k)] {:local {} :edges {}}]))
         ;; the var node is the union of its arity nodes
         acc (reduce (fn [acc [[f lang] ks]]
                       (if (get acc [:var f lang])
@@ -191,25 +223,9 @@
         acc (reduce
              (fn [acc [_ ok from to kind lang fns fa n force? local? literal? discarded?]]
                (if-let [node (node-of ok from lang fns fa)]
-                 (let [tn (target-node to lang (if (= :call kind) n -2))]
-                   (cond
-                     force? acc ; forcing a delay: its body's effects sit where the delay is made (D1)
-                     ;; a write to, or the making of, an object that never leaves the function (P0-b)
-                     local? acc
-                     ;; a call its literal argument makes pure: (format "%02x" b) (P0 follow-up 2)
-                     literal? acc
-                     (and tn (:macro? (var-info [(second tn) (nth tn 2)]))) acc ; macros expand away
-                     ;; calling a var whose value was computed (not literal data): any function
-                     ;; could run, e.g. a backend facade (def f (resolve …)) (S4, 2026-12-20)
-                     (and tn (= :call kind)
-                          (let [vi (var-info [(second tn) (nth tn 2)])]
-                            (and (:value-def? vi) (not (:value-literal? vi)))))
-                     (-> acc (add-edge node tn kind) (add-effect node :unknown/dispatch {:prim (second tn)}))
-                     tn (add-edge acc node tn kind)
-                     :else (reduce #(add-effect %1 node %2 {:prim (core-name to)}) acc
-                                   (cond-> (seed-effects to (if (= :call kind) n -1) (contains? #{:var :impl} ok))
-                                     ;; what swap! returns depends on the state it changes (P1-b)
-                                     (and (not discarded?) (reads-state-for-result? to)) (conj :state/read)))))
+                 (let [{:keys [edge effects]} (usage-effects index {:owner-kind ok :to to :kind kind :lang lang :n n :force? force?
+                                                                    :local? local? :literal? literal? :discarded? discarded?})]
+                   (reduce-kv #(add-effect %1 node %2 {:prim %3}) (cond-> acc edge (add-edge node edge kind)) (or effects {})))
                  acc))
              acc usages)
         acc (reduce
@@ -354,10 +370,10 @@
 (defn unknown? [e] (= "unknown" (namespace e)))
 
 (def read-effects
-  "Effects that change nothing: reading mutable state or the clock (design O10), the same
+  "Effects that change nothing: reading mutable state, settings or the clock (design O10), the same
   only within one run (:nondet/run), making a new reference type (:state/new). Safe to
   call, not deterministic (design §7.2, Frank 2026-12-22)."
-  #{:state/read :nondet :nondet/run :state/new})
+  #{:state/read :state/settings :nondet :nondet/run :state/new})
 
 (def result-neutral-effects
   "Effects that never decide what a function returns: logging, printing and changing
@@ -474,6 +490,66 @@
                           (for [[e fs] sources [f by] fs]
                             {:effect e :fqn f :by by :inherited-by (inheritors e f)})))}))
 
+;;; ---------------------------------------------------------------- side effects that may happen again
+
+(def ^:private repeat-matters
+  "Effects that do harm, or at least show, when they happen twice. Reading, the clock and
+  making an object don't: the attempt that counts is the last one."
+  #{:io/fs :io/net :io/process :io/console :io/log :state/write :state/define :concurrency :eval})
+
+(defn retries
+  "Calls of swap! and its kin (clj-codegraph.retries) whose function has side effects that
+  matter when it runs again: [{:op :fqn :lang :fv :row :col :effects {effect [who … by]}}].
+  :unclear? when the function, or a part of it, can't be seen; then :effects may be empty."
+  [db fvs {:keys [result index]}]
+  (let [facts (d/q '[:find ?u ?retry ?fv ?ok ?from ?to ?kind ?lang ?n ?force ?local ?literal ?gone
+                     :in $ [?fv ...]
+                     :where [?u :usage/fv ?fv] [?u :usage/retry ?retry] [?u :usage/owner-kind ?ok] [?u :usage/to ?to]
+                     [?u :usage/kind ?kind] [?u :usage/lang ?lang] [(get-else $ ?u :usage/from-fqn :none) ?from]
+                     [(get-else $ ?u :usage/arity -2) ?n] [(get-else $ ?u :usage/delay-force? false) ?force]
+                     [(get-else $ ?u :usage/local-only? false) ?local] [(get-else $ ?u :usage/pure-literal? false) ?literal]
+                     [(get-else $ ?u :usage/discarded? false) ?gone]]
+                   db fvs)
+        interops (d/q '[:find ?i ?retry ?fv ?ok ?from ?kind ?class ?method ?lang ?local
+                        :in $ [?fv ...]
+                        :where [?i :interop/fv ?fv] [?i :interop/retry ?retry] [?i :interop/owner-kind ?ok] [?i :interop/kind ?kind]
+                        [?i :interop/method ?method] [?i :interop/lang ?lang] [(get-else $ ?i :interop/class "") ?class]
+                        [(get-else $ ?i :interop/from-fqn :none) ?from] [(get-else $ ?i :interop/local-only? false) ?local]]
+                      db fvs)
+        params (d/q '[:find ?p ?retry ?fv ?ok ?from ?lang
+                      :in $ [?fv ...]
+                      :where [?p :param/fv ?fv] [?p :param/retry ?retry] [?p :param/owner-kind ?ok] [?p :param/lang ?lang]
+                      [(get-else $ ?p :param/from-fqn :none) ?from]]
+                    db fvs)
+        unclear (d/q '[:find ?fv ?ok ?from ?to ?lang ?row ?col
+                       :in $ [?fv ...]
+                       :where [?u :usage/fv ?fv] [?u :usage/retry-unclear? true] [?u :usage/owner-kind ?ok] [?u :usage/to ?to]
+                       [?u :usage/lang ?lang] [?u :usage/row ?row] [?u :usage/col ?col] [(get-else $ ?u :usage/from-fqn :none) ?from]]
+                     db fvs)
+        site (fn [fv ok from lang retry] {:retry retry :fv fv :owner-kind ok :from from :lang lang})
+        found (concat
+               (for [[_ retry fv ok from to kind lang n force? local? literal? discarded?] facts
+                     :let [{:keys [edge effects]} (usage-effects index {:owner-kind ok :to to :kind kind :lang lang :n n :force? force?
+                                                                        :local? local? :literal? literal? :discarded? discarded?})]
+                     [e chain] (concat (for [[e by] effects] [e [by]])
+                                       (for [e (keys (get-in result [edge :effects]))] [e (why-chain result edge e)]))]
+                 [(site fv ok from lang retry) e chain])
+               (for [[_ retry fv ok from kind class method lang local?] interops :when (not local?)
+                     e (interop-effects {:kind kind :class class :method method})]
+                 [(site fv ok from lang retry) e [(if (= :static kind) (symbol class method) (symbol "." method))]])
+               (for [[_ retry fv ok from lang] params] [(site fv ok from lang retry) :unknown/param []])
+               (for [[fv ok from to lang row col] unclear]
+                 [(site fv ok from lang (str (name to) " " row " " col)) :unknown/param []]))]
+    (for [[{:keys [retry fv owner-kind from lang]} es] (group-by first found)
+          :when (not= :comment owner-kind)
+          :let [[op row col] (str/split retry #" ")
+                effects (into (sorted-map) (for [[_ e chain] es :when (repeat-matters e)] [e chain]))
+                unclear? (boolean (some #(unknown? (second %)) es))]
+          :when (or (seq effects) unclear?)]
+      (cond-> {:op op :lang lang :fv fv :row (parse-long row) :col (parse-long col) :effects effects}
+        (symbol? from) (assoc :fqn from)
+        unclear? (assoc :unclear? true)))))
+
 ;;; ---------------------------------------------------------------- declarations and their context (P1-a)
 
 (def stale-declaration
@@ -550,9 +626,11 @@
   (let [t0 (System/nanoTime)
         facts (snapshot-facts db fvs)
         overrides (read-overrides db snap-id)
-        nodes (local-effects facts overrides)
+        index (index-facts facts)
+        nodes (local-effects facts index overrides)
         res (apply-declarations nodes)]
     {:result res
+     :index index ; for `retries`
      :graph nodes ; for `context`
      :nodes (count res)
      :overrides (count overrides)

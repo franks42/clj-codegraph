@@ -10,8 +10,8 @@
  {system-time #{:nondet}
   enable-console-print! #{:state/write} set-print-fn! #{:state/write} set-print-err-fn! #{:state/write}
   ;; dynamic vars, as in clojure.core.edn (Q10)
-  *print-fn* #{:state/read} *print-err-fn* #{:state/read} *print-newline* #{:state/read}
-  *target* #{:state/read} *clojurescript-version* #{:state/read}}
+  *print-fn* #{:state/settings} *print-err-fn* #{:state/settings} *print-newline* #{:state/settings}
+  *target* #{:state/settings} *clojurescript-version* #{:state/settings}}
 
  :pure
  [clj->js js->clj key->js array js-obj js-keys js-mod array-seq prim-seq array-index-of

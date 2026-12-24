@@ -8,6 +8,7 @@
             [clj-codegraph.mapkeys :as mapkeys]
             [clj-codegraph.params :as params]
             [clj-codegraph.results :as results]
+            [clj-codegraph.retries :as retries]
             [clj-codegraph.sigs :as sigs]
             [clojure.string :as str]
             [taoensso.trove :as log]))
@@ -101,6 +102,20 @@
         literal-formats (into #{} (mapcat params/literal-format-positions) eforms)
         ;; P1-b: calls whose value is thrown away
         discarded (into #{} (mapcat results/discarded-calls) eforms)
+        ;; what swap! and its kin may run more than once (clj-codegraph.retries): innermost first
+        retried (into [] (mapcat retries/analyze) eforms)
+        unclear-at (into #{} (comp (filter :unclear?) (map :pos)) retried)
+        ->span (fn [[r c er ec]] {:row r :col c :end-row er :end-col ec})
+        retry-spans (sort-by (comp span-size :span)
+                             (for [{:keys [op pos spans]} retried {nm :name :keys [span not-in]} spans]
+                               {:span (->span span) :name nm :not-in (map ->span not-in)
+                                :text (str op " " (first pos) " " (second pos))}))
+        retry-at (fn [p nm]
+                   (some #(when (and (contains-pos? (:span %) p)
+                                     (or (nil? (:name %))
+                                         (and (= (:name %) nm) (not-any? (fn [s] (contains-pos? s p)) (:not-in %)))))
+                            (:text %))
+                         retry-spans))
         core-target? (fn [t] (and (symbol? t) (#{"clojure.core" "cljs.core"} (namespace t))))
         local-only? (fn [target kind p]
                       (and (core-target? target)
@@ -141,6 +156,7 @@
                       (body-hash (:form top) (:name d)) (assoc :var/body-hash (body-hash (:form top) (:name d)))
                       sig (assoc :var/sig (pr-str sig))
                       (:test d) (assoc :var/test? true)
+                      (get-in d [:meta :dynamic]) (assoc :var/dynamic? true)
                       ;; ^{:effects #{…}} declares the var's local effects (design §7.4)
                       (set? (get-in d [:meta :effects])) (assoc :var/declared-effects (pr-str (get-in d [:meta :effects])))
                       (:deprecated d) (assoc :var/deprecated? true))))
@@ -210,6 +226,9 @@
                                   (discarded (pos-of u)))
                              (assoc :usage/discarded? true)
                              (or unknown? (nil? to)) (assoc :usage/unresolved? true)
+                             (retry-at (pos-of u) (str (:name u))) (assoc :usage/retry (retry-at (pos-of u) (str (:name u))))
+                             (and (core-target? target) (retries/retrying (name target)) (unclear-at (pos-of u)))
+                             (assoc :usage/retry-unclear? true)
                              ofqn (assoc :usage/from-fqn ofqn)
                              (and ofqn (= :var okind) (arity-of ofqn u)) (assoc :usage/from-arity (arity-of ofqn u))
                              (and ofqn (var-key-of [ofqn lang])) (assoc :usage/from-var (var-key-of [ofqn lang]))))))))
@@ -232,13 +251,16 @@
                                          :interop/method (str (:method-name u)) :interop/lang (lang-of u)
                                          :interop/row (:row u) :interop/col (:col u)}
                                         (owned "interop" u))
-                           (contains? local-calls [(:row u) (:col u)]) (assoc :interop/local-only? true)))
+                           (contains? local-calls [(:row u) (:col u)]) (assoc :interop/local-only? true)
+                           (retry-at [(:row u) (:col u)] nil) (assoc :interop/retry (retry-at [(:row u) (:col u)] nil))))
                        (for [u (:instance-invocations analysis)
                              :when (:name-row u)]
-                         (merge {:interop/kind :instance :interop/method (str (:method-name u))
-                                 :interop/lang (lang-of u)
-                                 :interop/row (:name-row u) :interop/col (:name-col u)}
-                                (owned "interop" u)))))
+                         (cond-> (merge {:interop/kind :instance :interop/method (str (:method-name u))
+                                         :interop/lang (lang-of u)
+                                         :interop/row (:name-row u) :interop/col (:name-col u)}
+                                        (owned "interop" u))
+                           (retry-at [(:name-row u) (:name-col u)] nil)
+                           (assoc :interop/retry (retry-at [(:name-row u) (:name-col u)] nil))))))
         ;; :unknown/param evidence (design §7.3)
         local-scopes (params/local-scopes (:locals analysis))
         call-at (into {} (for [u (:var-usages analysis) :when (and (:arity u) (:row u) (symbol? (:to u)))]
@@ -247,10 +269,11 @@
         param-hits (concat (params/call-position-hits (:local-usages analysis) exempt-for)
                            (mapcat #(params/walk-hits (:form %) local-scopes call-at) (filter :form forms)))
         params (vec (for [h param-hits]
-                      (merge {:param/name (symbol (str (:name h))) :param/rule (:rule h)
-                              :param/lang (or (:lang h) (if (= :cljc flang) :clj flang))
-                              :param/row (:row h) :param/col (:col h)}
-                             (owned "param" h))))
+                      (cond-> (merge {:param/name (symbol (str (:name h))) :param/rule (:rule h)
+                                      :param/lang (or (:lang h) (if (= :cljc flang) :clj flang))
+                                      :param/row (:row h) :param/col (:col h)}
+                                     (owned "param" h))
+                        (and (:row h) (retry-at [(:row h) (:col h)] nil)) (assoc :param/retry (retry-at [(:row h) (:col h)] nil)))))
         ;; map keys read and added (clj-codegraph.mapkeys), once per language
         mapkeys
         (vec (for [lang (if (= :cljc flang) [:clj :cljs] [flang])

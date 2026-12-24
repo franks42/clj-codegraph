@@ -26,7 +26,7 @@
     (fn [ctx]
       (testing "seed primitives"
         (is (= #{:state/read :state/write} (effs ctx "fx.core/deref-atom")))
-        (is (= #{:io/console :state/read} (effs ctx "fx.core/dyn")) "binding reads *err*, a dynamic var (Q10)"))
+        (is (= #{:io/console :state/settings} (effs ctx "fx.core/dyn")) "binding reads *err*, one of Clojure's settings"))
       (testing "pure code, including pure clojure.string calls"
         (is (= #{} (effs ctx "fx.core/uses-call")))
         (is (= [:pure :deterministic] (:views (entry ctx "fx.core/uses-call")))))
@@ -252,12 +252,12 @@
         (testing "sort of an object array argument is a documented exception"
           (is (= #{} (e "w-sort-array"))))
         (testing "the 2026-12-22 decisions"
-          (is (= #{:state/read} (e "d-format")) "the default locale")
+          (is (= #{:state/settings} (e "d-format")) "the default locale")
           (is (= #{} (e "d-format-hex")) "a literal with locale-free conversions")
           (is (= #{} (e "d-format-last")))
           (is (= #{} (e "d-string-value-of")) "other String methods stay pure")
           (doseq [f ["d-format-upper" "d-format-arg" "d-format-threaded" "d-string-format"]]
-            (is (= #{:state/read} (e f)) f))
+            (is (= #{:state/settings} (e f)) f))
           (is (= #{:state/new :concurrency} (e "d-new-atom")))
           (is (= #{:state/write :state/read} (e "d-local-atom")) "a local atom: no :state/new")
           (is (contains? (e "d-closure-atom") :state/new) "leaves through the closure")
