@@ -38,7 +38,9 @@ The idea doesn't depend on these two methods. Either could be replaced by a simi
 
 _Noise_ is the [Noise Protocol Framework](https://noiseprotocol.org/noise.html), a construction kit for secure protocols that Trevor Perrin began in 2013. WhatsApp and WireGuard use it. You pick a handshake pattern and the algorithms, and the name of the protocol says which: in `KKnoss`, each K means that one party's long-term public key is _known_ to the other beforehand, and `noss` that the `ss` step is left out, the one that combines both long-term keys. ML-KEM can't do that step.
 
-Why it's called _Noise_ isn't explained anywhere we looked. The likeliest reason is in [the first design, from February 2013](https://github.com/noiseprotocol/noise_spec/wiki/Noise-design/89afe6ef1c02ddc8a32df6fe5c709f4ac3683014): an encrypted file should be "indistinguishable from random", so to anyone without the key it's just noise. The noise inside ML-KEM is something else: small errors that hide its private key.
+The name was coined by Perrin, who worked on it with Moxie Marlinspike. The archives we looked at don't say what it refers to. It may be a play on _signal versus noise_. Or it may describe what an eavesdropper sees: [the first design, from February 2013](https://github.com/noiseprotocol/noise_spec/wiki/Noise-design/89afe6ef1c02ddc8a32df6fe5c709f4ac3683014), wanted encrypted files to be "indistinguishable from random", so without the key they're just noise. It isn't a nod to the Signal app, which got its name only in 2014.
+
+The noise inside ML-KEM is something else: small errors that hide its private key.
 
 The rest of this project's name says what was changed: _hybrid_ for the two methods, and _FlightDeck_ for the symmetric cipher that replaces Noise's own. It follows a Noise pattern, but can't talk to other Noise programs.
 
