@@ -19,7 +19,7 @@ Because both methods are used, each party needs two private keys of its own, and
 
 | What you see    | What's inside                                                                           |
 | --------------- | --------------------------------------------------------------------------------------- |
-| one private key | one secret of 32 bytes, from which both private keys are derived whenever they're needed |
+| one private key | one secret of 32 bytes, from which both key pairs are derived whenever they're needed   |
 | one public key  | the two public keys in a row, in a fixed format, so the other party can take them apart |
 
 There's a price for this simplicity: whoever steals that one secret has both private keys. Two methods protect against broken mathematics, not against theft.
