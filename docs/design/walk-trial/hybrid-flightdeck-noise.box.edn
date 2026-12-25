@@ -1,0 +1,122 @@
+;; A walk: the inside of one box of the handshake, the hybrid KEM X-Wing, in the project's own
+;; rebuild. Format and reasons: docs/design/walkthroughs.md. Claims tested by tools/walks/box.clj.
+{:id "box"
+ :project "hybrid-flightdeck-noise"
+ :title "What's inside a box"
+ :summary "X-Wing, the hybrid KEM: how X25519 and ML-KEM each give a secret, how a hash makes one out of the two, and what that protects against."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ :recorded
+ {:on "2026-12-24"
+  :commit "264676f"
+  :with "tools/walks/box.clj"
+  :scenario "one box of the X-Wing rebuild, with throwaway keys"
+  :states {:alice [] :bob []}
+  :order [hfn.xwing-rebuild/encapsulate-with hfn.xwing-rebuild/combine hfn.xwing-rebuild/decapsulate]}
+ :purpose
+ {"101" "In the handshake, every secret travels by means of a box with two locks. This walk opens one, `box-1`, and shows both locks, one of them with small numbers. You don't need to know any mathematics.\n\nPoint at a name to see what it means."
+  "201" "This follows `box-1` of [[walk:handshake|Alice and Bob agree on a secret]]: Alice makes it, and Bob opens it. `box-2` and `box-3` work the same way, with other keys.\n\nThe code is the project's own rebuild of X-Wing, made to learn from. The handshake itself uses libsodium's, which gives the same bytes."
+  "301" "X-Wing is ML-KEM-768 and X25519 side by side, with one SHA3-256 to join them. The join is where a hybrid can go wrong, so that gets a step of its own. The project's `xwing-rebuild.md` has the experiments behind it."
+  "ai" "X-Wing KEM in `hfn.xwing-rebuild` (experiment; protocol uses libsodium's, byte-identical). `Encaps(pk)`: `ct = ct_M ‖ ct_X`, `ss = SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)`. Names: `mlkem-…`/`x25519-…` prefix = the half. Claims tested by `tools/walks/box.clj`."}
+ :keys [{:name "pub-key-bob" :kind :public :means "Bob's long-term public key. Really two keys in a row: mlkem-pub-key-bob and x25519-pub-key-bob."}
+        {:name "priv-key-bob" :kind :private :means "Bob's long-term private key: 32 random bytes, from which both of his private keys are made."}
+        {:name "mlkem-pub-key-bob" :kind :public :means "The ML-KEM half of pub-key-bob, 1184 bytes."}
+        {:name "x25519-pub-key-bob" :kind :public :means "The X25519 half of pub-key-bob, 32 bytes."}
+        {:name "mlkem-priv-key-bob" :kind :private :means "Bob's private key for the ML-KEM lock. Made from priv-key-bob."}
+        {:name "x25519-priv-key-bob" :kind :private :means "Bob's private key for the X25519 lock. Made from priv-key-bob."}
+        {:name "eph-pub-key-box-1" :kind :public :means "The public half of an X25519 key pair that Alice makes just for box-1. It is the X25519 part of the box."}
+        {:name "eph-priv-key-box-1" :kind :private :means "The private half of the X25519 key pair made just for box-1. Destroyed as soon as the box is locked."}
+        {:name "box-1" :kind :box :means "What Alice sends so that Bob can calculate secret-1: mlkem-box-1 and eph-pub-key-box-1 in a row."}
+        {:name "mlkem-box-1" :kind :box :means "The ML-KEM part of box-1, 1088 bytes. Officially: the ML-KEM ciphertext."}
+        {:name "mlkem-secret-1" :kind :shared :means "The secret behind the ML-KEM lock. Alice and Bob each calculate it."}
+        {:name "x25519-secret-1" :kind :shared :means "The secret behind the X25519 lock. Alice and Bob each calculate it."}
+        {:name "secret-1" :kind :shared :means "The secret of the whole box: the two others, mixed with a hash. This is what goes into the pot of the handshake."}
+        {:name "box-2" :kind :box :means "The second box of the handshake. Bob locks it with Alice's ephemeral public key."}
+        {:name "box-3" :kind :box :means "The third box of the handshake. Bob locks it with Alice's long-term public key."}
+        {:name "secret-2" :kind :shared :means "The secret of box-2, made in the same way."}
+        {:name "secret-3" :kind :shared :means "The secret of box-3, made in the same way."}]
+ :key-names {}
+ :lanes [{:id :alice :name "Alice" :what "makes the box"}
+         {:id :bob :name "Bob" :what "opens it"}]
+ :steps
+ [{:id :two-locks :lane [:alice :bob] :short "Why two locks" :title "One box, two locks"
+   :given "Alice has the real `pub-key-bob`, and only Bob has `priv-key-bob`."
+   :has {:alice ["`pub-key-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`"]}
+   :text {"101" "Alice wants to share a fresh secret with Bob, and everyone can see what she sends. She uses a box with two locks, made in two very different ways:\n\n| Lock   | How long we know it          | What worries people                            |\n| ------ | ---------------------------- | ---------------------------------------------- |\n| X25519 | since 2006, and used a lot   | a large quantum computer would open it         |\n| ML-KEM | a standard since 2024        | it's new: maybe somebody finds a clever trick  |\n\nNobody has such a quantum computer yet. But someone can record a box today and wait. So Alice uses both. To get in, a thief has to open both locks.\n\nThis is the whole walk in one picture, from Alice's side:\n\n```keys\nX25519:  eph-priv-key-box-1 + x25519-pub-key-bob  ==>  x25519-secret-1 --+\n                                                                         +--  hash  ==>  secret-1\nML-KEM:  fresh randomness   + mlkem-pub-key-bob   ==>  mlkem-secret-1  --+\n```\n\nThe two locks work side by side, and neither uses anything from the other. Only at the end are their secrets mixed into one.\n\nA box is only a picture. You can't put a letter in it: it gives both sides a secret, and with a key made from that secret they seal their letters."
+          "201" "The official name for the box is a _KEM ciphertext_, from _key encapsulation mechanism_. A KEM does one thing: give the maker and the receiver the same fresh secret.\n\nX-Wing is two of them side by side. This is Alice's side; Bob has the same picture, with his private keys on the left:\n\n```keys\nX25519:  eph-priv-key-box-1 + x25519-pub-key-bob  ==>  x25519-secret-1 --+\n                                                                         +--  hash  ==>  secret-1\nML-KEM:  fresh randomness   + mlkem-pub-key-bob   ==>  mlkem-secret-1  --+\n```\n\nThe code runs one after the other, but neither uses anything from the other, so a weakness in one can't spread to the other.\n\n**Don't confuse it with NaCl's `box`.** That's an envelope with a message in it:\n\n|                          | The box in this walk         | NaCl's `box`                       |\n| ------------------------ | ---------------------------- | ---------------------------------- |\n| Official name            | KEM ciphertext               | authenticated encryption           |\n| Can you choose what's in | no, it only gives a secret   | yes, a message                     |\n| Shows who sent it        | no                           | yes, it uses the sender's private key |\n\nHere the message is the letter, which travels next to the box."
+          "301" "\"Record now, decrypt later\" is why post-quantum key exchange is urgent and post-quantum signatures are less so: a signature only has to hold at the moment it's checked.\n\nThe hybrid is a hedge in both directions. ML-KEM rests on structured lattices, X25519 on elliptic curves, and the two problems have little in common. NaCl's `box`, by the way, uses the `ss` of [[walk:dh|How two keys make one secret]]: both long-term key pairs. That's how it shows who the sender is."
+          "ai" "Threat: harvest-now-decrypt-later (breaks ECDH via Shor) vs. cryptanalysis of module lattices. Hybrid KEM: IND-CCA if either component holds (paper proof). Not `crypto_box`: no chosen plaintext, no sender authentication."}}
+
+  {:id :two-keys :lane :alice :move :next :short "Two keys in one" :title "Bob's public key is really two keys"
+   :in hfn.xwing-rebuild/encapsulate-with
+   :focus ["(split-at-byte \"an X-Wing public key\" pk mlkem-pk-bytes pk-bytes)"]
+   :names [["pk" "`pub-key-bob`"] ["mlkem-pk" "`mlkem-pub-key-bob`"] ["x25519-pk" "`x25519-pub-key-bob`"]]
+   :has {:alice ["`mlkem-pub-key-bob`" "`x25519-pub-key-bob`"]}
+   :text {"101" "Two locks need two keys. So `pub-key-bob` is really two public keys, stuck together. Alice cuts it in two: one key for each lock."
+          "201" "The two halves are simply in a row, and so are the two parts of the box that Alice will make:\n\n|           | Public key  | Box         | Secret |\n| --------- | ----------- | ----------- | ------ |\n| ML-KEM    | 1184 bytes  | 1088 bytes  | 32     |\n| X25519    | 32 bytes    | 32 bytes    | 32     |\n| together  | 1216 bytes  | 1120 bytes  | 32     |\n\nThe new lock takes nearly all the space. That is the price of ML-KEM: it's fast, but large."
+          "301" "Only the lengths are checked here. X25519 accepts nearly any 32 bytes as a public key, which will matter in step 7."
+          "ai" "`pk = pk_M(1184) ‖ pk_X(32)`; `ct = ct_M(1088) ‖ ct_X(32)`; `ss` = 32 bytes."}}
+
+  {:id :x25519-lock :lane :alice :move :continue :short "The first lock" :title "The first lock: X25519"
+   :in hfn.xwing-rebuild/encapsulate-with
+   :focus ["ct-x25519            (x25519-public x25519-sk)" "(x25519 x25519-sk x25519-pk)"]
+   :names [["x25519-sk" "`eph-priv-key-box-1`: fresh, for this box only"] ["ct-x25519" "`eph-pub-key-box-1`"] ["x25519-pk" "`x25519-pub-key-bob`"] ["ss-x25519" "`x25519-secret-1`"]]
+   :has {:alice ["`mlkem-pub-key-bob`" "`x25519-pub-key-bob`" "`eph-priv-key-box-1`" "`eph-pub-key-box-1`" "`x25519-secret-1`"]}
+   :text {"101" "Alice makes a brand-new key pair, just for this box. Her pair and `x25519-pub-key-bob` give a secret: `x25519-secret-1`. The public half, `eph-pub-key-box-1`, goes on the box, so that Bob can calculate the same secret.\n\nHow two people can calculate the same secret has a walk of its own: [[walk:dh|How two keys make one secret]]."
+          "201" "`x25519-public` calculates `eph-pub-key-box-1` from the private half, and `x25519` makes the secret. What the code calls the _ciphertext_ of X25519, `ct-x25519`, isn't encrypted at all. It's just that public key.\n\n[[walk:dh|How two keys make one secret]] explains the calculation, and what the X stands for."
+          "301" "Turning a Diffie-Hellman exchange into a KEM always goes like this: the fresh public key is the ciphertext. The other way round isn't possible. ML-KEM can't do \"my key pair with your public key\", which is why the whole protocol is built from boxes."
+          "ai" "DH as KEM: `e ← rand; ct_X = e·G; ss_X = X25519(e, pk_X)`."}}
+
+  {:id :small-numbers :lane [:alice :bob] :move :next :short "Nearly right" :title "The second lock, with small numbers"
+   :text {"101" "ML-KEM works with sums that are _nearly_ right. Here it is with small numbers, on a clock with 97 hours: after 96 comes 0 again. Everyone knows the 97 and the number 31.\n\n**Bob makes his keys.** His private number is 3. He calculates 31 × 3, and adds a little noise, 1. His public number is **94**.\n\n**Alice sends a \"yes\".** She picks a small number, 2, and some noise too:\n\n| Alice calculates                 | On the clock |\n| -------------------------------- | ------------ |\n| 31 × 2, plus noise 1             | **63**       |\n| 94 × 2, minus noise 1, plus 48   | **41**       |\n\nThe 48 means \"yes\". For a \"no\" she leaves it out.\n\n**Bob opens it.** He calculates 41 − 3 × 63, and that's **46** on the clock. It's not exactly 48, because of the noise. But it's near 48 and far from 0, so it must be \"yes\".\n\nA listener sees 94, 63 and 41, and doesn't know the 3."
+          "201" "Why the noise? Without it, Bob's public number would be exactly 31 × 3 = 93, and one division gives the 3 back. With noise, every sum is only nearly right.\n\nWith one small number you can still try all possibilities. The real thing uses hundreds of numbers at once, and nobody knows a fast way to find numbers that make all those sums nearly right. Not even for a quantum computer.\n\nBob can remove the big part of the sum, because he knows the private number. What's left is the noise, plus 48 for a yes. As long as the noise stays small, he can tell yes from no. In real ML-KEM, 256 of these yes-or-no answers make up 32 random bytes, and a hash of those gives the secret."
+          "301" "The small example is _learning with errors_ in one dimension. ML-KEM-768 works modulo 3329, with vectors of 3 polynomials of 256 coefficients each, so the private key has 768 small numbers. The structure is what makes the keys only about a kilobyte, and is also what a clever attack would have to use.\n\nThe number 31 stands for a matrix, which is made from a seed inside the public key. Reading the answer wrongly by bad luck is possible in principle, but the parameters make the chance about 2^-164."
+          "ai" "Toy LWE: q=97, a=31, s=3, e=1 → t=94; r=2, e1=1, e2=−1, m=1 → (63, 41); v − s·u = 46 ≈ 48. Real: Module-LWE, n=256, k=3, q=3329 (FIPS 203)."}}
+
+  {:id :mlkem-lock :lane :alice :move :continue :short "The box is ready" :title "Alice closes the second lock, and the box is ready"
+   :in hfn.xwing-rebuild/encapsulate-with
+   :focus ["{:keys [ciphertext shared-secret]} (mlkem-encapsulate mlkem-pk mlkem-randomness)" "(join ciphertext ct-x25519)"]
+   :names [["mlkem-pk" "`mlkem-pub-key-bob`"] ["ciphertext" "`mlkem-box-1`"] ["shared-secret" "`mlkem-secret-1`, later called `ss-mlkem`"] ["(join ciphertext ct-x25519)" "`box-1`"]]
+   :has {:alice ["`mlkem-box-1`" "`eph-pub-key-box-1`" "`x25519-secret-1`" "`mlkem-secret-1`"]}
+   :text {"101" "With `mlkem-pub-key-bob` and fresh random numbers, Alice makes the second lock. She gets two things: `mlkem-box-1`, which goes to Bob, and `mlkem-secret-1`, which she keeps.\n\nThe box is ready. It's nothing more than two parts in a row:\n\n```keys\n(join mlkem-box-1 eph-pub-key-box-1)  ==>  box-1\n```\n\nNeither of the two secrets is sent. The box holds only what Bob needs to calculate them."
+          "201" "`mlkem-encapsulate` returns the part for the box and the secret. `join` puts the two parts of the box in a row: 1088 bytes and 32 bytes.\n\nBoth locks use fresh randomness every time. So two boxes for the same `pub-key-bob` are different, and have different secrets."
+          "301" "The caller can pass the randomness in, which is only for tests. Used twice, it gives the same box and the same secret again. `encapsulate` is the function for normal use: it takes fresh randomness from libsodium.\n\nAt this point the two halves know nothing of each other. A thief who opens one lock has one secret. It's the next step that makes a hybrid out of them."
+          "ai" "`(ct_M, ss_M) = ML-KEM-768.Encaps(pk_M; m)`; `ct = ct_M ‖ ct_X`. Randomness injection for KATs only."}}
+
+  {:id :mix :lane :alice :move :call :parent :mlkem-lock :short "Mix the two" :title "Two secrets become one"
+   :in hfn.xwing-rebuild/combine
+   :focus ["(doseq [k inputs] (hasher-add! h (get values k)))" "(hasher-finish! h)"]
+   :names [["values" "the ingredients, by name: `mlkem-secret-1`, `x25519-secret-1` and three that aren't secret"] ["inputs" "which ingredients to take, and in which order"] ["h" "the hash, SHA3-256"]]
+   :has {:alice ["`box-1`" "`secret-1`"]}
+   :text {"101" "Now Alice stirs the two secrets together, and gets one:\n\n```keys\n(mix mlkem-secret-1 x25519-secret-1)  ==>   secret-1\nsecret-1                              =X=>  mlkem-secret-1\nsecret-1                              =X=>  x25519-secret-1\n```\n\nThe same ingredients always give the same `secret-1`. That's needed, or Bob would get another one. But you can't unstir it: nobody can get the two back out, not even Alice.\n\nAnd whoever misses one ingredient gets something completely different. That's what makes the two locks work together."
+          "201" "The mixing is a hash, SHA3-256. Two things that are easily confused:\n\n- **Deterministic:** the same input always gives the same result. Both sides need that.\n- **One-way:** you can't calculate the input from the result. Whoever finds `secret-1` still doesn't know the two secrets behind it.\n\nA hash is both. Nobody ever needs to go back: Bob doesn't take the two secrets out of `secret-1`, but calculates them from the box, and mixes them again.\n\n**A shared secret isn't a session key yet.** `x25519-secret-1` and `mlkem-secret-1` never encrypt anything. They're ingredients, used once in this hash and then destroyed. `secret-1` is an ingredient too, for the pot. The session keys, which encrypt the ordinary messages, come out only at the end of the handshake. In these walks a _secret_ is always an ingredient, and a _cek_ encrypts."
+          "301" "Why a hash, and not simply an XOR of the two? With XOR, someone who knows one of the secrets and can influence the other could steer the result, and nothing would tie it to this box and this key.\n\nWhat the argument needs from the hash is that its output looks random as long as one of the two secrets is unknown. That is an assumption about SHA3-256, and a widely accepted one."
+          "ai" "`ss = SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)`, 32 bytes; combiner as (dual-)PRF/random oracle. Fixed-length inputs → no length ambiguity."}}
+
+  {:id :more :lane :alice :move :continue :short "Three more" :title "Three more ingredients that aren't secret"
+   :in hfn.xwing-rebuild/combine
+   :focus ["inputs values"]
+   :names [["inputs" "`mlkem-secret-1`, `x25519-secret-1`, `eph-pub-key-box-1`, `x25519-pub-key-bob` and a label, in this order"]]
+   :text {"101" "Alice stirs in three more things, and none of them is secret: `eph-pub-key-box-1`, `x25519-pub-key-bob`, and a short label.\n\nWhy? The X25519 lock isn't picky. You can change a tiny thing on the outside of the box, and it still gives the same secret. Then two _different_ boxes would have the same `secret-1`, and nobody would notice the change. With the outside of the box in the mix, every change gives another secret."
+          "201" "X25519 ignores the highest bit of a public key. So flip that bit in `eph-pub-key-box-1`, and `x25519-secret-1` stays the same. We tried it:\n\n| In the mix                    | The bit is flipped on the way               |\n| ----------------------------- | ------------------------------------------- |\n| without `eph-pub-key-box-1`   | the **same** `secret-1` for a changed box   |\n| with it, as X-Wing does       | another `secret-1`                          |\n\n`x25519-pub-key-bob` is there for the same reason: it ties the secret to Bob's key. The label keeps X-Wing apart from other uses of the same hash.\n\nML-KEM is pickier. A change in `mlkem-box-1` already changes `mlkem-secret-1`, so that part doesn't have to go in."
+          "301" "This is the lesson of the project's rebuild: _a hybrid is more than two secrets hashed together._ A mix that forgets `eph-pub-key-box-1` passes every test of the kind \"do both sides agree\". Only a comparison with a known good version, or an experiment like this one, shows that something is missing.\n\nLeaving out ML-KEM's ciphertext is what makes X-Wing fast. It's allowed because ML-KEM checks its own ciphertext when it opens it. For another KEM that might not be true, so this recipe is for ML-KEM only.\n\nIn the handshake, `box-1` also goes into the fingerprint, so there a changed box is noticed in any case."
+          "ai" "X25519 masks the MSB of u and has non-canonical/low-order equivalents → `ss_X` doesn't bind `ct_X`, `pk_X`; hence both are hashed. ML-KEM is ciphertext-binding via FO re-encryption, hence `ct_M` omitted (X-Wing-specific argument). Label = `\\.//^\\`, 6 bytes."}}
+
+  {:id :open :lane :bob :move :message :short "Bob opens it" :title "Bob calculates the same two secrets"
+   :in hfn.xwing-rebuild/decapsulate
+   :focus ["(split-at-byte \"an X-Wing ciphertext\" ct mlkem-ct-bytes ct-bytes)" "(with-keys seed" "(mlkem-decapsulate mlkem-sk ct-mlkem)" "(x25519 x25519-sk ct-x25519)"]
+   :names [["seed" "`priv-key-bob`"] ["ct" "`box-1`"] ["ct-mlkem" "`mlkem-box-1`"] ["ct-x25519" "`eph-pub-key-box-1`"] ["mlkem-sk" "`mlkem-priv-key-bob`"] ["x25519-sk" "`x25519-priv-key-bob`"] ["ss-mlkem" "`mlkem-secret-1`"] ["ss-x25519" "`x25519-secret-1`"]]
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`box-1`" "`mlkem-secret-1`" "`x25519-secret-1`" "`secret-1`"]}
+   :branches [["Something in `box-1` was changed:" "Bob gets another `secret-1`, and nearly always no error. In the handshake, the next seal then doesn't open."]]
+   :text {"101" "Bob cuts the box in two, and opens each lock with the key that belongs to it. Then he stirs with the same recipe:\n\n```keys\n(open mlkem-priv-key-bob  mlkem-box-1)        ==>  mlkem-secret-1\n(open x25519-priv-key-bob eph-pub-key-box-1)  ==>  x25519-secret-1\n(mix mlkem-secret-1 x25519-secret-1)          ==>  secret-1\n```\n\nIt's the same `secret-1` that Alice has, though it was never sent. In the handshake it goes into the mixing pot next."
+          "201" "`priv-key-bob` is only 32 bytes, the `seed`. `with-keys` makes both private keys from it, every time they're needed. So Bob has one small thing to guard, although his public key has 1216 bytes.\n\nIt also means that the two locks don't help against theft: whoever steals `priv-key-bob` has both keys at once."
+          "301" "ML-KEM's opening has a check inside. Bob makes the box again from what he found in it, and compares. If it differs, he gets a secret that looks random but has nothing to do with Alice's. That's _implicit rejection_: no error, so an attacker can't learn anything from trying.\n\nThe seed is expanded with SHAKE256 to 96 bytes: 64 for the ML-KEM key pair, 32 for the X25519 private key."
+          "ai" "`SHAKE256(seed, 96)` → `(d‖z, sk_X)`; `ss_M = Decaps(sk_M, ct_M)` (FO, implicit rejection); `ss_X = X25519(sk_X, ct_X)`; same combiner. X25519 all-zero output → error."}}
+
+  {:id :one-broken :lane [:alice :bob] :move :next :short "One lock fails" :title "What if one of the locks is broken?"
+   :limits ["That one good lock is enough is a proof on paper. Our tests show that the parts work as described, not that X-Wing is secure."
+            "Two locks help against new mathematics and new computers, not against theft. `priv-key-bob` opens both."
+            "The rebuild shown here is for learning. The protocol uses libsodium's X-Wing."]
+   :text {"101" "Suppose somebody builds that quantum computer, and gets `x25519-secret-1` out of an old recording. They still miss `mlkem-secret-1`, so what they mix isn't `secret-1`:\n\n| What the thief has                       | Gets `secret-1`? |\n| ---------------------------------------- | ---------------- |\n| `x25519-secret-1`, but not the other     | no               |\n| `mlkem-secret-1`, but not the other      | no               |\n| both                                     | yes              |\n| `priv-key-bob`                           | yes              |\n\nSo it doesn't matter which lock turns out to be the weak one, as long as it isn't both.\n\nNow you've seen the inside of a box. The handshake uses three of them: [[walk:handshake|Alice and Bob agree on a secret]]."
+          "201" "The same idea comes back one level up. There, `secret-1`, `secret-2` and `secret-3` go into the pot, and whoever misses one of them misses the last key.\n\n| Mixing       | Ingredients                             | Protects when                     |\n| ------------ | --------------------------------------- | --------------------------------- |\n| in the box   | `mlkem-secret-1` and `x25519-secret-1`  | one of the two methods is broken  |\n| in the pot   | the secrets of the three boxes          | one of the private keys is stolen |\n\nSo six secrets are behind the last key of [[walk:handshake|Alice and Bob agree on a secret]]."
+          "301" "What the hybrid doesn't cover: this protocol has no signatures, so its authentication rests on the same boxes, and is hybrid too. In protocols that sign, a hybrid key exchange with a classical signature is still open to a quantum computer at the moment of the handshake, though not afterwards.\n\nThe classical half is X25519. Whether to keep such a half at all is a matter of debate, and government guidelines differ."
+          "ai" "Security: IND-CCA if ML-KEM-768 is IND-CCA, or if strong DH holds in the X25519 group (ROM). Tested here: substituting either component secret changes `ss`. Static key theft (`seed`) defeats both halves."}}]}

@@ -146,7 +146,7 @@ main:has(.walk) { max-width: 1400px; }
 .piece.fake { transform: translateY(6px); } .piece.fake path { fill: color-mix(in srgb, var(--effect) 18%, var(--bg)); stroke: var(--effect); }
 .piece.misfit { transform: translateY(6px) rotate(-6deg); } .piece.misfit path { fill: var(--effect); stroke: var(--bg); } .piece.misfit text { fill: var(--bg); }
 .piece.changed path { stroke: var(--used); stroke-width: 2.5; }
-.proofs { max-width: 100ch; margin-top: 8px; } .proofs .gain { margin: 4px 0; padding: 4px 12px; border-left: 4px solid var(--dim); }
+.proofs { grid-column: 1 / -1; max-width: 100ch; margin: 0 0 14px; } .puzzle + .proofs { margin-top: -6px; } .proofs .gain { margin: 4px 0; padding: 4px 12px; border-left: 4px solid var(--dim); }
 .proofs .given { border-color: var(--link); background: var(--panel); }
 .proofs .part, .proofs .done { border-color: var(--pure); } .proofs .fake, .proofs .misfit { border-color: var(--effect); }
 .proofs .status { color: var(--dim); } .proofs ul { margin: 2px 0; }

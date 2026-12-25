@@ -148,6 +148,15 @@ A step without `:in` has no code, such as the one with the goals.
 - A code block that starts with ```` ```keys ```` colours and explains the key names in it, for any walk with `:keys`.
 - `[[walk:ID|text]]` in a text links to another walk of the same project.
 
+**What's inside a box** (Frank, 2026-12-24: are the secrets of X25519 and ML-KEM mixed by a hash?). A walk of its own, 9 steps, linked from the handshake and from the Diffie-Hellman walk: `hybrid-flightdeck-noise.box.edn`.
+
+- It follows `box-1` through the project's own rebuild of X-Wing: two keys in one, both locks, the hash that joins them, and Bob's side.
+- **ML-KEM with small numbers,** on a clock with 97 hours: sums that are nearly right.
+- **Two levels of mixing:** two secrets inside each box, then the three results in the pot. The handshake walk says so too, at `box-1`.
+- **"Box" isn't NaCl's `box`** (Frank asked). It stands for a KEM ciphertext: you can't put a message in it, and it doesn't show who sent it.
+- Names: `mlkem-` and `x25519-` in front say which half, as in `x25519-secret-1`.
+- `tools/walks/box.clj` tests 13 claims with throwaway keys.
+
 **Mallory comes to visit** (Frank: the honest exchange first, 2026-12-24). A walk of its own, 8 steps, linked from the last step of the honest one: `hybrid-flightdeck-noise.mallory.edn`.
 
 - **First try:** Mallory changes one piece of the honest exchange. All attempts in one table, with who refuses and why.

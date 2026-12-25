@@ -59,7 +59,7 @@
     (is (= (filter (set (map :in steps)) order) (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
 
 (deftest an-exchange-is-well-formed
-  (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.handshake" "hybrid-flightdeck-noise.mallory"]
+  (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.box" "hybrid-flightdeck-noise.handshake" "hybrid-flightdeck-noise.mallory"]
           :let [{:keys [steps goals lanes pattern recorded]} (edn/read-string (slurp (str "docs/design/walk-trial/" w ".edn")))
                 goal? (set (map :id goals)) lane? (set (map :id lanes)) token? (set (mapcat #(map first (rest %)) pattern))
                 as-set (fn [x] (cond (nil? x) #{} (set? x) x (vector? x) (set x) :else #{x}))]]
@@ -90,7 +90,7 @@
     (is (= [4 3] [(:key mallory) (:key bob)]))))
 
 (deftest every-key-has-one-name
-  (doseq [w ["dh" "handshake" "mallory"]
+  (doseq [w ["dh" "box" "handshake" "mallory"]
           :let [{ks :keys :keys [key-names] :as walk} (edn/read-string (slurp (str "docs/design/walk-trial/hybrid-flightdeck-noise." w ".edn")))
                 known (set (map :name ks))
                 texts (filter string? (tree-seq coll? seq (select-keys walk [:summary :purpose :goals :steps :key-names])))
@@ -100,7 +100,7 @@
     (is (= numbered (disj (set (keys key-names)) :session)) "every recorded key has a name")
     (doseq [t texts]
       (testing t
-        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|mallory|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|wrong|\w+-to-\w+)|(?<![\w-])pot-(?:empty|wrong|\d+(?:\+\d+)*)" t))))
+        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-|mlkem-|x25519-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|mallory|box-\d)\b|(?<![\w-])(?:mlkem-|x25519-)?(?:box|secret|cek)-(?:\d+|wrong|\w+-to-\w+)|(?<![\w-])pot-(?:empty|wrong|\d+(?:\+\d+)*)" t))))
         (is (every? #(.exists (io/file (str "docs/design/walk-trial/hybrid-flightdeck-noise." % ".edn")))
                     (map second (re-seq #"\[\[walk:([^|\]]+)" t))) "a link goes to a walk")
         (is (nil? (re-find #"(?i)\bone-time (?:secret|public|private)? ?key|\bkey \d\b|\bsecret \d\b|(?:his|her|own) long-term key\b" t))
@@ -175,7 +175,7 @@
             (spit (io/file repo "src/fx/walked.clj") "(ns fx.walked)\n(defn b [x] (inc x))\n(defn a [x]\n  (b x))\n")
             (spit (io/file walks "w.edn")
                   (pr-str {:id "w" :project (last (str/split base #"/")) :title "A <walk>" :summary "s" :author "test"
-                           :steps '[{:id :a :title "Start" :in fx.walked/a :focus ["(b x)"] :text {"101" "Go."}}
+                           :steps '[{:id :a :title "Start" :in fx.walked/a :focus ["(b x)"] :given "sunny weather" :limits ["not for use"] :text {"101" "Go."}}
                                     {:id :b :title "Then" :in fx.walked/b :move :call :parent :a :focus ["(dec x)"] :text {"101" "On."}}
                                     {:id :c :title "Odd" :in fx.walked/a :move :call :parent :b :focus ["(b x)"] :text {"101" "Hm."}}]}))
             (Thread/sleep 1100)
@@ -184,6 +184,7 @@
                   times (fn [s] (count (re-seq (re-pattern s) body)))]
               (is (= 200 status))
               (is (str/includes? body "A &lt;walk&gt;"))
+              (is (= [1 1] [(times "sunny weather") (times "not for use")]) "shown without a puzzle too")
               (is (= 1 (times "The code graph has this call")))
               (is (= 1 (times "Nothing confirms this step")))
               (is (= 1 (times "has changed since this step")))

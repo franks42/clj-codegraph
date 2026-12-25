@@ -566,9 +566,23 @@
 (def ^:private piece-words
   {:open "not yet" :part "begun" :done "in place" :fake "Mallory's piece" :misfit "doesn't fit"})
 
-(defn- puzzle-html
-  "The goals as pieces of one puzzle, and what this step does to it."
+(defn- proofs-html
+  "What a step takes for granted, what it does to the pieces of the puzzle, if there is
+  one, and what stays open."
   [puzzle {:keys [given not-yet limits]}]
+  (when (or given not-yet limits (some :change puzzle))
+    [:div.proofs
+     (when given [:p.gain.given [:strong "What must be true beforehand: "] (inline given)])
+     (for [{:keys [name status change]} puzzle :when change]
+       [:p {:class (str "gain " (clojure.core/name status))}
+        [:strong name] [:span.status " " (piece-words status) ". "] (inline change)])
+     (when not-yet [:p.gain.open [:strong "Not proven yet: "] (inline not-yet)])
+     (when limits [:div.gain.open [:strong (if (seq puzzle) "What the finished puzzle doesn't give you" "What to keep in mind")]
+                   [:ul (for [l limits] [:li (inline l)])]])]))
+
+(defn- puzzle-html
+  "The goals as pieces of one puzzle."
+  [puzzle]
   (let [w 192 h 74 n (count puzzle) gap 18
         ;; pieces close up when both neighbours are in place
         xs (vec (reductions (fn [x [a b]] (+ x w (if (= :done (:status a) (:status b)) 0 gap))) 0 (partition 2 1 puzzle)))]
@@ -586,16 +600,7 @@
                            (if first? " Z" " V47 A12 12 0 1 0 0 27 Z"))}]
            [:text {:class "piece-name" :x cx :y y0}
             (for [[j l] (map-indexed vector lines)] [:tspan {:x cx :dy (if (zero? j) 0 16)} (str/trim l)])]
-           [:text {:class "piece-status" :x cx :y 61} (piece-words status)]]])]]
-     (when (or given not-yet limits (some :change puzzle))
-       [:div.proofs
-        (when given [:p.gain.given [:strong "What must be true beforehand: "] (inline given)])
-        (for [{:keys [name status change]} puzzle :when change]
-          [:p {:class (str "gain " (clojure.core/name status))}
-           [:strong name] [:span.status " " (piece-words status) ". "] (inline change)])
-        (when not-yet [:p.gain.open [:strong "Not proven yet: "] (inline not-yet)])
-        (when limits [:div.gain.open [:strong "What the finished puzzle doesn't give you"]
-                      [:ul (for [l limits] [:li (inline l)])]])])]))
+           [:text {:class "piece-status" :x cx :y 61} (piece-words status)]]])]]]))
 
 (defn- pattern-html
   "The protocol in its own notation, with the part this step is about marked."
@@ -651,7 +656,8 @@
   [{:keys [pattern key-names]} {:keys [id number title in ns move text branches carrying stack evidence code times helpers
                                        puzzle parties token sees attacks names] :as step}]
   [:article.step {:class (when-not in "no-code") :id (str "step-" number) :data-ns (str ns) :data-id (name id)}
-   (when (seq puzzle) (puzzle-html puzzle step))
+   (when (seq puzzle) (puzzle-html puzzle))
+   (proofs-html puzzle step)
    [:div.step-text
     (when pattern (pattern-html pattern token))
     [:p.not-101.stack (interpose [:span.sep "›"] (for [f stack] [:span {:title (str f)} (name f)]))]
