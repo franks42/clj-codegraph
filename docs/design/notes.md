@@ -870,17 +870,23 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 - **Recorder limit:** `cg-record` drafts far too many steps when a project has a generated C binding, and the drafting step got stuck on the whole handshake. Not fixed.
 - **Surprise:** inline styles don't work on the page, because its security policy blocks them. Use classes.
 
-## A test run can break the daemon's database connection (2026-12-24, cause found, not fixed)
+## A test run can break the daemon's database connection (2026-12-24, fixed)
 
 - **What happened:** at 18:28 every read and write of the daemon failed with "Invalid argument" from LMDB, until a restart. No data was lost.
 - **Cause:** on macOS, LMDB locks with System V semaphores. Their key is made from the lock file's device and the last 16 bits of its inode number. A second database with the same 16 bits gets the same semaphore, and deletes it when it closes. The first database then fails.
 - **Shown** with two throwaway databases whose lock files share the 16 bits: closing one breaks the other, with the same error. Closing one with another key doesn't. The daemon's key, as calculated, was missing from `ipcs -s` and came back with the restart.
 - **Likely trigger:** our test suite, which was running then and opens and closes many temporary databases. Not proven, because those files were deleted.
 - **How likely:** about 1 in 65,536 for each new database, so rare, but any program that uses LMDB on this Mac can do it.
+- **Fixed, in three parts** (`src/clj_codegraph/lmdb.clj`, `server.clj`, `logdb.clj`):
+  - A new database of ours gets a lock file whose key no semaphore on the computer uses (`ipcs -s`). LMDB keeps a lock file that is already there.
+  - After an error that may come from the database, the daemon tries an empty write, 3 times. If all fail, it exits with code 75, and `cg-daemon` starts a new one.
+  - The log database closes and opens again by itself, and writes the events that failed once more.
+- **Tried for real:** a separate daemon with its own home folder, whose semaphore was deleted. The request failed, the daemon ended with 75, and 13 s later a new one answered and indexed the change.
+- **Surprise:** with the semaphore gone, some reads go on working while every write fails. That's why the check writes.
+- **Not covered:** a database that already exists keeps its lock file, so another program could still take away the daemon's semaphore. Then the restart helps.
 
 ## Open questions
 
-- **The daemon's lost semaphore (raised 2026-12-24).** Two small fixes are possible: when a new database is created, check its lock file against the daemon's and make another one if they share a key; and let the daemon exit when its database keeps failing this way, so that its supervisor restarts it. Suggestion: both. See "A test run can break the daemon's database connection".
 - **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
   - **Can throw** (partial): report explicit throws with their place and condition, and otherwise "no throw found", never "total". Agreed as the next property in outline; not started. For Clojure, "accepts nil" is a useful special case: `(first nil)` is fine, `(inc nil)` throws.
   - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`. _Done for `swap!`, `swap-vals!`, `alter` and `commute` (2026-12-23), see "Settings apart from state". Not started: `memoize` and `fold`, which the three repos don't use._
@@ -959,6 +965,7 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 
 ## Decisions
 
+- 2026-12-24: a new database avoids semaphore keys in use, and the daemon exits for a restart when its database can't be written any more. Why: on macOS another database can delete its semaphore (Frank agreed to both).
 - 2026-12-24: a walk through a protocol starts with its goals and prerequisites, and shows what is proven at each step as a puzzle (Frank). Why: the goals are only reached together, with the last message. First the honest exchange; the attacker gets a walk later.
 - 2026-12-24: a walk gives every key one name, used at all levels: `[eph-](pub|priv)-key-OWNER` for key pairs, `cek-N` for shared content-encryption keys (Frank asked for clear names and suggested `cek`). Why: "long-term key", "secret key" and "key 1" got mixed up, and the code's `sk` is a different key on each side.
 - 2026-12-23: reading settings (`pr-str`, `format`, `isa?` and the like) gets its own label, `:state/settings`, apart from `:state/read` (Frank). Why: "reads state" should point to real program state. Changes the decisions of 2026-12-22 on `pr-str`, `satisfies?`, `format` and `*out*`; they still aren't pure.

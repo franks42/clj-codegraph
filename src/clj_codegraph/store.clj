@@ -2,7 +2,8 @@
   "Datalevin store: schema, the single committer, put-if-absent file versions,
   snapshots (immutable commit snapshots; CAS-updated worktree snapshots), and
   provenance records (design §6.1, §6.3, §6.4)."
-  (:require [datalevin.core :as d]
+  (:require [clj-codegraph.lmdb :as lmdb]
+            [datalevin.core :as d]
             [taoensso.trove :as log]))
 
 (def schema
@@ -185,7 +186,7 @@
    :review/notes     {:db/valueType :db.type/string}
    :review/created-at {:db/valueType :db.type/long}})
 
-(defn open [dir] (d/get-conn dir schema))
+(defn open [dir] (d/get-conn (lmdb/prepare! dir) schema))
 (defn close [conn] (d/close conn))
 (defn now [] (System/currentTimeMillis))
 
@@ -196,6 +197,15 @@
 (defn commit! [conn tx-data]
   (locking committer
     (d/transact! conn tx-data)))
+
+(defn writable?
+  "Can the database still be written? Tries an empty write, up to 3 times. Reads aren't
+  enough: they can go on working when LMDB's semaphore is gone (clj-codegraph.lmdb)."
+  [conn]
+  (loop [attempt 1]
+    (cond (try (commit! conn []) true (catch Throwable _ false)) true
+          (< attempt 3) (do (Thread/sleep 200) (recur (inc attempt)))
+          :else false)))
 
 ;;; File versions: put-if-absent
 

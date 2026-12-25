@@ -9,7 +9,8 @@
   - Correlation ids pulled out of an event's :data into their own indexed
     attributes: :req-id :job :snap :client :op :fqn :ms.
   - The EDN-lines file (clj-codegraph.telemetry) stays as the fallback."
-  (:require [clojure.edn :as edn]
+  (:require [clj-codegraph.lmdb :as lmdb]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [datalevin.core :as d])
@@ -96,7 +97,7 @@
            :done (promise)}
         conn-for (fn [week]
                    (or (get @(:conns h) week)
-                       (let [c (d/get-conn (str dir "/" week) schema {:validate-data? false})]
+                       (let [c (d/get-conn (lmdb/prepare! (str dir "/" week)) schema {:validate-data? false})]
                          (swap! (:conns h) assoc week c)
                          (prune! dir retention-weeks week)
                          c)))]
@@ -110,7 +111,13 @@
               (.drainTo ^LinkedBlockingQueue (:queue h) batch 999)
               (doseq [[week evs] (group-by (comp week-of :ts) batch)]
                 (try
-                  (d/transact! (conn-for week) (mapv ->tx evs))
+                  (let [write! #(d/transact! (conn-for week) (mapv ->tx evs))]
+                    (try (write!)
+                         (catch Throwable _ ; perhaps the semaphore is gone: a fresh connection makes a new one
+                           (when-let [c (get @(:conns h) week)]
+                             (swap! (:conns h) dissoc week)
+                             (try (d/close c) (catch Throwable _)))
+                           (write!))))
                   (swap! (:written h) + (count evs))
                   (catch Throwable e
                     (binding [*out* *err*] (println "logdb: batch failed:" (ex-message e)))))))

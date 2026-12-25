@@ -60,6 +60,37 @@
   (let [ctx (snapshot-context db snap-id)]
     (assoc ctx :effects (delay (cached-effects db (:snap ctx) (:fvs ctx))))))
 
+;;; ---------------------------------------------------------------- health
+
+(def broken-exit-code 75)
+
+(defn- exit-broken!
+  "The database can't be written any more, and opening it again helps: exit, and let the
+  supervisor (cg-daemon) start a new daemon. Closing normally may take 20 s at most."
+  []
+  (doto (Thread. ^Runnable (fn [] (Thread/sleep 20000) (.halt (Runtime/getRuntime) broken-exit-code)))
+    (.setDaemon true) (.start))
+  (System/exit broken-exit-code))
+
+(defn- maybe-database?
+  "Could this error come from the database? Our own errors have a :type; Datalevin's have
+  none, or one such as :lmdb/read-transaction."
+  [e]
+  (let [t (:type (ex-data e))]
+    (or (nil? t) (and (keyword? t) (= "lmdb" (namespace t))))))
+
+(defn- check-after!
+  "After an error that may come from the database: is it still writable?
+  If not, call on-broken, once. In the background, so the client gets its answer."
+  [{:keys [conn health on-broken]} e]
+  (when (and health (maybe-database? e) (compare-and-set! health :ok :checking))
+    (future
+      (if (store/writable? conn)
+        (reset! health :ok)
+        (do (reset! health :broken)
+            (log/log! {:level :error :id ::database-broken :data {:error (ex-message e)}})
+            (on-broken))))))
+
 ;;; ---------------------------------------------------------------- jobs
 
 (defn job-key
@@ -169,6 +200,7 @@
                            n (assoc :total n))})
         {:ok result :ms (ms) :req-id req-id})
       (catch Exception e
+        (check-after! state e)
         (let [data (ex-data e)]
           (log/log! {:level (if (#{:timeout} (:type data)) :warn :info) :id ::request-failed
                      :data {:req-id req-id :op (:op req) :ms (ms) :error (ex-message e) :type (:type data)}})
@@ -186,11 +218,15 @@
 
 (defn start!
   "Serve on a Unix socket until the process exits. With :background? returns
-  {:server channel :queue q} (for tests)."
-  [conn sock-path & {:keys [background?]}]
+  {:server channel :queue q :state s} (for tests; s is what `handle` takes). on-broken is called when the database can't be
+  written any more; the default ends the process, but not with :background?."
+  [conn sock-path & {:keys [background? on-broken]}]
   (let [f (java.io.File. ^String sock-path)
-        queue (jobs/start! (jobs/create #(run-index-job conn %) job-key))
-        state {:conn conn :queue queue}]
+        health {:conn conn :health (atom :ok) :on-broken (or on-broken (if background? (fn []) exit-broken!))}
+        run-job (fn [opts] (try (run-index-job conn opts)
+                                (catch Throwable e (check-after! health e) (throw e))))
+        queue (jobs/start! (jobs/create run-job job-key))
+        state (assoc health :queue queue)]
     (.mkdirs (.getParentFile f))
     (.delete f)
     (let [srv (doto (ServerSocketChannel/open StandardProtocolFamily/UNIX)
@@ -207,4 +243,4 @@
                                        (log/log! {:level :warn :id ::connection-error :data {:error (ex-message e)}}))))
                         (recur)))))]
       (log/log! {:level :info :id ::listening :data {:socket sock-path}})
-      (if background? (do (future (loop!)) {:server srv :queue queue}) (loop!)))))
+      (if background? (do (future (loop!)) {:server srv :queue queue :state state}) (loop!)))))
