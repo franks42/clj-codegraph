@@ -132,6 +132,27 @@
                         (failure (fn [] (h/read-message2! x (change (h/write-message2! y (utf8 "hi"))))))))]
        (= (repeat 4 auth-failed)
           (map refused? [#(replace-at % 0 (box alice)) #(replace-at % 1120 (box alice)) #(flip % 2280) (constantly m2)])))
+     "Mallory writes a whole message 2 without secret-1: Alice refuses. With secret-1 it would work"
+     (let [attempt (fn [secret-1-of] ; a fresh conversation, and an answer made for exactly that one
+                     (let [x (initiator alice bob) m1 (h/write-message1! x (utf8 "x")) sym (#'h/init-symmetric)
+                           part (fn [from to] (java.util.Arrays/copyOfRange ^bytes m1 (int from) (int to)))
+                           eph-pk (part 0 1216) box-1 (part 1216 2336)
+                           box-2 (na/xwing-encapsulate eph-pk) box-3 (na/xwing-encapsulate (:pk alice))
+                           m2 (try
+                                (doseq [k [(:pk alice) (:pk bob)]] (#'h/mix-hash! sym k :premsg))
+                                (doseq [p [eph-pk box-1]] (#'h/mix-hash! sym p :msg))
+                                (#'h/mix-key! sym (secret-1-of box-1))
+                                (doseq [p [(part 2336 (count m1)) (:ciphertext box-2)]] (#'h/mix-hash! sym p :msg))
+                                (#'h/mix-key! sym (:shared-secret box-2))
+                                (let [c3 (#'h/encrypt-and-hash! sym (:ciphertext box-3))]
+                                  (#'h/mix-key! sym (:shared-secret box-3))
+                                  (#'h/concat-bytes (:ciphertext box-2) c3 (#'h/encrypt-and-hash! sym (utf8 "I'm Bob"))))
+                                (finally (#'h/wipe-symmetric! sym)))]
+                       (try (text (h/read-message2! x m2)) (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))]
+       (= ["I'm Bob" auth-failed auth-failed]
+          [(attempt #(na/xwing-decapsulate (:sk bob) %))
+           (attempt (fn [_] (na/random-bytes 32)))
+           (attempt #(na/xwing-decapsulate (:sk mallory) %))]))
      "Mallory changes or repeats Alice's last message: Bob refuses, and the real one still works"
      (let [x (initiator alice bob) y (responder bob alice)
            _ (h/read-message1! y (h/write-message1! x (utf8 "x")))
@@ -139,6 +160,26 @@
            sx (h/split! x) sy (h/split! y) t (h/session-encrypt! sx (utf8 "me"))]
        (= [auth-failed "me" auth-failed]
           [(failure #(h/session-decrypt! sy (flip t 0))) (text (h/session-decrypt! sy t)) (failure #(h/session-decrypt! sy t))]))
+     "a lost or damaged message stops only its own direction, and sending the same one again repairs it"
+     (let [x (initiator alice bob) y (responder bob alice)
+           _ (h/read-message1! y (h/write-message1! x (utf8 "x")))
+           _ (h/read-message2! x (h/write-message2! y (utf8 "hi")))
+           sx (h/split! x) sy (h/split! y)
+           [t1 t2 t3] (mapv #(h/session-encrypt! sx (utf8 %)) ["one" "two" "three"])
+           open (fn [s t] (try (text (h/session-decrypt! s t)) (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+       (= ["one" auth-failed auth-failed "hello" "two" "three"]
+          [(open sy t1) (open sy t3) (open sy (flip t2 0)) (open sx (h/session-encrypt! sy (utf8 "hello"))) (open sy t2) (open sy t3)]))
+     "a text sealed again instead of the lost message doesn't open"
+     (let [x (initiator alice bob) y (responder bob alice)
+           _ (h/read-message1! y (h/write-message1! x (utf8 "x")))
+           _ (h/read-message2! x (h/write-message2! y (utf8 "hi")))
+           sx (h/split! x) sy (h/split! y)]
+       (h/session-encrypt! sx (utf8 "one"))
+       (= auth-failed (failure #(h/session-decrypt! sy (h/session-encrypt! sx (utf8 "one"))))))
+     "a damaged handshake message ends that handshake: the good one is refused too, and a new Bob opens it"
+     (let [y (responder bob alice)]
+       (= [auth-failed ::h/out-of-order "pay the plumber 100"]
+          [(failure #(h/read-message1! y (flip m1 5))) (failure #(h/read-message1! y m1)) (text (h/read-message1! (responder bob alice) m1))]))
      "with the wrong public key for Bob, Alice completes the exchange with the wrong person"
      (let [x (initiator alice mallory) y (responder mallory alice)] ; Alice was told that this key is Bob's
        (h/read-message1! y (h/write-message1! x (utf8 "x")))

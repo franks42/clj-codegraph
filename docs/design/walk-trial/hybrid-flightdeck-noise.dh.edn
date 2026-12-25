@@ -21,6 +21,7 @@
         {:name "priv-key-alice" :kind :private :means "Alice's long-term private key: a random number. Only Alice has it."}
         {:name "pub-key-bob" :kind :public :means "Bob's long-term public key. Everyone may know it. Computed from priv-key-bob."}
         {:name "priv-key-bob" :kind :private :means "Bob's long-term private key: a random number. Only Bob has it."}
+        {:name "pub-key-mallory" :kind :public :means "The public key of somebody else, who says that it's Bob's."}
         {:name "eph-pub-key-alice" :kind :public :means "The public half of Alice's ephemeral key pair. She sends it to Bob."}
         {:name "eph-priv-key-alice" :kind :private :means "The private half of Alice's ephemeral key pair. She destroys it as soon as she has the secret."}
         {:name "eph-pub-key-bob" :kind :public :means "The public half of Bob's ephemeral key pair. He sends it to Alice."}

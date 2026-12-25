@@ -59,7 +59,7 @@
     (is (= (filter (set (map :in steps)) order) (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
 
 (deftest an-exchange-is-well-formed
-  (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.handshake" "later/hybrid-flightdeck-noise.mallory"]
+  (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.handshake" "hybrid-flightdeck-noise.mallory"]
           :let [{:keys [steps goals lanes pattern recorded]} (edn/read-string (slurp (str "docs/design/walk-trial/" w ".edn")))
                 goal? (set (map :id goals)) lane? (set (map :id lanes)) token? (set (mapcat #(map first (rest %)) pattern))
                 as-set (fn [x] (cond (nil? x) #{} (set? x) x (vector? x) (set x) :else #{x}))]]
@@ -82,8 +82,15 @@
             (is (apply = (map last (vals (:states recorded))))))
         (is (empty? (done end)) "Mallory completes nothing, and the walk without goals has nothing to complete")))))
 
+(deftest mallory-has-the-right-fingerprint-and-the-wrong-key
+  (let [{:keys [steps lanes recorded]} (edn/read-string (slurp "docs/design/walk-trial/hybrid-flightdeck-noise.mallory.edn"))
+        i (first (keep-indexed (fn [i s] (when (= :misfit (:id s)) i)) steps))
+        [mallory bob] (nth (#'model/held lanes (:states recorded) steps) i)]
+    (is (= (:h mallory) (:h bob)) "what the text says about the table is in the table")
+    (is (= [4 3] [(:key mallory) (:key bob)]))))
+
 (deftest every-key-has-one-name
-  (doseq [w ["dh" "handshake"]
+  (doseq [w ["dh" "handshake" "mallory"]
           :let [{ks :keys :keys [key-names] :as walk} (edn/read-string (slurp (str "docs/design/walk-trial/hybrid-flightdeck-noise." w ".edn")))
                 known (set (map :name ks))
                 texts (filter string? (tree-seq coll? seq (select-keys walk [:summary :purpose :goals :steps :key-names])))
@@ -93,7 +100,7 @@
     (is (= numbered (disj (set (keys key-names)) :session)) "every recorded key has a name")
     (doseq [t texts]
       (testing t
-        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|\w+-to-\w+)|(?<![\w-])pot-(?:empty|\d+(?:\+\d+)*)" t))))
+        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|mallory|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|wrong|\w+-to-\w+)|(?<![\w-])pot-(?:empty|wrong|\d+(?:\+\d+)*)" t))))
         (is (every? #(.exists (io/file (str "docs/design/walk-trial/hybrid-flightdeck-noise." % ".edn")))
                     (map second (re-seq #"\[\[walk:([^|\]]+)" t))) "a link goes to a walk")
         (is (nil? (re-find #"(?i)\bone-time (?:secret|public|private)? ?key|\bkey \d\b|\bsecret \d\b|(?:his|her|own) long-term key\b" t))

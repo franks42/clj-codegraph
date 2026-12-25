@@ -128,7 +128,7 @@ cd ~/Development/hybrid-flightdeck-noise && ../clj-codegraph/bin/cg-browse
 
 A step without `:in` has no code, such as the one with the goals.
 
-**What is checked:** `tools/walks/kknoss.clj` runs the handshake with throwaway keys. It records the state of both sides after each operation, and tests 18 claims the texts make. For example: with both long-term keys and a recording, message 2 still can't be opened. It never prints keys. It doesn't show that the protocol is secure, and no tool checks the sentences themselves.
+**What is checked:** `tools/walks/kknoss.clj` runs the handshake with throwaway keys. It records the state of both sides after each operation, and tests 22 claims the texts make. For example: with both long-term keys and a recording, message 2 still can't be opened. It never prints keys. It doesn't show that the protocol is secure, and no tool checks the sentences themselves.
 
 **Why all the tricks** (Frank, 2026-12-24). The walk says what each one is for, not only how it works:
 
@@ -136,6 +136,7 @@ A step without `:in` has no code, such as the one with the goals.
 - **At the first seal**, 201: `mix-key!` and `mix-hash!` side by side, because they're easily confused.
 - **At the final keys** ("Two final keys, and the leftovers are destroyed"): a look back at boxes, burned keys, mixing, two kinds of locks, and the box that is wrapped twice.
 - **What the fingerprint is** ("Start from what both already know", 201): of the conversation, not of a key. And at the pot: why it starts without a secret.
+- **What if a message gets lost** (last step): the session stays as it was, and sending the same sealed message again repairs it. The protocol checks the order but can't repair it, so it needs something like TCP underneath.
 
 **How two keys make one secret** (Frank, 2026-12-24: novices often don't grasp how Diffie-Hellman works). A walk of its own, 12 steps, linked from the handshake: `hybrid-flightdeck-noise.dh.edn`.
 
@@ -147,7 +148,12 @@ A step without `:in` has no code, such as the one with the goals.
 - A code block that starts with ```` ```keys ```` colours and explains the key names in it, for any walk with `:keys`.
 - `[[walk:ID|text]]` in a text links to another walk of the same project.
 
-**Mallory comes later** (Frank: the honest exchange first). That walk is written and tested, but not listed: `docs/design/walk-trial/later/`. In it Mallory's pieces fit for a surprisingly long time, until one doesn't.
+**Mallory comes to visit** (Frank: the honest exchange first, 2026-12-24). A walk of its own, 8 steps, linked from the last step of the honest one: `hybrid-flightdeck-noise.mallory.edn`.
+
+- **First try:** Mallory changes one piece of the honest exchange. All attempts in one table, with who refuses and why.
+- **Second try:** they write a whole message 1 themselves. That fits for a surprisingly long time, until `box-3`.
+- **What it teaches:** a seal needs the right key and the right fingerprint. With another key in the place of `eph-pub-key-alice`, the key is right and the fingerprint wrong; at the end it's the other way round (`cek-wrong`).
+- Same key names as in the honest walk, plus `eph-pub-key-mallory`, `secret-wrong`, `pot-wrong` and `cek-wrong`.
 
 **The recorder isn't ready for this:** `cg-record` gave 184 steps for message 1 alone, mostly from the generated C binding, and got stuck drafting the whole handshake. It needs a way to skip such namespaces.
 
@@ -161,7 +167,7 @@ A step without `:in` has no code, such as the one with the goals.
 ## Open questions
 
 - **The puzzle (2026-12-24):** is it clear at each step why a piece is only "begun"? And is 18 steps too many for 101? (One was added for the key names.)
-- **Mallory (2026-12-24):** as a walk of their own, as written now, or as a switch on the honest walk that swaps pieces?
+- **Mallory (2026-12-24):** ~~as a walk of their own, as written now, or as a switch on the honest walk that swaps pieces?~~ Now a walk of their own, linked from the honest one. Is the table of single changes clear enough, or should each be a small walk with pictures?
 1. Does stepping through it make signing clearer to you than the explanations of `signet.vault` did? What's missing or in the way?
 2. Is the picture right as lanes over time, or did you have something else in mind for 101?
 3. Which should come next: recording as a tool, a second scenario, or a second operation (say, verifying)?

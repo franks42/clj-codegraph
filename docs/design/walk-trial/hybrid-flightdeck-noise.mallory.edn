@@ -1,0 +1,201 @@
+;; A walk: the attack on the handshake, step by step through the code. See
+;; hybrid-flightdeck-noise.handshake.edn for the honest exchange and where :recorded comes from.
+{:id "mallory"
+ :project "hybrid-flightdeck-noise"
+ :title "Mallory pretends to be Alice"
+ :summary "Mallory replaces pieces of the puzzle with their own. It works for a surprisingly long time, until the piece that doesn't fit."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ :recorded
+ {:on "2026-12-24",
+  :commit "264676f",
+  :with "tools/walks/kknoss.clj",
+  :scenario "a forged message 1",
+  :states
+  {:mallory
+   [{:h "6f30ba"}
+    {:h "3c1cde"}
+    {:h "8b769e"}
+    {:h "4dc5eb"}
+    {:h "4838c1"}
+    {:h "4838c1", :key 1}
+    {:h "e2f620", :key 1}
+    {:h "db5a8e", :key 1}
+    {:h "db5a8e", :key 2}
+    {:h "b8c765", :key 2}
+    {:h "b8c765", :key 4}],
+   :bob
+   [{:h "6f30ba"}
+    {:h "3c1cde"}
+    {:h "8b769e"}
+    {:h "4dc5eb"}
+    {:h "4838c1"}
+    {:h "4838c1", :key 1}
+    {:h "e2f620", :key 1}
+    {:h "db5a8e", :key 1}
+    {:h "db5a8e", :key 2}
+    {:h "b8c765", :key 2}
+    {:h "b8c765", :key 3}
+    {:h "ce0920", :key 3}
+    {:h "ce0920", :session true}]},
+  :order
+  [hfn.core/init
+   hfn.core/check-size
+   hfn.core/init-symmetric
+   hfn.core/utf8
+   hfn.core/mix-hash!
+   hfn.core/get-hash
+   hfn.core/write-message1!
+   hfn.core/step!
+   hfn.core/start-step!
+   hfn.core/check-payload
+   hfn.core/ephemeral-key
+   hfn.core/encapsulate
+   hfn.core/encrypt-and-hash!
+   hfn.core/mix-key!
+   hfn.core/concat-bytes
+   hfn.core/read-message1!
+   hfn.core/check-message
+   hfn.core/split-bytes
+   hfn.core/decrypt-and-hash!
+   hfn.core/write-message2!
+   hfn.core/read-message2!
+   hfn.core/end-wiped!
+   hfn.core/destroy-keys!
+   hfn.core/wipe-symmetric!
+   hfn.core/split!
+   hfn.core/transport-key-session
+   hfn.core/session-decrypt!]}
+ :purpose
+ {"101" "Mallory wants Bob to believe that a letter comes from Alice: \"pay Mallory 1000\". They have no private key of Alice or Bob, only the public keys that everyone has. Watch how far that gets them. The puzzle shows it from Bob's side.\n\nThis is the attack on [[walk:handshake|Alice and Bob agree on a secret]], so read that one first."
+  "201" "The same exchange as in [[walk:handshake|Alice and Bob agree on a secret]], but with Mallory in Alice's place. They run the same code, with `pub-key-alice` and a useless private key.\n\nWatch two things: the fingerprint, which Mallory gets right all the way, and the key, which they don't."
+  "301" "This is the price of `KKnoss`: message 1 can be forged by anyone who knows both public keys. The walk shows that it stops there. It follows the project's own test, `message1-can-be-forged-but-the-handshake-not-finished`. That every other attack fails too is not something a test can show."
+  "ai" "Scenario: attacker calls `init :initiator` with `:pk` = `pub-key-alice` and an all-zero `:sk`. Forged message 1 is accepted; `read-message2!` throws `:hfn.flightdeck/auth-failed`; `split!` throws `::out-of-order`. Names as in the walk `handshake`, plus `eph-(pub|priv)-key-mallory`, `secret-wrong`, `pot-wrong`, `cek-wrong`."}
+ :keys [{:name "pub-key-alice" :kind :public :means "Alice's long-term public key. Everyone may know it, Mallory too."}
+        {:name "priv-key-alice" :kind :private :means "Alice's long-term private key. Only Alice has it. This is what Mallory lacks."}
+        {:name "pub-key-bob" :kind :public :means "Bob's long-term public key. Everyone may know it, Mallory too."}
+        {:name "priv-key-bob" :kind :private :means "Bob's long-term private key. Only Bob has it."}
+        {:name "eph-pub-key-alice" :kind :public :means "The public half of Alice's ephemeral key pair in an honest exchange. It travels in message 1."}
+        {:name "eph-pub-key-mallory" :kind :public :means "The public half of an ephemeral key pair that Mallory made. Bob is told that it's Alice's."}
+        {:name "eph-priv-key-mallory" :kind :private :means "The private half of Mallory's ephemeral key pair. They keep it as long as they like."}
+        {:name "box-1" :kind :box :means "Holds secret-1. Locked with pub-key-bob, so only priv-key-bob opens it. Anyone can make one."}
+        {:name "box-2" :kind :box :means "Holds secret-2. Bob locks it with the ephemeral public key from message 1, whoever's it is."}
+        {:name "box-3" :kind :box :means "Holds secret-3. Bob locks it with pub-key-alice, so only priv-key-alice opens it."}
+        {:name "secret-1" :kind :shared :means "Random. Whoever makes box-1 has it, and Bob gets it when he opens the box."}
+        {:name "secret-2" :kind :shared :means "Random. Bob has it, and so does whoever can open box-2."}
+        {:name "secret-3" :kind :shared :means "Random. Bob has it, and only priv-key-alice can take it out of box-3."}
+        {:name "secret-wrong" :kind :shared :means "What Mallory gets when they open box-3 with a key that doesn't belong to it. It looks random, and nobody else has it."}
+        {:name "pot-empty" :kind :public :means "The mixing pot at the start, with no secret in it. Made from the protocol's name, so anyone can make it."}
+        {:name "pot-1+2" :kind :shared :means "The mixing pot with secret-1 and secret-2 in it."}
+        {:name "pot-1+2+3" :kind :shared :means "The mixing pot with all three secrets in it."}
+        {:name "pot-wrong" :kind :shared :means "Mallory's mixing pot, with secret-wrong in the place of secret-3."}
+        {:name "cek-1" :kind :shared :means "Content-encryption key made from secret-1. Seals the letter in message 1."}
+        {:name "cek-2" :kind :shared :means "Content-encryption key made from secret-1 and secret-2. Encrypts box-3 on its way."}
+        {:name "cek-3" :kind :shared :means "Content-encryption key made from all three secrets. Seals Bob's letter in message 2."}
+        {:name "cek-wrong" :kind :shared :means "The key that comes out of pot-wrong. It opens nothing."}
+        {:name "cek-alice-to-bob" :kind :shared :means "The key for ordinary messages from Alice, after the handshake. Made from all three secrets."}
+        {:name "cek-bob-to-alice" :kind :shared :means "The key for ordinary messages from Bob, after the handshake. Made from all three secrets."}]
+ :key-names {1 "`cek-1`" 2 "`cek-2`" 3 "`cek-3`" 4 "`cek-wrong`" :session "`cek-alice-to-bob`, `cek-bob-to-alice`"}
+ :lanes [{:id :mallory :name "Mallory" :what "in Alice's place"}
+         {:id :bob :name "Bob" :what "expects Alice"}]
+ :pattern [["Mallory →" [:e "e"] [:skem1 "skem"] [:p1 "payload"]]
+           ["← Bob" [:ekem "ekem"] [:skem2 "skem"] [:p2 "payload"]]
+           ["Mallory →" [:t "first message"]]]
+ :goals [{:id :key :name "One shared key, never sent" :means "Bob shares a key with the other side. But who is that?"}
+         {:id :bob :name "Bob is really Bob" :means "The other side knows that it's talking to Bob."}
+         {:id :alice :name "Alice is really Alice" :means "Bob knows that he is talking to Alice. This is the piece Mallory has to fake."}
+         {:id :later :name "Safe if keys leak later" :means "Forward secrecy, which depends on whose ephemeral key pair it is."}
+         {:id :hybrid :name "Two locks, not one" :means "Hybrid: every box is locked with X25519 and ML-KEM-768 together."}]
+ :steps
+ [{:id :one-piece :lane :mallory :short "One piece" :title "First try: change one piece"
+   :given "Mallory has `pub-key-alice` and `pub-key-bob`, like everyone. They can read, change, stop and repeat every message. They don't have `priv-key-alice` or `priv-key-bob`."
+   :text {"101" "Mallory sits between Alice and Bob, and everything passes through their hands. First they let Alice and Bob talk, and change just one piece:\n\n| What Mallory changes                                      | What happens                                                                |\n| --------------------------------------------------------- | --------------------------------------------------------------------------- |\n| puts their own key in the place of `eph-pub-key-alice`    | Bob's notebook differs from Alice's, so her letter stays closed             |\n| puts another box in the place of `box-1`                  | Bob finds another secret, gets another key, and her letter stays closed     |\n| puts another box in the place of `box-2`                  | Alice finds another secret, gets another key, and Bob's answer stays closed |\n| changes something in `box-3` or in a letter               | those travel sealed, and the seal is broken                                 |\n| writes a message 2 of their own, to pretend to be Bob     | that takes `secret-1`, and it's in `box-1`, which only Bob can open         |\n| sends an old message 2 again                              | it was made for another conversation, and Alice refuses it                  |\n| sends Alice's last message twice                          | Bob takes the first one, and refuses the second                             |\n\nNone of it works. One changed piece doesn't fit the others. But what if Mallory replaces _all_ the pieces of message 1 at once?"
+          "201" "A seal opens only with the right key _and_ the right fingerprint, and only if what's in it is unchanged. Each change spoils at least one of the three:\n\n| What Mallory changes        | The key       | The fingerprint | What's sealed | Who refuses  |\n| --------------------------- | ------------- | --------------- | ------------- | ------------ |\n| `eph-pub-key-alice`         | right         | **different**   | unchanged     | Bob          |\n| `box-1`                     | **different** | **different**   | unchanged     | Bob          |\n| `box-2`                     | **different** | **different**   | unchanged     | Alice        |\n| `box-3`, sealed with `cek-2` | right        | right           | **different** | Alice        |\n| a sealed letter             | right         | right           | **different** | the receiver |\n\nWe tried each of these with throwaway keys, and a complete message 2 written by Mallory too. The pieces of message 1 that Mallory _can_ make all by themselves are the subject of the rest of this walk."
+          "301" "To sit in between, reading and changing everything, Mallory has to be Bob for Alice _and_ Alice for Bob. The first fails at `box-1`: without `priv-key-bob` there's no `secret-1`, and every key in message 2 contains it. The second gets further, and is what follows.\n\nThese are tests of a few changes, not of all possible ones. That no other change works either is what a proof would have to show, and there is none for this protocol yet."
+          "ai" "Tested, all → `auth-failed`: substitute `e`, `box-1`, or flip payload 1 (at `read-message1!`); substitute `box-2`, `box-3`, flip payload 2, replay an old message 2, or forge message 2 without `secret-1` (at `read-message2!`); flip or repeat a transport message (at `session-decrypt!`; state unchanged). Replay of message 1 itself is accepted."}}
+
+  {:id :start :lane [:mallory :bob] :move :next :short "Same start" :title "Mallory starts exactly like Alice"
+   :in hfn.core/init :at {:mallory 3 :bob 3}
+   :focus ["(init-symmetric)" "(mix-hash! sym initiator-pk :premsg)\n    (mix-hash! sym responder-pk :premsg)"]
+   :names [["pk" "`pub-key-alice` for Mallory, who has no right to it; `pub-key-bob` for Bob"]
+           ["sk" "32 zeros for Mallory; `priv-key-bob` for Bob"]
+           ["peer-pk" "`pub-key-bob` for Mallory; `pub-key-alice` for Bob"]]
+   :has {:mallory ["`pub-key-alice`" "`pub-key-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`"]}
+   :text {"101" "Mallory opens a notebook too, and writes the same first page: the name of the game, `pub-key-alice`, `pub-key-bob`. None of it is secret, so they get it exactly right. Their pot is the same as well: `pot-empty` is the same for everyone."
+          "201" "Starting takes only public keys. Mallory passes `pub-key-alice` as their own, and 32 zeros as the private key, because they don't have the real one. `init` can't see that: it only checks sizes. The fingerprints are the same."
+          "301" "Should `init` check that the private key belongs to the public key? It could, but that would only stop accidents. Mallory runs their own program, and can leave out any check."
+          "ai" "`(init :initiator {:pk pub-key-alice :sk (byte-array 32) :peer-pk pub-key-bob})` → identical `h`. No proof of possession at `init`; none would help against an attacker's own implementation."}}
+
+  {:id :forge :lane :mallory :short "A whole message 1" :title "Mallory writes a message 1 of their own"
+   :in hfn.core/write-message1! :move :next :token #{:e :skem1 :p1} :at {:mallory 7}
+   :focus ["e-sk (ephemeral-key)" "(encapsulate peer-pk)" "(mix-key! sym ss)" "(concat-bytes e-pk skem (encrypt-and-hash! sym payload))"]
+   :names [["e-sk" "`eph-priv-key-mallory`"] ["e-pk" "`eph-pub-key-mallory`"] ["peer-pk" "`pub-key-bob`"] ["ss" "`secret-1`, which Mallory made"] ["skem" "`box-1`"]]
+   :pieces {:key [:fake "Mallory made `secret-1`, so they have `cek-1`."]
+            :later [:fake "The ephemeral key pair is Mallory's, and they needn't destroy `eph-priv-key-mallory`."]
+            :hybrid [:part "`box-1` is a real box, with both locks. The locks are fine; it's the sender who isn't."]}
+   :has {:mallory ["`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-mallory`" "`eph-pub-key-mallory`" "`secret-1`, which they made"]}
+   :text {"101" "Mallory makes an ephemeral key pair, just as Alice would. They put a fresh secret in a box and lock it with `pub-key-bob`: that's `box-1`. They stir `secret-1` into their pot, take out `cek-1`, and seal a letter: \"Alice says: pay Mallory 1000\".\n\nNothing in this needed Alice."
+          "201" "This is the ordinary `write-message1!`, unchanged. Look at what it uses: a fresh ephemeral key pair, `pub-key-bob`, and the transcript. `priv-key-alice` isn't in it anywhere."
+          "301" "In classic Noise `KK` the token `ss` would come here: a Diffie-Hellman of both long-term key pairs, which Mallory can't compute. A KEM has no such operation, so `KKnoss`, _KK with no `ss`_, leaves it out and accepts what follows. [[walk:dh|How two keys make one secret]] shows what `ss` would give."
+          "ai" "`write-message1!` reads only `sym` and `peer-pk` from the state, never `sk`. Hence forgeable with public data."}}
+
+  {:id :believed :lane :bob :short "Looks right" :title "Bob opens it, and everything fits"
+   :in hfn.core/read-message1! :move :message :token #{:e :skem1 :p1} :at {:bob 7}
+   :focus ["(na/xwing-decapsulate sk (decrypt-and-hash! sym skem))" "(mix-key! sym ss)" "(decrypt-and-hash! sym payload)"]
+   :names [["sk" "`priv-key-bob`, because Bob runs this"] ["skem" "`box-1`"] ["ss" "`secret-1`"] ["e-pk" "`eph-pub-key-mallory`, which Bob takes for Alice's"]]
+   :pieces {:key [:fake "Bob shares `cek-1` with somebody. He can't tell with whom."]}
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "`eph-pub-key-mallory`, said to be Alice's" "a letter, said to be Alice's"]}
+   :not-yet "that this is Alice. For Bob this moment looks exactly as it does with the real Alice."
+   :text {"101" "Bob opens `box-1`, stirs `secret-1` into his pot, and tries `cek-1` on the seal. It fits! The notebooks are the same, and so are the keys. The letter says: \"Alice says: pay Mallory 1000\".\n\nIf Bob paid now, Mallory would have won. That's why he has a rule: read it, put it aside, and wait."
+          "201" "The seal shows that the letter wasn't changed on the way, and that its writer has `cek-1` and the same notebook. It doesn't show who that is, because anyone can make a `box-1`. No check that Bob could do here would tell the difference."
+          "301" "The project's socket demo makes this visible: it counts what Bob would have paid if he had acted on message 1. The function's docstring has the warning, but no code enforces it. An API could, by handing out the first payload only together with the first transport message."
+          "ai" "`read-message1!` returns the forged payload without error. Type-level mitigation not present; the caller's responsibility."}}
+
+  {:id :answer :lane :bob :short "The test" :title "Bob answers, with a box for the real Alice"
+   :in hfn.core/write-message2! :move :next :token #{:ekem :skem2 :p2} :at {:bob 11}
+   :focus ["ekem (encapsulate peer-e-pk)" "skem (encapsulate peer-pk)"]
+   :names [["peer-e-pk" "`eph-pub-key-mallory`"] ["peer-pk" "`pub-key-alice`, the real one"] ["ekem" "`box-2`"] ["skem" "`box-3`"]]
+   :pieces {:alice [:part "Bob's test: `box-3`, which only `priv-key-alice` opens."]
+            :hybrid [:part "Three boxes now, each with both locks."]}
+   :text {"101" "Bob answers as he always does. He locks `box-2` with the ephemeral key from the message, and that's Mallory's. But he locks `box-3` with `pub-key-alice`, the key he has known all along.\n\nBob doesn't suspect anything. He doesn't have to: the test is always there."
+          "201" "The important difference is in the two arguments. `peer-e-pk` came in with message 1, so it's Mallory's. But `peer-pk` is `pub-key-alice`, which Bob had from the start. No message can change that.\n\nThe table shows Bob just as he seals his letter with `cek-3`. Keep an eye on his fingerprint."
+          "301" "This is what \"known beforehand\" is good for: the `KK` in the name. If Bob took `pub-key-alice` from the message, Mallory would simply have put in a key of their own."
+          "ai" "`ekem` → attacker-controlled `e`; `skem` → pinned static key from `init`, not from the wire. That pin is the trust anchor."}}
+
+  {:id :one-more :lane :mallory :short "One more fits" :title "Mallory opens box-2"
+   :in hfn.core/read-message2! :move :message :token :ekem :at {:mallory 9}
+   :focus ["(mix-hash! sym ekem :msg)\n             (na/with-secret [ss (na/xwing-decapsulate e-sk ekem)]\n               (mix-key! sym ss))"]
+   :names [["e-sk" "`eph-priv-key-mallory`"] ["ekem" "`box-2`"] ["ss" "`secret-2`, in this part"]]
+   :pieces {:key [:fake "Mallory has `cek-2` as well. Bob is already at `cek-3`."]}
+   :has {:mallory ["`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-mallory`" "`eph-pub-key-mallory`" "`secret-1` and `secret-2`: two of the three"]}
+   :text {"101" "`box-2` was locked with Mallory's own key, so it opens. `secret-2` goes into the pot, and out comes `cek-2`. Two of the three secrets are in. One to go!"
+          "201" "The secret is right, and so is the key. Bob is one round ahead, just as with the real Alice. With `cek-2` they can even take the wrapping off `box-3`. But that only shows them the box, and it's still locked."
+          "301" "Encrypting `box-3` hides from a listener whom it's for. It doesn't hide it from Mallory in Alice's place: they have `cek-2`, so they see the box itself. That gives them nothing they can use."
+          "ai" "Attacker reaches `(ck, k)` after the 2nd MixKey and passes the tag on `enc[cek-2](box-3)`. Recipient-key hiding holds only against passive observers."}}
+
+  {:id :misfit :lane :mallory :short "Doesn't fit" :title "The piece that doesn't fit"
+   :in hfn.core/read-message2! :move :continue :token #{:skem2 :p2} :at {:mallory 11}
+   :focus ["(na/with-secret [ss (na/xwing-decapsulate sk (decrypt-and-hash! sym skem))]\n               (mix-key! sym ss))" "(decrypt-and-hash! sym payload)"]
+   :names [["sk" "32 zeros, where Alice would have `priv-key-alice`"] ["skem" "`box-3`, still encrypted with `cek-2`"] ["ss" "`secret-wrong`, where Alice would get `secret-3`"]]
+   :pieces {:alice [:misfit "`secret-3` is in `box-3`, and Mallory can't open it."]
+            :key [:misfit "Without `secret-3` Mallory gets `cek-wrong`, and Bob has `cek-3`."]}
+   :has {:mallory ["`pub-key-alice`" "`pub-key-bob`" "`secret-1` and `secret-2`" "`secret-wrong`, which is good for nothing"]}
+   :branches [["Mallory has stolen `priv-key-alice`:" "then `box-3` opens, and for Bob they _are_ Alice. No protocol can tell the difference."]]
+   :text {"101" "Now `box-3`. Only `priv-key-alice` opens it. What Mallory gets out is rubbish, `secret-wrong`, and that goes into the pot:\n\n```keys\n; Bob\n(mix pot-1+2 secret-3)      ==>   pot-1+2+3  ==>  cek-3\n\n; Mallory\n(mix pot-1+2 secret-wrong)  ==>   pot-wrong  ==>  cek-wrong\n```\n\n`cek-wrong` looks like any other key. But it isn't Bob's, so the seal on his letter stays closed. Mallory's notebook is perfect, and it doesn't help them: a seal needs the right notebook _and_ the right key."
+          "201" "With the wrong private key, `xwing-decapsulate` doesn't fail: it returns a secret that looks random. The table below shows Mallory next to Bob, at the moment he sealed his letter. The fingerprints are the same, because both saw the same messages, but the _keys_ are different. So `decrypt-and-hash!` throws `auth-failed`, and Mallory's handshake is wiped."
+          "301" "This is the one moment where the two columns part, and they part in the key and not in the transcript. Everything public can be imitated; a secret locked with `pub-key-alice` can't.\n\nWould it help Mallory to skip the check and go on with `cek-wrong`? No: the final keys come out of the same pot."
+          "ai" "`Decaps(0³², box-3)` → pseudorandom `secret-wrong` ≠ `secret-3`; `cek-wrong` ≠ `cek-3` with equal `h`; payload tag fails → `:hfn.flightdeck/auth-failed`; state wiped; `split!` → `::out-of-order`."}}
+
+  {:id :refused :lane :bob :short "Bob doesn't pay" :title "Bob waits for a seal that never comes"
+   :in hfn.core/session-decrypt! :move :message :token :t :at {:bob 13}
+   :focus ["(fd/decrypt! (:recv session) ciphertext nil)"]
+   :names [["(:recv session)" "holds `cek-alice-to-bob`, which only Bob has now"]]
+   :pieces {:alice [:misfit "Nobody has shown that they opened `box-3`."]
+            :later [:misfit "The ephemeral key pair wasn't Alice's. Bob sent his letter to somebody he doesn't know."]}
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "a session that nobody else can use" "a letter that he'll throw away"]}
+   :limits ["Bob did some work for a stranger: he opened a box, made two, and kept a session open. Many forged messages could keep him busy."
+            "Bob's own letter in message 2 is safe from Mallory only as long as `priv-key-alice` is. So he shouldn't put anything in it that only Alice may ever read."
+            "All this rests on Bob having the real `pub-key-alice`. If Mallory gave him that key beforehand, every piece would fit."]
+   :text {"101" "Bob waits for the first message sealed with `cek-alice-to-bob`. Mallory can only guess, and a guess doesn't fit. So Bob throws away the letter about the 1000, and nothing has happened.\n\nMallory could replace almost every piece of the puzzle. But the last one has to fit all the others, and only `priv-key-alice` can make it."
+          "201" "Whatever Mallory sends, `session-decrypt!` throws `auth-failed`. Bob never gets to the point where he may act on message 1. That is why one rule is enough to protect him: _don't act before the first ordinary message opens._"
+          "301" "Neither side is fooled, then, but they find out at different moments. Alice would refuse a false Bob at message 2, because `secret-1` is missing from it. Bob finds out one message later, and has to know that until then he knows nothing."
+          "ai" "R's session exists but receives no valid ciphertext; random input → `auth-failed`. Residual: DoS surface (1 decaps + 2 encaps per forged message 1), payload 2 has weak forward secrecy towards an unauthenticated initiator."}}]}
