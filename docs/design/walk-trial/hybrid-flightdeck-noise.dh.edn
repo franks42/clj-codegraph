@@ -4,6 +4,7 @@
  :project "hybrid-flightdeck-noise"
  :title "How two keys make one secret"
  :summary "Diffie-Hellman, the exchange behind X25519: how Alice and Bob compute the same secret without sending it, and what a key pair for one use adds. Good to read before the handshake."
+ :start-here {:nr 1 :why "The oldest trick, and the easiest place to begin: two people make the same secret while everyone listens."}
  :author "Claude Opus 5.6 (claude-opus-5-6)"
  :recorded
  {:on "2026-12-24"

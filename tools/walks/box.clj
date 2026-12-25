@@ -57,6 +57,15 @@
    "toy numbers: near 48 is yes, near 0 is no" (= [1 0] (map (comp nearest toy-open toy-lock) [1 0]))
    "toy numbers: without the noise, one division gives the private number"
    (= [3] (filter #(= (mod (* 31 3) 97) (mod (* 31 %) 97)) (range 97)))
+   "toy numbers: both sides calculate nearly the same number, 91 and 92"
+   (= [91 92] [(mod (* toy-public 2) 97) (mod (* (:private toy) (first (toy-lock 1))) 97)])
+   "the ML-KEM secret is made from Alice's random bytes and Bob's public key, with a hash"
+   (let [sha3 (fn [alg & parts] (let [d (java.security.MessageDigest/getInstance alg)]
+                                  (doseq [p parts] (.update d ^bytes p))
+                                  (.digest d)))
+         mlkem-pk (part pk 0 1184)]
+     (= (mark (:shared-secret (xw/mlkem-encapsulate mlkem-pk (first randomness))))
+        (mark (part (sha3 "SHA3-512" (first randomness) (sha3 "SHA3-256" mlkem-pk)) 0 32))))
    "a public key is 1184 + 32 bytes, a box 1088 + 32"
    (= [(+ 1184 32) (+ 1088 32)] [(alength ^bytes pk) (alength ^bytes ct)])
    "both sides calculate the same two secrets" (apply = (both-secrets))

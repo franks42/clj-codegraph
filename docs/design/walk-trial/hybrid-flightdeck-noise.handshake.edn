@@ -5,6 +5,7 @@
  :project "hybrid-flightdeck-noise"
  :title "Alice and Bob agree on a secret"
  :summary "The whole handshake: how two people end up with the same key without ever sending it, and when each of them knows who the other is."
+ :start-here {:nr 3 :why "The whole protocol: three boxes, one mixing pot, and at the end each side knows who the other is."}
  :author "Claude Opus 5.6 (claude-opus-5-6)"
  :recorded
  {:on "2026-12-24",

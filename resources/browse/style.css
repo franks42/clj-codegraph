@@ -30,10 +30,12 @@ h2 { margin: 32px 0 8px; font-size: 17px; }
 h3 { margin: 12px 0 4px; font-size: 14px; }
 .sep { color: var(--dim); margin: 0 6px; }
 .dim, .what { color: var(--dim); }
-li .what { margin-left: 10px; }
+li .what, p .what { margin-left: 10px; }
 .doc { max-width: 80ch; white-space: pre-wrap; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 ul.plain li { padding: 2px 0; overflow-wrap: anywhere; }
+.start-here { max-width: 86ch; margin: 0 0 14px; padding: 10px 16px; background: var(--panel); border-left: 4px solid var(--link); }
+.start-here p { margin: 0 0 6px; } .start-here .what { margin-left: 10px; } .start-here ol { margin: 0; padding-left: 24px; } .start-here li { padding: 4px 0; }
 details { margin: 10px 0; }
 summary { cursor: pointer; }
 .flow { display: grid; grid-template-columns: 1fr 1fr; gap: 0 40px; }

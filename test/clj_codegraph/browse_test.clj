@@ -58,6 +58,13 @@
         (when (:parent s) (is (some #{(:parent s)} (map :id (take i steps))) "opened by an earlier step"))))
     (is (= (filter (set (map :in steps)) order) (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
 
+(deftest the-reading-order-has-no-gaps
+  (is (= [["dh" 1] ["box" 2] ["handshake" 3] ["mallory" 4]]
+         (->> ["mallory" "handshake" "box" "dh"]
+              (map #(edn/read-string (slurp (str "docs/design/walk-trial/hybrid-flightdeck-noise." % ".edn"))))
+              (map (juxt :id (comp :nr :start-here)))
+              (sort-by second)))))
+
 (deftest an-exchange-is-well-formed
   (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.box" "hybrid-flightdeck-noise.handshake" "hybrid-flightdeck-noise.mallory"]
           :let [{:keys [steps goals lanes pattern recorded]} (edn/read-string (slurp (str "docs/design/walk-trial/" w ".edn")))
@@ -209,6 +216,15 @@
               (is (re-find #"class=\"dim\">; not pot-1 &lt;b&gt;<" body) "a comment stays a comment")
               (is (= ["not yet" "in place"] (map second (re-seq #"piece-status[^>]*>([^<]+)<" body))))
               (is (not (str/includes? body "has changed since")))))
+          (testing "walks with a reading order come first, in that order"
+            (doseq [[id nr] [["y1" 2] ["y2" 1]]]
+              (spit (io/file walks (str id ".edn"))
+                    (pr-str {:id id :project (last (str/split base #"/")) :title id :summary "s" :author "test" :steps []
+                             :start-here {:nr nr :why (str "why <" id ">")}})))
+            (let [body (second (get* (str base "/")))]
+              (is (= ["y2" "y1" "w" "x"] (map second (re-seq #"walk\?name=(\w+)" body))))
+              (is (str/includes? body "Start here"))
+              (is (str/includes? body "why &lt;y1&gt;"))))
           (testing "a draft: no texts yet, so the docstring shows"
             (spit (io/file walks "d.edn")
                   (pr-str {:id "d" :project (last (str/split base #"/")) :title "D" :summary "s" :author "cg-record" :draft true

@@ -4,6 +4,7 @@
  :project "hybrid-flightdeck-noise"
  :title "Mallory pretends to be Alice"
  :summary "Mallory replaces pieces of the puzzle with their own. It works for a surprisingly long time, until the piece that doesn't fit."
+ :start-here {:nr 4 :why "The same handshake under attack, to see what each part is for."}
  :author "Claude Opus 5.6 (claude-opus-5-6)"
  :recorded
  {:on "2026-12-24",

@@ -114,6 +114,7 @@ cd ~/Development/hybrid-flightdeck-noise && ../clj-codegraph/bin/cg-browse
 
 | Key                             | Meaning                                                                                   |
 | ------------------------------- | ----------------------------------------------------------------------------------------- |
+| `:start-here`                   | per walk: `{:nr :why}`, its place in the reading order and one line for the project page  |
 | `:lanes`                        | per walk: the parties, `{:id :name :what}`                                                |
 | `:goals`                        | per walk: the pieces of the puzzle, `{:id :name :means}`                                  |
 | `:pattern`                      | per walk: the protocol in its own notation; a step's `:token` marks its part              |
@@ -155,7 +156,10 @@ A step without `:in` has no code, such as the one with the goals.
 - **Two levels of mixing:** two secrets inside each box, then the three results in the pot. The handshake walk says so too, at `box-1`.
 - **"Box" isn't NaCl's `box`** (Frank asked). It stands for a KEM ciphertext: you can't put a message in it, and it doesn't show who sent it.
 - Names: `mlkem-` and `x25519-` in front say which half, as in `x25519-secret-1`.
-- `tools/walks/box.clj` tests 13 claims with throwaway keys.
+- **ML-KEM next to X25519** (Frank asked whether ML-KEM sends the secret encrypted): it encrypts the random bytes that the secret is made from, while X25519 sends only a public key. Step 5 has the table, step 4 shows the likeness to Diffie-Hellman.
+- `tools/walks/box.clj` tests 15 claims with throwaway keys.
+
+**Start here** (2026-12-24). The project page lists walks with a `:start-here` first, in their reading order, with one line each: Diffie-Hellman, the box, the handshake, Mallory. Other walks follow below, as before.
 
 **Mallory comes to visit** (Frank: the honest exchange first, 2026-12-24). A walk of its own, 8 steps, linked from the last step of the honest one: `hybrid-flightdeck-noise.mallory.edn`.
 

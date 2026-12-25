@@ -307,6 +307,23 @@
             :data-uses (str/join " " uses) :data-used-by (str/join " " used-by)}
    (str ns)])
 
+(defn- walk-list
+  "The walks of a project. Those with a :start-here come first, in their reading order."
+  [walks]
+  (let [{ordered true others false} (group-by (comp some? :nr :start-here) walks)
+        link (fn [{:keys [id title draft]}]
+               (list [:a {:href (walk-url id)} title] (when draft [:span.badge.explained "draft"])))]
+    (when (seq walks)
+      [:section [:h2 "Walks through the code"]
+       (when (seq ordered)
+         [:div.start-here
+          [:p [:strong "Start here"] [:span.what "Each walk builds on the ones before it."]]
+          [:ol (for [{{:keys [why]} :start-here :as walk} (sort-by (comp :nr :start-here) ordered)]
+                 [:li (link walk) [:div.dim why]])]])
+       (when (seq others)
+         [:ul.plain (for [{:keys [summary] :as walk} others]
+                      [:li (link walk) [:span.what summary]])])])))
+
 (defn- project-html [opts {:keys [layers tests totals walks]}]
   (let [title (:id opts)
         row (fn [{:keys [ns doc vars uses used-by tested-by]}]
@@ -316,10 +333,7 @@
             [:h1 title]
             [:p.dim (str (counted (:namespaces totals) "namespace") " with " (counted (:vars totals) "definition")
                          ", and " (counted (:tests totals) "test namespace"))]
-            (when (seq walks)
-              [:section [:h2 "Walks through the code"]
-               [:ul.plain (for [{:keys [id title summary draft]} walks]
-                            [:li [:a {:href (walk-url id)} title] (when draft [:span.badge.explained "draft"]) [:span.what summary]])]])
+            (walk-list walks)
             [:p [:a {:href (str *base* "/origins")} "Where side effects come in"]
              [:span.what "The definitions that introduce one themselves, and how many others inherit it."]]
             [:p [:a {:href (str *base* "/retries")} "Side effects that may happen again"]
