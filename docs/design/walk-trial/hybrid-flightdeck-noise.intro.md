@@ -34,4 +34,12 @@ Only the key exchange is hybrid. Once it's finished, both parties hold the same 
 
 The idea doesn't depend on these two methods. Either could be replaced by a similar one without changing how callers use the protocol. The way the two secrets are fused would have to be [reviewed again](https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.txt), though, and both sides would have to switch together, with new keys.
 
-_Written by Frank, edited by Claude Opus 5.6. The state of the research is that of 25 December 2026._
+## Where the name comes from
+
+_Noise_ is the [Noise Protocol Framework](https://noiseprotocol.org/noise.html), a construction kit for secure protocols that Trevor Perrin began in 2013. WhatsApp and WireGuard use it. You pick a handshake pattern and the algorithms, and the name of the protocol says which: in `KKnoss`, each K means that one party's long-term public key is _known_ to the other beforehand, and `noss` that the `ss` step is left out, the one that combines both long-term keys. ML-KEM can't do that step.
+
+Why it's called _Noise_ isn't explained anywhere we looked. The likeliest reason is in [the first design, from February 2013](https://github.com/noiseprotocol/noise_spec/wiki/Noise-design/89afe6ef1c02ddc8a32df6fe5c709f4ac3683014): an encrypted file should be "indistinguishable from random", so to anyone without the key it's just noise. The noise inside ML-KEM is something else: small errors that hide its private key.
+
+The rest of this project's name says what was changed: _hybrid_ for the two methods, and _FlightDeck_ for the symmetric cipher that replaces Noise's own. It follows a Noise pattern, but can't talk to other Noise programs.
+
+_Written by Frank, edited by Claude Opus 5.6, who also wrote the part about the name. The state of the research is that of 25 December 2026._
