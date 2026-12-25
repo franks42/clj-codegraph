@@ -400,20 +400,47 @@
   "The functions open at step i, outermost first: the chain of :parent steps."
   [steps by-id i]
   (loop [s (steps i) out ()]
-    (let [out (conj out (:in s))]
+    (let [out (cond-> out (:in s) (conj (:in s)))]
       (if-let [p (by-id (:parent s))] (recur p out) (vec out)))))
 
 (defn- evidence
   "How we know that a walk gets to this step: :start, :same (goes on in a function
   already open), :graph (the code graph has the call), :recorded (only a recorded
-  run shows it, as for a call through a protocol) or :none."
+  run shows it, as for a call through a protocol), :ran (the program, or the other side
+  of an exchange, calls it, as in a recorded run) or :none. nil for a step without code."
   [{:keys [in parent call-in move calls]} by-id defs recorded]
   (let [caller (or call-in (:in (by-id parent)))]
-    (cond (nil? move) :start
+    (cond (nil? in) nil
+          (nil? move) :start
+          (#{:next :message} move) (if (recorded in) :ran :none)
           (#{:continue :return :callback} move) :same
           (contains? (:calls (defs caller)) (or calls in)) (if calls (if (recorded in) :recorded :none) :graph)
           (recorded in) :recorded
           :else :none)))
+
+(defn- puzzles
+  "For every step, how far each goal of the walk has come: [{:id :name :status :change}].
+  A step's :pieces {goal [status text]} says what moves; :status stays until then."
+  [goals steps]
+  (rest (reductions (fn [now {:keys [pieces]}]
+                      (mapv (fn [{:keys [id] :as g}]
+                              (if-let [[status change] (get pieces id)]
+                                (assoc g :status status :change change)
+                                (dissoc g :change)))
+                            now))
+                    (mapv #(assoc % :status :open) goals) steps)))
+
+(defn- held
+  "For every step, what each party has: [{:id :name :has :h :key}]. A step's :at {party n}
+  points at the party's n-th recorded state, and :has {party [text]} replaces its list."
+  [parties states steps]
+  (rest (reductions (fn [now {:keys [at has]}]
+                      (mapv (fn [{:keys [id] :as p}]
+                              (cond-> p
+                                (get has id) (assoc :has (get has id))
+                                (get at id) (merge {:key nil :session nil} (get-in states [id (dec (get at id))]))))
+                            now))
+                    (vec parties) steps)))
 
 (defn walk-page
   "A walk (see docs/design/walkthroughs.md) joined with the code as it is now: every
@@ -422,20 +449,26 @@
   [ask walk]
   (let [steps (vec (:steps walk))
         by-id (into {} (map (juxt :id identity)) steps)
-        fns (vec (distinct (map :in steps)))
+        fns (vec (distinct (keep :in steps)))
         pvars (project-vars ask)
         defs (into {} (pmap (fn [f] [f (walk-definition ask pvars f)]) fns))
         recorded (set (get-in walk [:recorded :order]))
         path-of (update-vals (group-by :in steps) #(mapcat :focus %))
-        p (project ask)]
+        p (project ask)
+        ;; the parties of an exchange, as {:id :name}, or the namespaces of one operation
+        lanes (or (:lanes walk) (vec (distinct (map (comp symbol namespace) fns))))
+        puzzle (vec (puzzles (:goals walk) steps))
+        parties (vec (held (filter #(get-in walk [:recorded :states (:id %)]) (:lanes walk)) (get-in walk [:recorded :states]) steps))]
     (assoc walk
-           :lanes (vec (distinct (map (comp symbol namespace) fns)))
+           :lanes lanes
            :functions (count fns)
            :project p
            :steps (vec (map-indexed
                         (fn [i {:keys [in focus] :as s}]
-                          (let [d (defs in)]
-                            (assoc s :number (inc i) :ns (symbol (namespace in))
+                          (let [d (defs in) n (some-> in namespace symbol)]
+                            (assoc s :number (inc i) :ns n
+                                   :on (let [l (:lane s)] (cond (vector? l) l l [l] :else [n]))
+                                   :puzzle (puzzle i) :parties (parties i)
                                    :stack (stack-of steps by-id i)
                                    :evidence (evidence s by-id defs recorded)
                                    :code (when d (merge (dissoc d :calls) (paint (:source d) focus (path-of in)))))))

@@ -171,23 +171,34 @@
 
 ;;; ---------------------------------------------------------------- explanations
 
+(def ^:private ^:dynamic *key-names*
+  "The keys a walk has names for: name → {:kind :means}. Inline code with such a name
+  is shown as a key, and explains itself."
+  {})
+
 (def ^:private inline-re
   #"`[^`\n]+`|\*\*[^*\n]+\*\*|\[\[[^\]\n]+\]\]|(?<![\w`])_[^_\n]+_(?![\w`])")
 
 (defn- inline
   "Markdown inline text: `code`, **bold**, _italic_, and [[target]] or [[target|text]]
-  links to a var (with a /) or a namespace."
+  links to a var (with a /), a namespace, or with walk:ID a walk of this project."
   [s]
   (let [m (re-matcher inline-re s)]
     (loop [pos 0 out []]
       (if (.find m)
         (let [t (.group m) b (.start m)
               node (case (first t)
-                     \` [:code (subs t 1 (dec (count t)))]
+                     \` (let [c (subs t 1 (dec (count t)))]
+                          (if-let [{:keys [kind means]} (*key-names* c)]
+                            [:code.key {:class (name kind) :title means} c]
+                            [:code c]))
                      \* [:strong (inline (subs t 2 (- (count t) 2)))]
                      \_ [:em (inline (subs t 1 (dec (count t))))]
                      \[ (let [[target label] (str/split (subs t 2 (- (count t) 2)) #"\|" 2)]
-                          [:a.mono {:href (if (str/includes? target "/") (var-url target) (ns-url target))}
+                          [:a.mono {:class (when (str/starts-with? target "walk:") "walk-link")
+                                    :href (cond (str/starts-with? target "walk:") (walk-url (subs target 5))
+                                                (str/includes? target "/") (var-url target)
+                                                :else (ns-url target))}
                            (or label (let [[n v] (str/split target #"/" 2)] (if (and v (= n (str *here*))) v target)))]))]
           (recur (.end m) (cond-> out (< pos b) (conj (subs s pos b)) true (conj node))))
         (seq (cond-> out (< pos (count s)) (conj (subs s pos))))))))
@@ -501,95 +512,195 @@
           [""] (re-seq #"[^ /-]*[ /-]?" (str s))))
 
 (defn- walk-map
-  "The path as a picture: a lane per namespace, time from left to right."
+  "The path as a picture: a lane per namespace or party, time from left to right. A step
+  that two parties do has a stop in both lanes."
   [{:keys [lanes steps]}]
-  (let [col 94 lane 76 top 22
+  (let [col (if (< (count steps) 15) 94 84) lane 76 top 22
+        lane-ids (mapv #(if (map? %) (:id %) %) lanes)
         x (fn [i] (+ 48 (* col i)))
-        y (fn [s] (+ top (* lane (.indexOf ^java.util.List lanes (:ns s)))))
+        ys (fn [s] (mapv #(+ top (* lane (.indexOf ^java.util.List lane-ids %))) (:on s)))
+        nearest (fn [a b] (first (sort-by (fn [[p q]] (abs (- p q))) (for [p (ys a) q (ys b)] [p q]))))
         width (* col (count steps)) height (* lane (count lanes))
         r 13]
     [:div.walk-map
-     [:svg {:viewBox (str "0 0 " width " " height) :role "group" :aria-label "The path, step by step"}
+     [:svg {:viewBox (str "0 0 " width " " height) :role "group" :class (if (< width 1040) "short" "long") :aria-label "The path, step by step"}
       [:defs [:marker {:id "tip" :viewBox "0 0 8 8" :refX 7 :refY 4 :markerWidth 7 :markerHeight 7 :orient "auto"}
               [:path {:d "M0 0 L8 4 L0 8 z"}]]]
-      (for [[i n] (map-indexed vector lanes)]
-        [:g [:rect {:class (str "lane" (when (odd? i) " odd")) :x 0 :y (* i lane) :width width :height lane}]
-         [:text {:class "lane-name" :x 8 :y (- (* (inc i) lane) 7)} (str n)]])
+      (for [i (range (count lanes))]
+        [:rect {:class (str "lane" (when (odd? i) " odd")) :x 0 :y (* i lane) :width width :height lane}])
       (for [[i [a b]] (map-indexed vector (partition 2 1 steps))
-            :let [x1 (+ (x i) r) x2 (- (x (inc i)) r 2) mid (/ (+ x1 x2) 2.0)]]
+            :let [x1 (+ (x i) r) x2 (- (x (inc i)) r 2) mid (/ (+ x1 x2) 2.0) [ya yb] (nearest a b)]]
         [:path {:class (str "hop" (when (= :return (:move b)) " return") (when (= :recorded (:evidence b)) " recorded"))
                 :data-to (inc i) :marker-end "url(#tip)"
-                :d (str "M" x1 " " (y a) " C" mid " " (y a) " " mid " " (y b) " " x2 " " (y b))}])
+                :d (str "M" x1 " " ya " C" mid " " ya " " mid " " yb " " x2 " " yb)}])
       (for [[i s] (map-indexed vector steps)
             :let [label (fn [class text]
-                          [:text {:class class :x (x i) :y (+ (y s) r 13)}
-                           (for [[j l] (map-indexed vector (wrap-name text 15))]
+                          [:text {:class class :x (x i) :y (+ (first (ys s)) r 13)}
+                           (for [[j l] (map-indexed vector (wrap-name text (if (= col 94) 15 13)))]
                              [:tspan {:x (x i) :dy (if (zero? j) 0 12)} (str/trim l)])])]]
         [:a {:class "stop" :href (str "#step-" (:number s)) :data-step i :aria-label (str "Step " (:number s) ": " (:title s))}
-         [:circle {:cx (x i) :cy (y s) :r r}]
-         [:text {:class "stop-number" :x (x i) :y (+ (y s) 4)} (:number s)]
+         (when (next (ys s)) [:path {:class "both" :d (str "M" (x i) " " (first (ys s)) " V" (peek (ys s)))}])
+         (for [y (ys s)]
+           [:g [:circle {:cx (x i) :cy y :r r}]
+            [:text {:class "stop-number" :x (x i) :y (+ y 4)} (:number s)]])
          (label "in-words" (or (:short s) (:title s)))
-         (label "in-code" (name (:in s)))])]]))
+         (label "in-code" (if (:in s) (name (:in s)) (or (:short s) (:title s))))])
+      (for [[i n] (map-indexed vector lanes)]
+        [:text {:class "lane-name" :x 8 :y (- (* (inc i) lane) 7)} (if (map? n) (str (:name n) (when (:what n) (str " – " (:what n)))) (str n))])]]))
+
+(def ^:private piece-words
+  {:open "not yet" :part "begun" :done "in place" :fake "Mallory's piece" :misfit "doesn't fit"})
+
+(defn- puzzle-html
+  "The goals as pieces of one puzzle, and what this step does to it."
+  [puzzle {:keys [given not-yet limits]}]
+  (let [w 192 h 74 n (count puzzle) gap 18
+        ;; pieces close up when both neighbours are in place
+        xs (vec (reductions (fn [x [a b]] (+ x w (if (= :done (:status a) (:status b)) 0 gap))) 0 (partition 2 1 puzzle)))]
+    [:div.puzzle
+     [:div.pieces
+      [:svg {:viewBox (str "-6 -10 " (+ (* n w) (* (dec n) gap) 12) " " (+ h 32)) :role "img"
+             :aria-label (str "The puzzle: " (str/join "; " (for [{:keys [name status]} puzzle] (str name " – " (piece-words status)))))}
+       (for [[i {:keys [name status change means]}] (map-indexed vector puzzle)
+             :let [first? (zero? i) last? (= i (dec n)) cx (/ (+ w (if first? 0 22)) 2)
+                   lines (wrap-name name 23) y0 (if (next lines) 22 30)]]
+         [:g {:transform (str "translate(" (xs i) " 0)")}
+          [:g {:class (str "piece " (clojure.core/name status) (when change " changed"))}
+           [:title (str/replace means "`" "")]
+           [:path {:d (str "M0 0 H" w (if last? (str " V" h) (str " V27 A12 12 0 1 1 " w " 47 V" h)) " H0"
+                           (if first? " Z" " V47 A12 12 0 1 0 0 27 Z"))}]
+           [:text {:class "piece-name" :x cx :y y0}
+            (for [[j l] (map-indexed vector lines)] [:tspan {:x cx :dy (if (zero? j) 0 16)} (str/trim l)])]
+           [:text {:class "piece-status" :x cx :y 61} (piece-words status)]]])]]
+     (when (or given not-yet limits (some :change puzzle))
+       [:div.proofs
+        (when given [:p.gain.given [:strong "What must be true beforehand: "] (inline given)])
+        (for [{:keys [name status change]} puzzle :when change]
+          [:p {:class (str "gain " (clojure.core/name status))}
+           [:strong name] [:span.status " " (piece-words status) ". "] (inline change)])
+        (when not-yet [:p.gain.open [:strong "Not proven yet: "] (inline not-yet)])
+        (when limits [:div.gain.open [:strong "What the finished puzzle doesn't give you"]
+                      [:ul (for [l limits] [:li (inline l)])]])])]))
+
+(defn- pattern-html
+  "The protocol in its own notation, with the part this step is about marked."
+  [pattern token]
+  (let [on? (if (set? token) token #{token})]
+    [:p.pattern.not-101 {:aria-label "The protocol's notation"}
+     (for [[arrow & parts] pattern]
+       [:span.message [:span.dim arrow " "]
+        (interpose ", " (for [[id text] parts] (if (on? id) [:mark text] [:span text])))])]))
+
+(defn- parties-html
+  "What each side holds after this step. key-names says what the numbered keys of the
+  recorded run are called."
+  [key-names parties]
+  (when (some #(or (:has %) (:h %)) parties)
+    (let [same? (fn [k] (and (every? k parties) (apply = (map k parties))))]
+      [:div {:class (when-not key-names "not-101")}
+       [:h3 "What each side holds now"]
+       [:div.wide [:table.holds
+                   [:thead [:tr [:th] (for [p parties] [:th (:name p)])]]
+                   [:tbody
+                    [:tr [:th "Has"] (for [{:keys [has]} parties] [:td (interpose [:br] (map inline has))])]
+                    ;; only a recorded run knows these, and only after a step of its own
+                    (when (some :h parties)
+                      (list
+                       [:tr [:th (if key-names "Shared key" "Key")]
+                        (for [{:keys [key session]} parties]
+                          [:td (cond session (inline (:session key-names "the two session keys"))
+                                     key (inline (get key-names key (str "key " key)))
+                                     :else [:span.dim "none yet"])])]
+                       [:tr.not-101 [:th "Fingerprint of everything said"]
+                        (for [{:keys [h]} parties] [:td (when h [:code h])])]))]]]
+       (when (some :h parties)
+         [:p.dim.not-101 (if (same? :h) "Both sides have the same fingerprint." "The fingerprints differ: the two sides haven't seen the same things.")
+          " From a recorded run with throwaway keys."])])))
 
 (def ^:private evidence-words
   {:start "Where the walk starts." :same "Continues in a function that is already open."
    :graph "The code graph has this call."
    :recorded "The code graph can't see where this call lands; a recorded run shows it."
+   :ran "No function on the walk makes this call: the program or the other side does. A recorded run goes through here."
    :none "Nothing confirms this step: neither the code graph nor a recorded run."})
 
-(defn- walk-step [{:keys [id number title in ns move text branches carrying stack evidence code times helpers]}]
-  [:article.step {:id (str "step-" number) :data-ns (str ns) :data-id (name id)}
+(defn- key-list-html
+  "Every key of the walk with its meaning, for who can't point at a name."
+  [ks]
+  [:details.key-list
+   [:summary "All the names, and what they mean"]
+   [:div.wide
+    [:table [:tbody (for [{:keys [means] k :name} ks] [:tr [:td (inline (str "`" k "`"))] [:td means]])]]]])
+
+(defn- walk-step
+  [{:keys [pattern key-names]} {:keys [id number title in ns move text branches carrying stack evidence code times helpers
+                                       puzzle parties token sees attacks names] :as step}]
+  [:article.step {:class (when-not in "no-code") :id (str "step-" number) :data-ns (str ns) :data-id (name id)}
+   (when (seq puzzle) (puzzle-html puzzle step))
    [:div.step-text
+    (when pattern (pattern-html pattern token))
     [:p.not-101.stack (interpose [:span.sep "›"] (for [f stack] [:span {:title (str f)} (name f)]))]
     [:h2 (str number ". " title)]
-    [:p.not-101.dim (if move (label-link move "move" (labels/label-name move)) "Starts in") " " (var-link in)
-     (when times (str " (" times " times)"))]
-    (when (or (nil? code) (seq (:missing code)))
+    (when in
+      [:p.not-101.dim (if move (label-link move "move" (labels/label-name move)) "Starts in") " " (var-link in)
+       (when times (str " (" times " times)"))])
+    (when (and in (or (nil? code) (seq (:missing code))))
       [:p.stale "The code here has changed since this step was written."])
     (for [l levels :when (get text l)]
       [:div.level {:data-level l} [:p.level-name (level-names l)] (markdown (get text l))])
-    (when (empty? text)
+    (when (and in (empty? text))
       (if (str/blank? (:doc code)) [:p.dim "No explanation yet, and no docstring."] (docstring-html (:doc code))))
     (when (seq helpers)
       [:p.not-101.dim "Small helpers on the way: " (interpose ", " (for [h helpers] (var-link h ns))) "."])
     (when carrying [:p.carrying [:strong "In hand: "] (inline carrying)])
+    (when (seq sees)
+      [:div.sees [:h3 "What anyone on the network can see"] [:ul (for [s sees] [:li (inline s)])]])
+    (when (seq attacks)
+      [:div.attacks [:h3 "What if Mallory swaps a piece here?"]
+       [:ul (for [[what then] attacks] [:li [:strong (inline what)] " " (inline then)])]])
+    (parties-html key-names parties)
     (when (seq branches)
       [:div.not-101 [:h3 "It can also go another way"]
        [:ul (for [[when-text then-text] branches] [:li [:strong (inline when-text)] " " (inline then-text)])]])
-    [:p.prov.not-101 (evidence-words evidence)]]
+    (when evidence [:p.prov.not-101 (evidence-words evidence)])]
    (when code
      [:figure.code.not-101
       [:figcaption (str (:path code) ":" (:row code))]
+      (when (seq names)
+        [:div.code-names [:strong "In this code"]
+         [:ul (for [[in-code means] names] [:li [:code in-code] " is " (inline means)])]])
       [:div.scroll [:pre.nums {:aria-hidden "true"}
                     (str/join "\n" (range (:row code) (+ (:row code) (count (str/split (:source code) #"\n" -1)))))]
        [:pre [:code (marked-code code)]]]])])
 
 (defn- walk-html [opts {:keys [title purpose steps functions lanes project recorded author draft] :as walk}]
-  (let [on? (set lanes)
+  (let [on? (set lanes) parties? (map? (first lanes))
         {:keys [namespaces vars]} (:totals project)]
-    (layout opts title ["Walks" title] nil
-            [:div.walk.explain {:data-levels (str/join " " levels)}
-             [:div.explain-head [:h1 title]
-              [:div.levels {:role "group" :aria-label "Reading level"}
-               (for [l levels] (level-button l))]]
-             (when draft
-               [:p.stale "A draft made from a recorded run. The steps haven't been chosen or explained by anyone yet; where there is a docstring, you see that."])
-             (for [l levels :when (get purpose l)] [:div.level {:data-level l} (markdown (get purpose l))])
-             (walk-map walk)
-             [:div.walk-nav
-              [:button {:type "button" :data-go "-1"} "← Back"] [:button {:type "button" :data-go "1"} "Next →"]
-              [:span.dim.walk-count {:aria-live "polite"}] [:span.dim.not-101 "Arrow keys work too."]]
-             [:div.steps (map walk-step steps)]
-             [:section.not-101
-              [:h2 "The parts of the project that take part"]
-              [:p.dim (str functions " of " vars " definitions, in " (count (filter on? (mapcat #(map :ns (:namespaces %)) (:layers project))))
-                           " of " namespaces " namespaces, have a step on this path. Small helpers they call aren't counted.")]
-              [:div.walk-parts
-               (for [{:keys [namespaces]} (:layers project)]
-                 [:div.layer (for [{:keys [ns]} namespaces]
-                               [:a.chip {:href (ns-url ns) :data-part (str ns) :class (if (on? ns) "on" "off")} (str ns)])])]]
-             [:p.prov (str (if draft "Made" "Written") " by " author ". Not reviewed yet. "
-                           (when recorded (str "Checked against a run recorded on " (:on recorded) " at commit " (:commit recorded) ".")))]])))
+    (binding [*key-names* (into {} (map (juxt :name identity)) (:keys walk))]
+      (layout opts title ["Walks" title] nil
+              [:div.walk.explain {:data-levels (str/join " " levels)}
+               [:div.explain-head [:h1 title]
+                [:div.levels {:role "group" :aria-label "Reading level"}
+                 (for [l levels] (level-button l))]]
+               (when draft
+                 [:p.stale "A draft made from a recorded run. The steps haven't been chosen or explained by anyone yet; where there is a docstring, you see that."])
+               (for [l levels :when (get purpose l)] [:div.level {:data-level l} (markdown (get purpose l))])
+               (walk-map walk)
+               [:div.walk-nav
+                [:button {:type "button" :data-go "-1"} "← Back"] [:button {:type "button" :data-go "1"} "Next →"]
+                [:span.dim.walk-count {:aria-live "polite"}] [:span.dim.not-101 "Arrow keys work too."]]
+               [:div.steps (map #(walk-step walk %) steps)]
+               (when (seq (:keys walk)) (key-list-html (:keys walk)))
+               (when-not parties? [:section.not-101
+                                   [:h2 "The parts of the project that take part"]
+                                   [:p.dim (str functions " of " vars " definitions, in " (count (filter on? (mapcat #(map :ns (:namespaces %)) (:layers project))))
+                                                " of " namespaces " namespaces, have a step on this path. Small helpers they call aren't counted.")]
+                                   [:div.walk-parts
+                                    (for [{:keys [namespaces]} (:layers project)]
+                                      [:div.layer (for [{:keys [ns]} namespaces]
+                                                    [:a.chip {:href (ns-url ns) :data-part (str ns) :class (if (on? ns) "on" "off")} (str ns)])])]])
+               [:p.prov (str (if draft "Made" "Written") " by " author ". Not reviewed yet. "
+                             (when recorded (str "Checked against a run recorded on " (:on recorded) " at commit " (:commit recorded) ".")))]]))))
 
 (defn- walks-in
   "The walks written for a project: the .edn files in dir whose :project is id."

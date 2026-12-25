@@ -86,6 +86,8 @@ if (walk) {
     next.disabled = at === steps.length - 1;
     history.replaceState(null, "", `#step-${at + 1}`);
     centre();
+    const map = walk.querySelector(".walk-map"), stop = map.querySelector(".stop.now circle");
+    if (stop) map.scrollLeft += stop.getBoundingClientRect().left - map.getBoundingClientRect().left - map.clientWidth / 2;
   };
   const fromHash = () => (Number((location.hash.match(/^#step-(\d+)$/) || [])[1]) || 1) - 1;
   walk.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => go(at + Number(b.dataset.go))));
@@ -101,7 +103,7 @@ if (walk) {
   go(fromHash());
 }
 // Labels: the definition in a box of our own, at once, for the mouse and the keyboard.
-const labelled = document.querySelectorAll(".label[title]");
+const labelled = document.querySelectorAll(".label[title], .key[title]");
 if (labelled.length) {
   const box = document.createElement("div");
   box.id = "label-tip";

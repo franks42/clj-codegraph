@@ -77,6 +77,72 @@ What it can't do:
 
 Step 2 is now a tool, and the page does the checking of step 4. Step 3 and the texts are judgement.
 
+## Walks through an exchange between two parties
+
+Added 2026-12-24 for the handshake in `hybrid-flightdeck-noise`: Alice and Bob end up with a shared key without sending it. The protocol is one namespace of 343 lines, so finding the way isn't the hard part. The hard part is who knows what, and who has proven what, at each moment.
+
+```bash
+cd ~/Development/hybrid-flightdeck-noise && ../clj-codegraph/bin/cg-browse
+```
+
+**What's different on the page:**
+
+- **Lanes are people:** Alice, the network, Bob. A step that both take has a stop in both lanes.
+- **The puzzle** (Frank's idea): the five goals are pieces that come together. Every step says which piece it moves and what isn't proven yet. The last three fall into place with the very last message.
+- **What must be true beforehand** comes first: they already know each other's public key, and that is how they know each other. Key distribution is outside the protocol.
+- **The protocol's own notation,** with the current part marked, and what anyone on the network can see.
+- **What each side holds:** its keys, and a fingerprint of everything said so far. Both come from a recorded run.
+
+**One name for every key** (Frank, 2026-12-24: the explanations are confusing if the keys aren't told apart):
+
+| Name                                   | What it is                                                                                   |
+| -------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `pub-key-bob`, `priv-key-bob`          | a long-term key pair; the name ends with the owner                                           |
+| `eph-pub-key-alice`, `eph-priv-key-…`  | an ephemeral key pair, for one exchange only                                                 |
+| `box-1`, `secret-1`                    | round 1: a KEM ciphertext, and the shared secret in it                                       |
+| `cek-1`                                | the content-encryption key that round 1 leads to                                             |
+| `cek-alice-to-bob`, `cek-bob-to-alice` | the final content-encryption keys, one for each direction                                    |
+
+- _Private_ is always half of a pair, and _secret_ is always shared. So "secret key" isn't used, although the code's `sk` stands for it.
+- The purpose is left out here, because all key pairs lock and open boxes. A walk with signatures as well needs it: `pub-verify-key-alice`, `priv-sign-key-alice`, `pub-enc-key-alice`, `priv-dec-key-alice`.
+- There is no KEK in this protocol: no key wraps another key. The walk says so.
+- The same names are used at all levels. Pointing at one shows its meaning, and a list below the steps has them all.
+- Next to the code, "In this code" says which name goes with `sk`, `peer-pk` and so on. It differs per step: `sk` is Alice's in one and Bob's in another.
+- A test checks that every key name in the texts is on the list, and that phrases such as "her own long-term key" or "key 1" don't come back.
+
+**Extra keys in the walk file:**
+
+| Key                             | Meaning                                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------------------------- |
+| `:lanes`                        | per walk: the parties, `{:id :name :what}`                                                |
+| `:goals`                        | per walk: the pieces of the puzzle, `{:id :name :means}`                                  |
+| `:pattern`                      | per walk: the protocol in its own notation; a step's `:token` marks its part              |
+| `:lane`                         | the party that takes this step, or several                                                |
+| `:pieces`                       | which goals move: `{goal [:part or :done, "why"]}`; also `:fake` and `:misfit`            |
+| `:given`, `:not-yet`, `:limits` | what must be true beforehand, what isn't proven yet, what the finished puzzle doesn't give |
+| `:at`, `:has`                   | which recorded state each side is in, and what it has                                     |
+| `:keys`, `:key-names`           | per walk: each key's `{:name :kind :means}`; what the numbered keys of the run are called |
+| `:names`                        | what the names in this step's code stand for: `[["sk" "priv-key-bob"]]`                   |
+| `:sees`, `:attacks`             | what a listener sees; what happens if somebody swaps a piece                              |
+| `:move`                         | also `:next` (the program calls it) and `:message` (the other side runs it)               |
+
+A step without `:in` has no code, such as the one with the goals.
+
+**What is checked:** `tools/walks/kknoss.clj` runs the handshake with throwaway keys. It records the state of both sides after each operation, and tests 15 claims the texts make. For example: with both long-term keys and a recording, message 2 still can't be opened. It never prints keys. It doesn't show that the protocol is secure, and no tool checks the sentences themselves.
+
+**How two keys make one secret** (Frank, 2026-12-24: novices often don't grasp how Diffie-Hellman works). A walk of its own, 12 steps, linked from the handshake: `hybrid-flightdeck-noise.dh.edn`.
+
+- It starts with small numbers, then shows three variants: both pairs long-term, Alice's ephemeral, both ephemeral. The last two steps show the exchange inside `box-1`, in the project's own rebuild of X-Wing.
+- **The catch it explains:** with only Alice's pair ephemeral, `priv-key-bob` still opens a recording later. Forward secrecy needs something fresh from both sides.
+- **The X in X25519** is the x-coordinate, not "eXchange", which is a good memory aid: "X25519 is the recommended Montgomery-X-coordinate DH function" ([D. J. Bernstein, CFRG list, 2014](https://mailarchive.ietf.org/arch/msg/cfrg/-9LEdnzVrE5RORux3Oo_oDDRksU/)).
+- Shared secrets are called `sec-key-alice-bob`, `eph-sec-key-alice-bob` and `both-eph-sec-key-alice-bob`. A pair made just for a box ends with the box: `eph-priv-key-box-1`.
+- `tools/walks/dh.clj` tests 15 claims with throwaway keys. "Can't be computed" there means: not by any X25519 combination of the keys an attacker has.
+- `[[walk:ID|text]]` in a text links to another walk of the same project.
+
+**Mallory comes later** (Frank: the honest exchange first). That walk is written and tested, but not listed: `docs/design/walk-trial/later/`. In it Mallory's pieces fit for a surprisingly long time, until one doesn't.
+
+**The recorder isn't ready for this:** `cg-record` gave 184 steps for message 1 alone, mostly from the generated C binding, and got stuck drafting the whole handshake. It needs a way to skip such namespaces.
+
 ## Next steps to consider
 
 1. ~~A `cg record` command that runs an expression in a scratch copy and proposes the steps.~~ Done 2026-12-23, see "Recording a run".
@@ -86,6 +152,8 @@ Step 2 is now a tool, and the page does the checking of step 4. Step 3 and the t
 
 ## Open questions
 
+- **The puzzle (2026-12-24):** is it clear at each step why a piece is only "begun"? And is 18 steps too many for 101? (One was added for the key names.)
+- **Mallory (2026-12-24):** as a walk of their own, as written now, or as a switch on the honest walk that swaps pieces?
 1. Does stepping through it make signing clearer to you than the explanations of `signet.vault` did? What's missing or in the way?
 2. Is the picture right as lanes over time, or did you have something else in mind for 101?
 3. Which should come next: recording as a tool, a second scenario, or a second operation (say, verifying)?

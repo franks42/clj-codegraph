@@ -1,0 +1,317 @@
+;; A walk: one exchange between two parties, step by step through the code. Format and
+;; reasons: docs/design/walkthroughs.md. :recorded comes from tools/walks/kknoss.clj, which
+;; also tests what the texts claim about the pieces of the puzzle.
+{:id "handshake"
+ :project "hybrid-flightdeck-noise"
+ :title "Alice and Bob agree on a secret"
+ :summary "The whole handshake: how two people end up with the same key without ever sending it, and when each of them knows who the other is."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ :recorded
+ {:on "2026-12-24",
+  :commit "264676f",
+  :with "tools/walks/kknoss.clj",
+  :scenario "an honest exchange",
+  :states
+  {:alice
+   [{:h "6f30ba"}
+    {:h "3c1cde"}
+    {:h "8b769e"}
+    {:h "e4b710"}
+    {:h "52c844"}
+    {:h "52c844", :key 1}
+    {:h "ffea2b", :key 1}
+    {:h "8379fe", :key 1}
+    {:h "8379fe", :key 2}
+    {:h "02b0ae", :key 2}
+    {:h "02b0ae", :key 3}
+    {:h "d918d2", :key 3}
+    {:h "d918d2", :session true}],
+   :bob
+   [{:h "6f30ba"}
+    {:h "3c1cde"}
+    {:h "8b769e"}
+    {:h "e4b710"}
+    {:h "52c844"}
+    {:h "52c844", :key 1}
+    {:h "ffea2b", :key 1}
+    {:h "8379fe", :key 1}
+    {:h "8379fe", :key 2}
+    {:h "02b0ae", :key 2}
+    {:h "02b0ae", :key 3}
+    {:h "d918d2", :key 3}
+    {:h "d918d2", :session true}]},
+  :order
+  [hfn.core/init
+   hfn.core/check-size
+   hfn.core/init-symmetric
+   hfn.core/utf8
+   hfn.core/mix-hash!
+   hfn.core/get-hash
+   hfn.core/write-message1!
+   hfn.core/step!
+   hfn.core/start-step!
+   hfn.core/check-payload
+   hfn.core/ephemeral-key
+   hfn.core/encapsulate
+   hfn.core/encrypt-and-hash!
+   hfn.core/mix-key!
+   hfn.core/concat-bytes
+   hfn.core/read-message1!
+   hfn.core/check-message
+   hfn.core/split-bytes
+   hfn.core/decrypt-and-hash!
+   hfn.core/write-message2!
+   hfn.core/read-message2!
+   hfn.core/split!
+   hfn.core/transport-key-session
+   hfn.core/end-wiped!
+   hfn.core/destroy-keys!
+   hfn.core/wipe-symmetric!
+   hfn.core/session-encrypt!
+   hfn.core/session-decrypt!]}
+ :purpose
+ {"101" "Alice and Bob want to talk in private, over a network where anyone can listen. They have never shared a secret, but they do know each other's public key. Five pieces have to come together. Watch the puzzle: it's only complete when the very last message arrives.\n\nEvery key has a name that says what it is and whose it is, such as `priv-key-bob`. Point at a name to see what it means."
+  "201" "This follows one complete exchange: two handshake messages and Alice's first ordinary message after them. Alice and Bob are two programs. They share no code path, only what goes over the network. At each step you see what is proven, what isn't yet, and what each side holds.\n\nThe code uses short names, and `sk` is Alice's key in one function and Bob's in another. So the walk gives every key one fixed name, and each step says which name in the code it goes with."
+  "301" "The `KKnoss` pattern of [[hfn.core]], with X-Wing as the KEM and FlightDeck for hashing, key derivation and encryption. This walk explains the design. It doesn't show that the design is secure: nobody has proven or independently reviewed it."
+  "ai" "Scenario: `init` ×2 → `write-message1!` → `read-message1!` → `write-message2!` → `read-message2!` → `split!` ×2 → `session-encrypt!` → `session-decrypt!`. Honest parties, real randomness. Pattern: `-> s, <- s, …, -> e, skem, <- ekem, skem`. Names: `[eph-](pub|priv)-key-OWNER`; round N: `box-N` = KEM ciphertext, `secret-N` = shared secret, `cek-N` = AEAD key `k` after the N-th MixKey."}
+ ;; One name for each key, the same in every step. Point at a name on the page to see :means.
+ :keys [{:name "pub-key-alice" :kind :public :means "Alice's long-term public key. Everyone may know it. It locks boxes that only priv-key-alice opens."}
+        {:name "priv-key-alice" :kind :private :means "Alice's long-term private key. Only Alice has it. It opens boxes locked with pub-key-alice."}
+        {:name "pub-key-bob" :kind :public :means "Bob's long-term public key. Everyone may know it. It locks boxes that only priv-key-bob opens."}
+        {:name "priv-key-bob" :kind :private :means "Bob's long-term private key. Only Bob has it. It opens boxes locked with pub-key-bob."}
+        {:name "eph-pub-key-alice" :kind :public :means "The public half of Alice's ephemeral key pair, made for this exchange only. It travels in message 1."}
+        {:name "eph-priv-key-alice" :kind :private :means "The private half of Alice's ephemeral key pair. Only Alice has it, and she destroys it at the end of the handshake."}
+        {:name "box-1" :kind :box :means "Holds secret-1. Locked with pub-key-bob, so only priv-key-bob opens it. In the protocol: skem in message 1."}
+        {:name "box-2" :kind :box :means "Holds secret-2. Locked with eph-pub-key-alice, so only eph-priv-key-alice opens it. In the protocol: ekem in message 2."}
+        {:name "box-3" :kind :box :means "Holds secret-3. Locked with pub-key-alice, so only priv-key-alice opens it. In the protocol: skem in message 2."}
+        {:name "secret-1" :kind :shared :means "Random. Alice gets it when she makes box-1, Bob when he opens it. Used once, to make cek-1."}
+        {:name "secret-2" :kind :shared :means "Random. Bob gets it when he makes box-2, Alice when she opens it. Used once, on the way to cek-2."}
+        {:name "secret-3" :kind :shared :means "Random. Bob gets it when he makes box-3, Alice when she opens it. Used once, on the way to cek-3."}
+        {:name "cek-1" :kind :shared :means "Content-encryption key made from secret-1. Seals Alice's letter in message 1."}
+        {:name "cek-2" :kind :shared :means "Content-encryption key made from secret-1 and secret-2. Encrypts box-3 on its way to Alice."}
+        {:name "cek-3" :kind :shared :means "Content-encryption key made from all three secrets. Seals Bob's letter in message 2."}
+        {:name "cek-alice-to-bob" :kind :shared :means "Content-encryption key for everything Alice sends after the handshake. Made from all three secrets."}
+        {:name "cek-bob-to-alice" :kind :shared :means "Content-encryption key for everything Bob sends after the handshake. Made from all three secrets."}]
+ ;; what the numbered keys of :recorded are called
+ :key-names {1 "`cek-1`" 2 "`cek-2`" 3 "`cek-3`" :session "`cek-alice-to-bob`, `cek-bob-to-alice`"}
+ :lanes [{:id :alice :name "Alice" :what "starts the exchange"}
+         {:id :wire :name "On the way" :what "anyone can listen"}
+         {:id :bob :name "Bob" :what "answers"}]
+ :pattern [["known beforehand:" [:s1 "s"] [:s2 "s"]]
+           ["Alice →" [:e "e"] [:skem1 "skem"] [:p1 "payload"]]
+           ["← Bob" [:ekem "ekem"] [:skem2 "skem"] [:p2 "payload"]]
+           ["Alice →" [:t "first message"]]]
+ :goals [{:id :key :name "One shared key, never sent" :means "Both sides end up with the same content-encryption keys, although no such key ever travels over the network."}
+         {:id :bob :name "Bob is really Bob" :means "Alice knows that the other side has `priv-key-bob`: half of mutual authentication."}
+         {:id :alice :name "Alice is really Alice" :means "Bob knows that the other side has `priv-key-alice`: the other half of mutual authentication."}
+         {:id :later :name "Safe if keys leak later" :means "Forward secrecy: if `priv-key-alice` or `priv-key-bob` is stolen in the future, today's shared keys still can't be found."}
+         {:id :hybrid :name "Two locks, not one" :means "Hybrid: X25519 and ML-KEM-768 are used together. If one of them is ever broken, the other still protects the exchange."}]
+ :steps
+ [{:id :goals :lane [:alice :bob] :short "Five goals" :title "Five pieces that have to come together"
+   :token #{:s1 :s2}
+   :given "Alice has `pub-key-bob`, and Bob has `pub-key-alice`. That is all they know of each other: here, \"Bob\" means _whoever has `priv-key-bob`_. How they got the right public keys is a separate problem, _key distribution_, and this protocol doesn't solve it."
+   :not-yet "everything."
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`"]}
+   :text {"101" "Alice and Bob each have a _key pair_: two keys that belong together. The **public** key locks a box, and the **private** key opens it. You give your public key to everyone and your private key to no one.\n\nSo anyone who has `pub-key-bob` can lock a box for Bob, but only `priv-key-bob` opens it. That's how Alice knows Bob: he is the one who can open _those_ boxes. With that, and nothing else, they want to reach five goals:\n\n- **One shared key, never sent.** They both end up with the same key, though it never travels.\n- **Bob is really Bob,** and Alice knows it.\n- **Alice is really Alice,** and Bob knows it.\n- **Safe if keys leak later.** Someone who steals their private keys next year still can't read what they say today.\n- **Two locks, not one.** Every box has two different locks. A thief has to break both.\n\nHow can two people get the same key without sending it? One answer has a walk of its own, good to read first: [[walk:dh|How two keys make one secret]]."
+          "201" "The five goals, in the usual words:\n\n- **One shared key, never sent:** a key exchange.\n- **Bob is really Bob** and **Alice is really Alice:** mutual authentication. The two halves are reached at different moments, and each is about a key pair: the other side has the private key that belongs to the public key you know.\n- **Safe if keys leak later:** forward secrecy.\n- **Two locks, not one:** a hybrid of X25519, which is classical, and ML-KEM-768, which is meant to resist quantum computers.\n\nThe tool for all of it is a KEM, a _key encapsulation mechanism_: from a public key, `encapsulate` makes a fresh secret and a box holding it. The private key opens the box, and then both sides have that secret."
+          "301" "Three boxes do all the work, and it matters which public key each one is locked with:\n\n- `box-1`, locked with `pub-key-bob`: proves Bob\n- `box-2`, locked with `eph-pub-key-alice`: gives forward secrecy\n- `box-3`, locked with `pub-key-alice`: proves Alice\n\nEach of them is hybrid. There are no signatures: you prove who you are by using a secret that only your private key could have taken out of its box. That is always one message later, which is why the pieces fall into place so late.\n\nThe `KK` in the pattern's name states the prerequisite: both long-term public keys are _known_ beforehand. Compare the Web, where a certificate vouches for a key you haven't seen before. There is nothing like that here."
+          "ai" "Goals: key agreement; responder auth (initiator learns at `read-message2!`); initiator auth (responder learns at first `session-decrypt!`); forward secrecy (`box-2`; `eph-priv-key-alice` destroyed in `split!`); hybrid KEM (X-Wing = ML-KEM-768 + X25519). Precondition: each side already holds the peer's authentic long-term public key (`KK`); identity = possession of the matching private key. Key distribution is out of scope."}}
+
+  {:id :names :lane [:alice :bob] :short "Key names" :title "Every key gets a name"
+   :token #{:s1 :s2}
+   :not-yet "still everything. This step only introduces the names."
+   :text {"101" "There are many keys in this story, so each has a name that says what it is.\n\n**Key pairs belong to one person,** and the name ends with that person. `eph-` means _ephemeral_: made for this conversation only, and destroyed afterwards.\n\n| Locks a box         | Opens it             | Lasts                 |\n| ------------------- | -------------------- | --------------------- |\n| `pub-key-bob`       | `priv-key-bob`       | for years             |\n| `pub-key-alice`     | `priv-key-alice`     | for years             |\n| `eph-pub-key-alice` | `eph-priv-key-alice` | for this conversation |\n\n**Shared keys belong to both,** and seal their letters. They're called `cek`, for _content-encryption key_. The same `cek` closes a seal and opens it.\n\nThere are three rounds. Each has a box with a secret in it, and that secret leads to a new key:\n\n| Round | The box | is opened by         | holds      | which leads to |\n| ----- | ------- | -------------------- | ---------- | -------------- |\n| 1     | `box-1` | `priv-key-bob`       | `secret-1` | `cek-1`        |\n| 2     | `box-2` | `eph-priv-key-alice` | `secret-2` | `cek-2`        |\n| 3     | `box-3` | `priv-key-alice`     | `secret-3` | `cek-3`        |\n\nYou don't have to remember them. Point at a name, or open the list below the step."
+          "201" "Two kinds of keys, which are easily confused:\n\n- **Key pairs** are asymmetric. `pub-key-…` locks, `priv-key-…` opens, and the name ends with the owner. With `eph-` in front the pair is _ephemeral_, for this exchange only; without it, it's long-term, which Noise calls _static_.\n- **Shared keys** are symmetric: both sides have the same one. `cek-…` is a _content-encryption key_, and it seals and opens.\n\n| Round | Box     | Locked with         | Opened with          | Holds      | Gives   |\n| ----- | ------- | ------------------- | -------------------- | ---------- | ------- |\n| 1     | `box-1` | `pub-key-bob`       | `priv-key-bob`       | `secret-1` | `cek-1` |\n| 2     | `box-2` | `eph-pub-key-alice` | `eph-priv-key-alice` | `secret-2` | `cek-2` |\n| 3     | `box-3` | `pub-key-alice`     | `priv-key-alice`     | `secret-3` | `cek-3` |\n\nEach round builds on the ones before it: `cek-2` needs two secrets, and `cek-3` all three. After the handshake there are two more, `cek-alice-to-bob` and `cek-bob-to-alice`.\n\nIn this walk, _private_ is always half of a pair and _secret_ is always shared. The code writes `sk`, for _secret key_, where the walk says private key."
+          "301" "**No signing keys.** Every key pair here is for encryption: strictly, a KEM's encapsulation and decapsulation key. So the names leave the purpose out. A protocol that signs as well would need it, as in `pub-verify-key-alice` and `priv-sign-key-alice`.\n\n**No KEK.** Many systems use a _key-encryption key_ to wrap a content-encryption key that somebody chose. Here no key wraps another key. A box holds a secret, not a `cek`, and both sides _derive_ the `cek` from the secrets. `cek-2` comes closest, because it encrypts `box-3`, but only to hide whom that box is for.\n\n**Each pair is really two.** An X-Wing public key is an ML-KEM-768 key and an X25519 key together.\n\nIn Noise's notation, `s` is a long-term public key, `e` an ephemeral one, and `skem` and `ekem` are boxes locked with them. The two `skem` in this pattern are different boxes, `box-1` and `box-3`, for different people."
+          "ai" "Mapping. Static: `pk`/`sk`/`peer-pk` by role. Ephemeral: `e-pk`/`e-sk`/`peer-e-pk` = `eph-pub-key-alice`/`eph-priv-key-alice`/`eph-pub-key-alice`. `box-1` = msg 1 `skem`, `box-2` = msg 2 `ekem`, `box-3` = msg 2 `skem` (sent encrypted under `cek-2`). `ss` = `secret-N`. `k` after N-th MixKey = `cek-N`; `ck` = chaining key, never an AEAD key. `i2r` = `cek-alice-to-bob`, `r2i` = `cek-bob-to-alice`. No signature keys, no key wrapping (KEK)."}}
+
+  {:id :init :lane [:alice :bob] :token #{:s1 :s2} :short "Same starting point" :title "Start from what both already know"
+   :in hfn.core/init :move :next :at {:alice 3 :bob 3}
+   :focus ["(init-symmetric)" "(mix-hash! sym initiator-pk :premsg)\n    (mix-hash! sym responder-pk :premsg)"]
+   :names [["pk" "your own public key: `pub-key-alice` for Alice, `pub-key-bob` for Bob"]
+           ["sk" "your own private key: `priv-key-alice` or `priv-key-bob`"]
+           ["peer-pk" "the other one's public key"]
+           ["initiator-pk" "`pub-key-alice`, on both sides"]
+           ["responder-pk" "`pub-key-bob`, on both sides"]]
+   :not-yet "still everything. Only public keys have been used, so anyone could work out the same fingerprint."
+   :text {"101" "Before they say anything, Alice and Bob each open a notebook. On the first page they write which game they're playing, then `pub-key-alice`, then `pub-key-bob`.\n\nFrom now on they write down everything that is said, in order. If their notebooks ever differ, they'll find out."
+          "201" "The notebook is the _transcript_, a running hash. Both sides feed it the protocol's name, then `pub-key-alice`, then `pub-key-bob`. Its value at any moment is `h`, the fingerprint you see in the table. The same input in the same order gives the same fingerprint."
+          "301" "The transcript is a FlightDeck deck cipher with an empty key, which makes it a hash. Every use has its own _trailer_, a small number that keeps, say, a wire message from being mistaken for a public key known beforehand.\n\nBecause `pub-key-alice` and `pub-key-bob` go in first, a Bob who expects somebody else gets another `h`, and message 1 fails at once. The chaining key `ck` starts out as the hash of the protocol's name, so it isn't secret yet."
+          "ai" "`init-symmetric`: transcript = deck(key = ∅), absorb protocol name (trailer 3), `ck = h`. Then absorb `pub-key-alice`, `pub-key-bob` (trailer 5). No private key used; no `k`."}}
+
+  {:id :one-time :lane :alice :short "A key pair for one use" :title "Alice makes an ephemeral key pair"
+   :in hfn.core/write-message1! :move :next :token :e :at {:alice 4}
+   :focus ["e-sk (ephemeral-key)" "e-pk (na/xwing-public-key e-sk)" "(mix-hash! sym e-pk :msg)"]
+   :names [["e-sk" "`eph-priv-key-alice`"] ["e-pk" "`eph-pub-key-alice`"]]
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-alice`" "`eph-pub-key-alice`"]}
+   :not-yet "nothing has moved on the puzzle, but this key pair is what will make the fourth piece possible."
+   :text {"101" "Alice makes a brand-new key pair, for this conversation only: `eph-pub-key-alice` and `eph-priv-key-alice`.\n\nShe'll send Bob the public one. The private one she keeps, and destroys when they're done. Nobody can steal a key that no longer exists."
+          "201" "`e` in the pattern. `ephemeral-key` gives 32 random bytes: `eph-priv-key-alice`. From it `eph-pub-key-alice` is computed, which goes to Bob in the clear. The public key is also written into the transcript, so nobody can swap it unnoticed."
+          "301" "An X-Wing private key _is_ a 32-byte seed, from which the ML-KEM and X25519 keys are expanded. `eph-priv-key-alice` is put into the handshake's state right away, so that any failure from here on destroys it.\n\nThis pair is also what makes the exchange fresh for Alice: an old message 2, recorded earlier, has a `box-2` that was locked with another ephemeral key, and it won't open."
+          "ai" "`e`: `e-sk` (`eph-priv-key-alice`) = 32 random bytes (nacljc secret), `e-pk` (`eph-pub-key-alice`) 1216 bytes, sent in clear, `MixHash(e-pk, 7)`. `e-sk` stored in state for cleanup on failure."}}
+
+  {:id :box-for-bob :lane :alice :short "box-1, for Bob" :title "Alice locks secret-1 in a box for Bob"
+   :in hfn.core/write-message1! :move :continue :token :skem1 :at {:alice 5}
+   :focus ["(encapsulate peer-pk)" "skem (encrypt-and-hash! sym ciphertext)"]
+   :names [["peer-pk" "`pub-key-bob`, because Alice runs this"] ["shared-secret" "`secret-1`; after that `ss`"] ["ciphertext" "`box-1`"] ["skem" "`box-1` as it's sent, here unchanged"]]
+   :pieces {:bob [:part "Only `priv-key-bob` opens `box-1`. If the other side later shows that it did, it's Bob."]
+            :hybrid [:part "`box-1` is the first of three boxes. Each has both locks: X25519 and ML-KEM-768."]}
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-alice`" "`eph-pub-key-alice`" "`secret-1`, which is also in `box-1`"]}
+   :text {"101" "Alice puts a fresh random secret, `secret-1`, in a box, and locks it with `pub-key-bob`. That's `box-1`. She keeps a copy of `secret-1`.\n\nNow only `priv-key-bob` can open the box. Alice herself can't open it any more.\n\nThe box has two locks, from two different makers. If someone finds out how to pick one of them, the other still holds."
+          "201" "`skem` in the pattern: a KEM with Bob's _static_, that is long-term, public key. `encapsulate` takes `pub-key-bob` and returns two things: `box-1`, called `ciphertext`, and `secret-1`, called `shared-secret`. `encrypt-and-hash!` would encrypt the box, but there is no `cek` to do that with yet, so it goes out as it is.\n\nOne of the two locks is a Diffie-Hellman exchange, X25519, with a key pair made just for this box. [[walk:dh|How two keys make one secret]] shows how that works, up to the inside of this very box."
+          "301" "The KEM is X-Wing. It runs ML-KEM-768 and X25519 side by side and hashes both results into one, together with X25519's ciphertext and public key. That hash is `secret-1`. Whoever wants it needs both results. That this holds as long as either half does is a proof on paper about X-Wing, not something this code shows.\n\nClassic Noise also has `ss`: a key made from one side's private key and the other's public key. With it, message 1 already shows who wrote it. A KEM can't do that. Alice used `pub-key-bob` and `eph-priv-key-alice`, but never `priv-key-alice`, so nothing in message 1 shows that it's from her."
+          "ai" "`skem`: `(box-1, secret-1) = XWing.Encaps(pub-key-bob)`; box-1 = 1088 (ML-KEM-768) + 32 (X25519) = 1120 bytes; `EncryptAndHash(box-1)` with no `k` = plain + MixHash. No `ss` token and `priv-key-alice` unused: message 1 has no initiator authentication."}}
+
+  {:id :first-key :lane :alice :short "Stir in secret-1" :title "secret-1 becomes cek-1"
+   :in hfn.core/mix-key! :move :call :parent :one-time :token :skem1 :at {:alice 6}
+   :focus ["(fd/duplex-key! deck shared-secret (:mixkey trailers))" "(fd/key-halves keys)" "(swap! sym assoc :keys keys :ck ck :k k)"]
+   :names [["shared-secret" "`secret-1`; in later rounds `secret-2` and `secret-3`"] ["k" "`cek-1`; later `cek-2` and `cek-3`"] ["ck" "the pot: the chaining key, which never seals anything itself"]]
+   :pieces {:key [:part "Alice has `cek-1`. So far she's the only one."]}
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-alice`" "`eph-pub-key-alice`"]}
+   :text {"101" "Alice doesn't use `secret-1` as it is. She stirs it into a pot, and takes a key out of the pot: `cek-1`. Later `secret-2` and `secret-3` go into the same pot, and each time a new key comes out.\n\nAnyone who misses even one of the secrets ends up with a completely different key."
+          "201" "`mix-key!` takes the old chaining key `ck` and `secret-1`, and derives 64 bytes: a new `ck` for the next round, and `k`, which is `cek-1`. Then the old keys are destroyed. This happens three times on each side, once for each secret, which gives `cek-1`, `cek-2` and `cek-3`."
+          "301" "This does what HKDF does in Noise: `ck` keys a FlightDeck deck cipher, which absorbs the secret and squeezes out both halves. Using a deck cipher this way is this project's own choice and one of the open questions in its DESIGN.md.\n\nBecause each `ck` depends on all earlier ones, `cek-3` contains all three secrets. An attacker who lacks one of them lacks `cek-3`."
+          "ai" "`MixKey(secret-1)`: `(ck, k) = deck(key = ck).duplex(ss, trailer 9, 64 bytes)`; `k` = `cek-1`. Old native key memory destroyed. `k` is used once: every encryption is preceded by a MixKey."}}
+
+  {:id :seal-1 :lane :alice :short "Seal the letter" :title "Alice seals her first letter with cek-1"
+   :in hfn.core/encrypt-and-hash! :move :call :parent :one-time :token :p1 :at {:alice 7}
+   :focus ["(fd/encrypt! bo plaintext (get-hash sym))" "(mix-hash! sym out :msg)"]
+   :names [["k" "`cek-1`"]]
+   :text {"101" "With `cek-1` Alice seals a letter to Bob: \"pay the plumber 100\". The seal also covers her notebook so far. If anything before it was changed, the seal won't fit."
+          "201" "The payload is encrypted with `cek-1`. The transcript's fingerprint goes in as _associated data_: it isn't sent, but the same fingerprint is needed to decrypt. So this one seal also protects `eph-pub-key-alice` and `box-1`, which travel in the clear."
+          "301" "Deck-BO gives the ciphertext plus a 32-byte tag. What goes on the wire is then absorbed into the transcript, so the next seal covers this one too. That chain is why a single check at the end covers the whole exchange.\n\nThis letter is the weakest one: `cek-1` contains only `secret-1`, and `priv-key-bob` opens `box-1` for as long as that key exists. The letter isn't covered by the fourth piece, not even when the puzzle is finished."
+          "ai" "`EncryptAndHash(p)`: `DeckBO(cek-1).encrypt(p, ad = h) ‖ tag32`, then `MixHash(c, 7)`. Payload 1: no forward secrecy with respect to `priv-key-bob`."}}
+
+  {:id :wire-1 :lane :wire :short "Message 1 travels" :title "Message 1 is on its way"
+   :in hfn.core/write-message1! :move :continue :token #{:e :skem1 :p1}
+   :focus ["(concat-bytes e-pk skem (encrypt-and-hash! sym payload))"]
+   :names [["e-pk" "`eph-pub-key-alice`"] ["skem" "`box-1`"]]
+   :sees ["`eph-pub-key-alice`: 1,216 bytes" "`box-1`, locked: 1,120 bytes" "the letter sealed with `cek-1`, and how long it is"]
+   :not-yet "who wrote this message. Nothing in it can show that, and Bob has yet to receive it."
+   :text {"101" "The message crosses the network. Whoever listens sees a public key, a locked box and a sealed letter. `cek-1` isn't among them: it was never sent."
+          "201" "The three parts are simply put one after the other: a public key, a locked box and a sealed letter. Neither `secret-1` nor `cek-1` is there to be read."
+          "301" "2,368 bytes plus the payload. Compare 32 bytes for a public key in classic Noise with X25519: that is what ML-KEM costs.\n\nWhat a listener learns: that someone wants to talk to someone, how much, and when. `box-1` doesn't say that it was locked with `pub-key-bob`, but hiding that isn't a goal here: both parties are assumed to be known."
+          "ai" "Message 1 = `eph-pub-key-alice`(1216) ‖ `box-1`(1120) ‖ `payload+tag`(n+32). Any single-part modification fails at the payload tag (tested). A complete message 1 can be written by anyone holding `pub-key-alice` and `pub-key-bob`."}}
+
+  {:id :open-1 :lane :bob :short "Bob opens box-1" :title "Bob opens box-1, and gets the same key"
+   :in hfn.core/read-message1! :move :message :token #{:e :skem1} :at {:bob 6}
+   :focus ["(mix-hash! sym e-pk :msg)" "(na/xwing-decapsulate sk (decrypt-and-hash! sym skem))" "(mix-key! sym ss)"]
+   :names [["sk" "`priv-key-bob`, because Bob runs this"] ["e-pk" "`eph-pub-key-alice`"] ["skem" "`box-1`"] ["ss" "`secret-1`"]]
+   :pieces {:key [:part "Bob now has `cek-1` too. It was never sent: he made it himself, from `secret-1`."]}
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "`eph-pub-key-alice`, or so the message says"]}
+   :text {"101" "Bob writes everything he receives in his own notebook, in the same order. Then he opens `box-1` with `priv-key-bob`, takes out `secret-1`, and stirs it into his own pot.\n\nThe same ingredients in the same order: out comes the same key, `cek-1`."
+          "201" "The mirror image of what Alice did, operation by operation: `eph-pub-key-alice` into the transcript, `box-1` into the transcript, `secret-1` into the pot. `xwing-decapsulate` opens the box with `priv-key-bob`. Compare the two columns: he has caught up with where Alice was after stirring in `secret-1`."
+          "301" "A changed box usually causes _no_ error here. X-Wing then returns a secret that looks random, so an attacker learns nothing from the reaction. Bob ends up with a key that isn't `cek-1`, and the seal on the letter doesn't fit. Code that uses a KEM must therefore never treat \"it opened\" as proof of anything."
+          "ai" "`secret-1 = Decaps(priv-key-bob, box-1)`; implicit rejection → pseudorandom `ss`, caught by the next AEAD tag. After MixKey Bob's `(h, ck, k)` equals Alice's after her MixKey."}}
+
+  {:id :read-1 :lane :bob :short "From Alice?" :title "Bob reads the letter, and can't know who wrote it"
+   :in hfn.core/decrypt-and-hash! :move :call :parent :open-1 :token :p1 :at {:bob 7}
+   :focus ["(fd/decrypt! bo in (get-hash sym))"]
+   :names [["k" "`cek-1`"]]
+   :not-yet "that Alice wrote this. Everyone may have `pub-key-bob`, so everyone could have written it. Bob must not act on the letter yet."
+   :branches [["The seal doesn't fit:" "it throws `auth-failed`, Bob's keys for this handshake are destroyed, and the handshake is over."]]
+   :text {"101" "Bob tries `cek-1` on the seal, and it fits. So nobody tampered with this letter on the way. It says: \"pay the plumber 100\", and it seems to come from Alice.\n\nBut does it? Anyone who has `pub-key-bob` can lock a box for Bob and write \"Alice\" on the letter. `priv-key-alice` hasn't been used yet. So Bob reads the letter, puts it aside, and doesn't pay yet."
+          "201" "Decrypting succeeds only with the same key and the same transcript. So Bob knows that whoever made this message used `pub-key-bob` and _named_ `pub-key-alice`. Both are public, so that proves nothing about the sender. And `eph-pub-key-alice` is only _said_ to be Alice's."
+          "301" "The message can also be a replay: a recorded message 1 opens again and again, because Bob has contributed nothing fresh so far. Classic Noise `KK` has that too. What is specific to `KKnoss` is that message 1 can be written by a stranger.\n\nThe rule for programs: what message 1 says is a request, not yet an order."
+          "ai" "Payload 1 authenticated to `cek-1` only; sender = anyone with `pub-key-alice` and `pub-key-bob`. Replayable. Caller MUST NOT act on it before the first `session-decrypt!` succeeds."}}
+
+  {:id :box-once :lane :bob :short "box-2, for one use" :title "Bob locks secret-2 with the ephemeral key"
+   :in hfn.core/write-message2! :move :next :token :ekem :at {:bob 9}
+   :focus ["ekem (encapsulate peer-e-pk)" "(mix-hash! sym (:ciphertext ekem) :msg)\n                        (mix-key! sym ss)"]
+   :names [["peer-e-pk" "`eph-pub-key-alice`"] ["ekem" "`box-2` and `secret-2` together"] ["ss" "`secret-2`, in this part"]]
+   :pieces {:later [:part "The keys now also depend on `secret-2`, and only `eph-priv-key-alice` opens `box-2`. That private key still has to be destroyed."]
+            :hybrid [:part "`box-2`, again with both locks."]
+            :key [:part "Bob is ahead now: he has `cek-2`, Alice still has `cek-1`."]}
+   :text {"101" "Now Bob answers. He puts a new secret, `secret-2`, in `box-2`, and locks it with the key that came along in the message: `eph-pub-key-alice`. He stirs `secret-2` into his pot as well, and gets `cek-2`.\n\nOnly `eph-priv-key-alice` opens this box, and that key will soon be destroyed. Then nobody can ever open it again, not even with `priv-key-alice`."
+          "201" "`ekem` in the pattern: a KEM with the _ephemeral_ public key. From here on every `cek` depends on `secret-2`, which no long-term private key can get at. That is forward secrecy. For why it takes something fresh from both sides, see [[walk:dh|How two keys make one secret]]."
+          "301" "The order matters. `box-2` goes into the transcript, then `secret-2` into the pot, and only then is anything sealed. So all that follows is protected by it, but message 1 isn't: that was sealed with `cek-1`.\n\nWhether `eph-pub-key-alice` is really Alice's, Bob can't tell yet. If somebody else wrote message 1, it's theirs. That's why this piece can't be in place for Bob before Alice is."
+          "ai" "`ekem`: `(box-2, secret-2) = Encaps(eph-pub-key-alice)`; `MixHash(box-2)` in clear; `MixKey(secret-2)` → `cek-2`. Forward secrecy holds against later static-key compromise only if `e` belongs to an honest peer and `eph-priv-key-alice` is erased."}}
+
+  {:id :box-for-alice :lane :bob :short "box-3, for Alice" :title "Bob locks secret-3 in a box for Alice herself"
+   :in hfn.core/write-message2! :move :continue :token #{:skem2 :p2} :at {:bob 12}
+   :focus ["skem (encapsulate peer-pk)" "(let [c (encrypt-and-hash! sym (:ciphertext skem))]\n                              (mix-key! sym ss)\n                              c)" "(encrypt-and-hash! sym payload)"]
+   :names [["peer-pk" "`pub-key-alice`, because Bob runs this"] ["skem" "`box-3` and `secret-3` together"] ["ss" "`secret-3`, in this part"] ["enc-skem" "`box-3`, encrypted with `cek-2`"]]
+   :pieces {:alice [:part "Only `priv-key-alice` opens `box-3`. Bob's question is asked; the answer comes in the last message."]
+            :hybrid [:part "`box-3`, the last one, again with both locks."]
+            :key [:part "Bob has `cek-3`, made from all three secrets."]}
+   :text {"101" "One more box. This time Bob locks it with `pub-key-alice`, the key he has known all along. `secret-3` goes into `box-3`, and into the pot. Out comes `cek-3`, and with it Bob seals his own letter: \"hello Alice\".\n\nIt's a test. Whoever wrote that first letter now has to open _this_ box, and that takes `priv-key-alice`."
+          "201" "`skem` again, now with `pub-key-alice`. `box-3` itself is encrypted with `cek-2` before it is sent. Then `secret-3` gives `cek-3`, and with that Bob seals his own letter, \"hello Alice\"."
+          "301" "`box-3` is encrypted to hide which public key it was locked with: a KEM ciphertext might give that away. For `box-1` that wasn't possible, because there was no `cek` yet.\n\nBob's side is now complete. He could make the final keys right away. All that he lacks is a sign that somebody at the other end has them too."
+          "ai" "`skem`: `(box-3, secret-3) = Encaps(pub-key-alice)`; `EncryptAndHash(box-3)` under `cek-2` (1152 bytes); `MixKey(secret-3)` → `cek-3`; payload sealed under `cek-3`. Challenge to `priv-key-alice`."}}
+
+  {:id :wire-2 :lane :wire :short "Message 2 travels" :title "Message 2 is on its way"
+   :in hfn.core/write-message2! :move :continue :token #{:ekem :skem2 :p2}
+   :focus ["(concat-bytes (:ciphertext ekem) enc-skem (encrypt-and-hash! sym payload))"]
+   :names [["(:ciphertext ekem)" "`box-2`"] ["enc-skem" "`box-3`, encrypted with `cek-2`"]]
+   :sees ["`box-2`, locked: 1,120 bytes" "`box-3`, locked and also encrypted with `cek-2`: 1,152 bytes" "Bob's letter sealed with `cek-3`, and how long it is"]
+   :not-yet "Alice doesn't know yet that Bob opened `box-1`, and Bob doesn't know whether the real Alice is at the other end."
+   :text {"101" "Two locked boxes and a sealed letter, on their way back. A listener can open neither box: `box-2` needs `eph-priv-key-alice`, and `box-3` needs `priv-key-alice`. Alice has never sent either of them to anyone."
+          "201" "2,304 bytes plus the payload. Again, no `cek` among it. To follow the conversation, a listener would need the secrets from all _three_ boxes, and so three private keys they don't have."
+          "301" "Unlike message 1, this one can't be written by a stranger. Everything after `box-2` is sealed with keys that contain `secret-1`, and Alice made `secret-1` herself, for `pub-key-bob`, in this exchange."
+          "ai" "Message 2 = `box-2`(1120) ‖ `enc[cek-2](box-3)`(1152) ‖ `payload+tag`(n+32). Any modification, substitution or replay fails in `read-message2!` (tested)."}}
+
+  {:id :open-2 :lane :alice :short "Alice opens box-2" :title "Alice opens box-2 with her ephemeral key"
+   :in hfn.core/read-message2! :move :message :token :ekem :at {:alice 9}
+   :focus ["(mix-hash! sym ekem :msg)\n             (na/with-secret [ss (na/xwing-decapsulate e-sk ekem)]\n               (mix-key! sym ss))"]
+   :names [["e-sk" "`eph-priv-key-alice`"] ["ekem" "`box-2`"] ["ss" "`secret-2`, in this part"]]
+   :pieces {:key [:part "Alice has `cek-2` as well."]}
+   :text {"101" "Alice opens `box-2` with `eph-priv-key-alice`. `secret-2` goes into her pot, `cek-2` comes out, and she has caught up with Bob by one step."
+          "201" "`eph-priv-key-alice` was made at the start of message 1, and this is the only time it opens anything. The transcript gets `box-2` first, then the pot gets `secret-2`: the same order as on Bob's side."
+          "301" "Again there's no check here. If `box-2` was changed, `ss` is just another random-looking value, and `box-3`, which comes next, won't decrypt. An exception right here is rare: X-Wing itself refuses only a few malformed ciphertexts, such as an all-zero X25519 part."
+          "ai" "`MixHash(box-2)`; `secret-2 = Decaps(eph-priv-key-alice, box-2)`; `MixKey(secret-2)` → `cek-2`. Tampering is detected at the next tag (`enc[cek-2](box-3)`)."}}
+
+  {:id :bob-proven :lane :alice :short "It is Bob!" :title "The seal fits: this is Bob"
+   :in hfn.core/read-message2! :move :continue :token #{:skem2 :p2} :at {:alice 12}
+   :focus ["(na/with-secret [ss (na/xwing-decapsulate sk (decrypt-and-hash! sym skem))]\n               (mix-key! sym ss))" "(decrypt-and-hash! sym payload)"]
+   :names [["sk" "`priv-key-alice`, because Alice runs this"] ["skem" "`box-3`, still encrypted with `cek-2`"] ["ss" "`secret-3`, in this part"]]
+   :pieces {:bob [:done "Bob's seal fits. It took `secret-1` to make it, and only `priv-key-bob` could take that out of `box-1`."]
+            :hybrid [:done "All three secrets are in the key, and each came out of a box with both locks."]
+            :key [:part "Alice and Bob both have `cek-3`. Alice knows it; Bob doesn't know that she does."]}
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`" "`eph-priv-key-alice`, no longer needed" "`eph-pub-key-alice`" "Bob's letter, and proof that it's his"]}
+   :not-yet "Alice to Bob. He still has only a letter that anyone could have written."
+   :branches [["The seal doesn't fit:" "it throws `auth-failed`, and all of Alice's keys for this handshake are destroyed, `eph-priv-key-alice` included."]]
+   :text {"101" "Alice opens `box-3` with `priv-key-alice`. `secret-3` goes into the pot, and out comes `cek-3`. She tries it on the seal of Bob's letter, and it fits.\n\nThat's the proof. To make this seal, somebody needed `secret-1`, and so must have opened `box-1`. Only `priv-key-bob` can do that. So this is Bob, and he is there now."
+          "201" "Two seals are checked here: the one on `box-3`, made with `cek-2`, and the one on the letter, made with `cek-3`. Both keys contain `secret-1`. Nobody signed anything: Bob is recognized by what `priv-key-bob` could open."
+          "301" "It also proves that Bob saw the same conversation: the seal covers `h`, which holds the three public keys and the boxes. And it's fresh, because `secret-1` and Alice's ephemeral key pair were made for this exchange.\n\nAlice's view of the puzzle is now nearly complete. Bob's isn't: he sent message 2 without knowing who will read it."
+          "ai" "Success of the two tags ⇒ peer computed `Decaps(priv-key-bob, box-1)` in this run, with an identical transcript. Responder authentication + key confirmation R→I. Initiator not yet authenticated to R."}}
+
+  {:id :split :lane [:alice :bob] :short "Burn the leftovers" :title "Two final keys, and the leftovers are destroyed"
+   :in hfn.core/split! :move :next :at {:alice 13 :bob 13}
+   :focus ["(fd/duplex-key! deck nil (:split trailers))" "(if (= role :initiator) [i2r r2i] [r2i i2r])" "(finally (end-wiped! hs))"]
+   :names [["i2r" "`cek-alice-to-bob`: initiator to responder"] ["r2i" "`cek-bob-to-alice`: responder to initiator"]]
+   :pieces {:later [:part "`eph-priv-key-alice` is gone for good. For Alice this piece is in place. Bob can't be sure yet that the ephemeral key pair was hers."]
+            :key [:part "Both have the same two final keys. Bob still doesn't know who has the other copy."]}
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "the first letter, still set aside"]}
+   :text {"101" "Each of them takes two final keys out of the pot: `cek-alice-to-bob` for letters from Alice, and `cek-bob-to-alice` for letters back. Then they burn everything that was only for the handshake: the pot, `cek-1` to `cek-3`, and `eph-priv-key-alice`. Their long-term keys they keep.\n\nFrom now on, stealing `priv-key-alice` and `priv-key-bob` no longer helps to read this conversation. Nobody can open `box-2` any more."
+          "201" "`split!` derives 64 bytes from the last chaining key: `cek-alice-to-bob` and `cek-bob-to-alice`. Each side turns them into a `:send` and a `:recv` session, the other way round for Bob. Both sessions start from the final fingerprint. Then `end-wiped!` destroys the handshake's keys, whatever happens."
+          "301" "Forward secrecy isn't something you compute; it's something you _throw away_. We tested it: with `priv-key-alice`, `priv-key-bob` and a recording of the messages, message 2 still can't be opened without `eph-priv-key-alice`. The exception is the letter in message 1.\n\nWhy isn't the piece in place for Bob? If somebody else wrote message 1, the ephemeral key pair was theirs, and they may have kept the private half. If they stole `priv-key-alice` _later_, they could still open Bob's letter in message 2. We tested that too. Only Alice's next message rules it out."
+          "ai" "`Split`: `deck(ck).duplex(∅, trailer 13, 64)` → `cek-alice-to-bob ‖ cek-bob-to-alice`; one Deck-BO session per direction, both absorb final `h`. Handshake state incl. `eph-priv-key-alice` destroyed in `finally`; long-term keys stay with the caller. For R, forward secrecy is weak until I is authenticated."}}
+
+  {:id :last-message :lane :alice :short "\"It's me\"" :title "Alice sends her first ordinary message"
+   :in hfn.core/session-encrypt! :move :next :token :t
+   :focus ["(fd/encrypt! (:send session) plaintext nil)"]
+   :names [["(:send session)" "holds `cek-alice-to-bob`, because Alice runs this"]]
+   :sees ["one more sealed letter, and how long it is"]
+   :not-yet "one thing: Bob hasn't seen anything yet that took `priv-key-alice` to make."
+   :text {"101" "Alice writes \"yes, it's me\", and seals it with `cek-alice-to-bob`. The words don't matter; anything will do. It's the _seal_ that counts: to have this key, she needed `secret-3`, and so must have opened `box-3`."
+          "201" "An ordinary message, encrypted with `cek-alice-to-bob`. There's no third handshake message: the first thing Alice says does the job. Until it arrives, Bob has to hold back."
+          "301" "Deck-BO sessions need no message numbers. Each message is authenticated along with all those before it, so a lost, repeated or reordered one fails. The associated data is empty, because the session has already absorbed the final `h`."
+          "ai" "`DeckBO(cek-alice-to-bob).encrypt(p, ad = ∅) ‖ tag32`. Session state chains: replay or reorder → `auth-failed`, state unchanged."}}
+
+  {:id :complete :lane :bob :short "It is Alice!" :title "The seal fits: this is Alice, and the puzzle is complete"
+   :in hfn.core/session-decrypt! :move :message :token :t
+   :focus ["(fd/decrypt! (:recv session) ciphertext nil)"]
+   :names [["(:recv session)" "holds `cek-alice-to-bob`, because Bob runs this"]]
+   :pieces {:alice [:done "The seal fits. It took `secret-3` to make it, and only `priv-key-alice` could take that out of `box-3`."]
+            :key [:done "Now both know that they have the same keys, and with whom. No `cek` ever crossed the network."]
+            :later [:done "The ephemeral key pair was Alice's, and she has destroyed `eph-priv-key-alice`. If `priv-key-alice` or `priv-key-bob` leaks later, this conversation stays closed."]}
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "the first letter, now proven to be Alice's"]}
+   :limits ["It doesn't tell Alice whether her `pub-key-bob` was the right one. With a wrong one, all the pieces fit just as well, but with the wrong person. The public keys have to come from a source they trust, beforehand."
+            "The letter in message 1 stays the exception: whoever steals `priv-key-bob` later can open `box-1` from a recording, and read that letter."
+            "Whoever steals `priv-key-alice` can pretend to be Alice from then on. The puzzle protects past conversations, not future ones."
+            "This is a learning project. The pieces fit in every test, but nobody has proven or reviewed the design."]
+   :branches [["The seal doesn't fit:" "it throws `auth-failed`, and the session stays as it was. Bob never acts on the first letter."]]
+   :text {"101" "Bob tries `cek-alice-to-bob` on the seal, and it fits. To make it, somebody needed `secret-3`, and only `priv-key-alice` could take that out of `box-3`. So this is Alice, she's there now, and that first letter was hers all along: the seal covers the whole conversation.\n\nThe last three pieces click into place at the same moment. _Now_ Bob pays the plumber."
+          "201" "One successful `session-decrypt!` settles three things for Bob: the other end has `priv-key-alice`, it has the same `cek`, and `eph-pub-key-alice` was really Alice's. This is the moment from which a program may act on what message 1 said."
+          "301" "Why does one seal say so much? `cek-alice-to-bob` contains all three secrets, and the session absorbed the final transcript. Whoever makes this seal opened `box-3` with `priv-key-alice`, _and_ agrees on every byte exchanged.\n\nSo the last piece fits only if all the others are the right ones."
+          "ai" "First successful `session-decrypt!` at R ⇒ initiator authenticated, key confirmation I→R, full forward secrecy for later messages, payload 1 now attributable to I. Gate side effects of payload 1 on this."}}]}

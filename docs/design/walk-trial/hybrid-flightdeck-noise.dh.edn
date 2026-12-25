@@ -1,0 +1,132 @@
+;; A walk: Diffie-Hellman, the idea under one of the two locks of every box in the handshake.
+;; Format and reasons: docs/design/walkthroughs.md. The claims are tested by tools/walks/dh.clj.
+{:id "dh"
+ :project "hybrid-flightdeck-noise"
+ :title "How two keys make one secret"
+ :summary "Diffie-Hellman, the exchange behind X25519: how Alice and Bob compute the same secret without sending it, and what a key pair for one use adds. Good to read before the handshake."
+ :author "Claude Opus 5.6 (claude-opus-5-6)"
+ :recorded
+ {:on "2026-12-24"
+  :commit "264676f"
+  :with "tools/walks/dh.clj"
+  :scenario "X25519 with throwaway keys, and one box of the X-Wing rebuild"
+  :states {:alice [] :bob []}
+  :order [hfn.xwing-rebuild/encapsulate-with hfn.xwing-rebuild/decapsulate]}
+ :purpose
+ {"101" "Alice and Bob want a secret that only they know. But everything they send can be read by anyone. It sounds impossible, and until 1976 nearly everybody thought it was. This walk shows the trick, first with small numbers.\n\nPoint at a name to see what it means."
+  "201" "Diffie-Hellman in one line: _my key pair and your public key give the same secret as your key pair and my public key._\n\nSo when we know each other's public keys, we can both make the same secret key, which nobody else can make, and use it to keep our conversation private.\n\nThis walk shows it three times: with long-term keys, with one ephemeral pair, and with two. Each time, ask what happens if a private key leaks later."
+  "301" "The three variants are the tokens `ss`, `es` and `ee` in Noise. `KKnoss` has none of them as such, because it uses KEMs. But X25519 is half of every X-Wing box, and there the same exchange is inside: see the last two steps."
+  "ai" "DH over X25519: static-static, ephemeral-static, ephemeral-ephemeral; compromise analysis; mapping to the X25519 half of X-Wing in `hfn.xwing-rebuild` (experiment; the protocol uses libsodium's X-Wing). Claims tested by `tools/walks/dh.clj`."}
+ :keys [{:name "pub-key-alice" :kind :public :means "Alice's long-term public key. Everyone may know it. Computed from priv-key-alice."}
+        {:name "priv-key-alice" :kind :private :means "Alice's long-term private key: a random number. Only Alice has it."}
+        {:name "pub-key-bob" :kind :public :means "Bob's long-term public key. Everyone may know it. Computed from priv-key-bob."}
+        {:name "priv-key-bob" :kind :private :means "Bob's long-term private key: a random number. Only Bob has it."}
+        {:name "eph-pub-key-alice" :kind :public :means "The public half of Alice's ephemeral key pair. She sends it to Bob."}
+        {:name "eph-priv-key-alice" :kind :private :means "The private half of Alice's ephemeral key pair. She destroys it as soon as she has the secret."}
+        {:name "eph-pub-key-bob" :kind :public :means "The public half of Bob's ephemeral key pair. He sends it to Alice."}
+        {:name "eph-priv-key-bob" :kind :private :means "The private half of Bob's ephemeral key pair. He destroys it as soon as he has the secret."}
+        {:name "sec-key-alice-bob" :kind :shared :means "The secret made from both long-term key pairs. The same every time."}
+        {:name "eph-sec-key-alice-bob" :kind :shared :means "The secret made from Alice's ephemeral pair and Bob's long-term pair. A new one every time."}
+        {:name "both-eph-sec-key-alice-bob" :kind :shared :means "The secret made from two ephemeral pairs, Alice's and Bob's. A new one every time."}
+        {:name "eph-pub-key-box-1" :kind :public :means "The public half of a key pair that Alice makes just for box-1. It travels as part of the box."}
+        {:name "eph-priv-key-box-1" :kind :private :means "The private half of the key pair made just for box-1. Destroyed as soon as the box is locked."}
+        {:name "box-1" :kind :box :means "The first box of the handshake, which Alice locks with pub-key-bob."}
+        {:name "box-2" :kind :box :means "The second box of the handshake, which Bob locks with eph-pub-key-alice."}
+        {:name "box-3" :kind :box :means "The third box of the handshake, which Bob locks with pub-key-alice."}
+        {:name "secret-1" :kind :shared :means "The secret in box-1, made from the results of both locks."}]
+ :key-names {}
+ :lanes [{:id :alice :name "Alice" :what "has a key pair"}
+         {:id :wire :name "On the way" :what "anyone can listen"}
+         {:id :bob :name "Bob" :what "has a key pair"}]
+ :steps
+ [{:id :pairs :lane [:alice :bob] :short "Two key pairs" :title "Each makes a key pair"
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`"] :bob ["`priv-key-bob`" "`pub-key-bob`"]}
+   :text {"101" "A private key is just a random number. The public key is computed from it, in a way that is easy to do and very hard to undo.\n\nWith small numbers: start with 5, and multiply it by itself as many times as your private key says. Divide by 23, and keep only the remainder.\n\n| Who   | Private key | Computes                             | Public key |\n| ----- | ----------- | ------------------------------------ | ---------- |\n| Alice | 6           | 5 × 5 × 5 × 5 × 5 × 5, remainder     | 8          |\n| Bob   | 15          | 5 × 5 × … × 5 (15 times), remainder  | 19         |\n\nThe 5 and the 23 are no secret: everybody uses the same ones. With numbers this small you could find the private keys by trying them all. With real ones, nobody knows how."
+          "201" "A one-way calculation: from `priv-key-alice` to `pub-key-alice` is easy, and back is infeasible.\n\nThe small example uses powers modulo a prime, as Diffie and Hellman did in 1976. X25519 uses points on an elliptic curve instead: start at a fixed point, and take as many steps as the private key says. The private key is a number of 32 bytes, and the public key says where you end up. The idea is the same, and the keys are only 32 bytes."
+          "301" "The toy group is generated by 5 modulo 23. X25519 computes a scalar multiple of the base point of Curve25519. Finding the scalar again is the discrete logarithm problem. No feasible classical algorithm is known, but Shor's algorithm would solve it on a large quantum computer. That is why X-Wing adds ML-KEM."
+          "ai" "`pub = X25519(priv, 9)`. Toy: 5^6 mod 23 = 8, 5^15 mod 23 = 19. ECDLP: classically hard, broken by Shor."}}
+
+  {:id :swap :lane :wire :move :next :short "Swap keys" :title "They give each other their public keys"
+   :sees ["`pub-key-alice`" "`pub-key-bob`"]
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`"]}
+   :text {"101" "Alice tells Bob her public key, 8. Bob tells Alice his, 19. Anyone may hear it.\n\nThey do have to be sure that they got the _right_ public key. How they make sure isn't part of the trick."
+          "201" "Only public keys travel. Someone who listens learns both, and still has neither private key.\n\nDiffie-Hellman by itself doesn't say whose public key you received. If Mallory hands Alice `pub-key-mallory` and says it's Bob's, she'll share a secret with Mallory. In the handshake, both long-term public keys are known beforehand."
+          "301" "Unauthenticated Diffie-Hellman is safe against someone who only listens, and open to someone who sits in between. Everything a protocol adds on top is about tying the public keys to people, or at least to long-term keys."
+          "ai" "Passive security only. Public-key authenticity is a precondition (`KK`: known beforehand)."}}
+
+  {:id :combine :lane [:alice :bob] :move :next :short "The same secret" :title "My key pair with your public key"
+   :has {:alice ["`priv-key-alice`" "`pub-key-alice`" "`pub-key-bob`" "`sec-key-alice-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`" "`pub-key-alice`" "`sec-key-alice-bob`"]}
+   :text {"101" "Now the trick. Each does the same calculation again, but starts with the _other_ one's public key instead of 5:\n\n| Who   | Starts with         | Multiplies it by itself | Remainder |\n| ----- | ------------------- | ----------------------- | --------- |\n| Alice | 19, `pub-key-bob`   | 6 times                 | **2**     |\n| Bob   | 8, `pub-key-alice`  | 15 times                | **2**     |\n\nBoth get 2! That's their secret, `sec-key-alice-bob`. Nobody sent it. Whoever listened knows 5, 23, 8 and 19, but to get the 2 they need one of the private keys."
+          "201" "The pattern to remember, with the two sides as mirror images:\n\n| Who   | Own private key  | The other's public key | Result              |\n| ----- | ---------------- | ---------------------- | ------------------- |\n| Alice | `priv-key-alice` | `pub-key-bob`          | `sec-key-alice-bob` |\n| Bob   | `priv-key-bob`   | `pub-key-alice`        | `sec-key-alice-bob` |\n\nIt works because the order doesn't matter: 6 times 15 steps gets you to the same place as 15 times 6 steps.\n\nIt also only works because the two halves of a pair belong together. The calculation itself uses just the private half of your own pair. But the other side uses your public half, so that one must have been computed from your private key. With any other public key, the two of you end up with different secrets.\n\nMany protocols do mix both public keys in afterwards, so that the final key also depends on _who_ is talking."
+          "301" "(5^6)^15 = (5^15)^6: the operation is commutative. On the curve, a·(b·G) = b·(a·G).\n\nThe raw result shouldn't be used as a key. It isn't uniformly random, and several encodings of a public key can give the same result. So it goes through a hash or key-derivation function, usually together with the public keys. X-Wing does that, and `xwing-rebuild.md` in this project shows what goes wrong if you leave them out."
+          "ai" "`X25519(a, B) = X25519(b, A)`. Own public key isn't an input to the scalar multiplication; bind both public keys in the KDF. Raw output not uniform: always hash."}}
+
+  {:id :the-x :lane [:alice :bob] :move :next :short "What's the X?" :title "What the X in X25519 stands for"
+   :text {"101" "This exchange, with real numbers, is called **X25519**. The number comes from the size of the calculation: instead of 23, it uses 2 to the power of 255, minus 19.\n\nMany people remember the X as \"eXchange\". That's a good way to remember what it does. But it was named for the _x-coordinate_: the public key is a point on a curve, and only its x is sent."
+          "201" "Two names that look alike and do different things:\n\n| Name    | For          | Key pair is used to                      |\n| ------- | ------------ | ---------------------------------------- |\n| X25519  | key exchange | make a shared secret                     |\n| Ed25519 | signatures   | sign, with the private key, and verify   |\n\n25519 is for the prime 2^255 − 19. The X is for the x-coordinate: the function takes and returns only the x of a point, because the exchange doesn't need the y. _eXchange_ is a handy memory aid, not the origin. The Ed is for Edwards, the form of the curve that the signatures use."
+          "301" "At first \"Curve25519\" meant both the curve and the exchange. In 2014 Daniel Bernstein proposed the present names on the IETF's CFRG list, with X25519 as the \"Montgomery-X-coordinate DH function\". RFC 7748, the standard, calls the same coordinate u.\n\nThe keys of the two aren't interchangeable as they are, although an Ed25519 key can be converted to an X25519 key. signet uses Ed25519 to sign."
+          "ai" "X25519 = x-only (RFC 7748: u-coordinate) scalar multiplication on Montgomery Curve25519, p = 2^255 − 19. Not \"exchange\" by origin. Ed25519 = EdDSA on the birationally equivalent Edwards curve."}}
+
+  {:id :always-same :lane [:alice :bob] :move :next :short "Always the same" :title "The weak spot: it's the same secret every time"
+   :branches [["`priv-key-alice` or `priv-key-bob` is stolen, even years later:" "the thief computes `sec-key-alice-bob`, and can read every conversation that was ever recorded."]]
+   :text {"101" "Tomorrow Alice and Bob do the same calculation, and get the same secret. Next year too. It's one secret, for ever.\n\nSo if anyone ever steals one of the two private keys, they can work out that secret as well, and read everything that was said with it. Also the old letters, if they kept a copy."
+          "201" "There is nothing new in the calculation, so there is nothing new in the result. Two consequences:\n\n- **No forward secrecy.** Either private key opens all of the past.\n- **But you do know who it is.** Only somebody with `priv-key-alice` or `priv-key-bob` can compute this secret. If a message sealed with it arrives and you didn't write it, the other one did."
+          "301" "This is `ss` in Noise: static-static. It authenticates both sides in the very first message, without a signature. A KEM has no counterpart for it, which is why `KKnoss` is called _KK with no `ss`_, and why its first message can be forged.\n\nIt has another weakness: with a stolen `priv-key-alice`, the thief can also pretend to be Bob _to Alice_."
+          "ai" "Static-static (`ss`): deterministic, mutual implicit authentication, no forward secrecy, vulnerable to key-compromise impersonation. No KEM equivalent."}}
+
+  {:id :ephemeral :lane :alice :move :next :short "A pair for one use" :title "Alice makes a key pair for one use"
+   :has {:alice ["`priv-key-alice`, not used here" "`pub-key-bob`" "`eph-pub-key-alice`" "`eph-sec-key-alice-bob`"] :bob ["`priv-key-bob`" "`pub-key-bob`"]}
+   :text {"101" "So Alice doesn't use `priv-key-alice`. She makes a brand-new pair, for this conversation only: `eph-priv-key-alice` and `eph-pub-key-alice`.\n\nShe does the same trick with it: `eph-priv-key-alice` and `pub-key-bob` give a new secret, `eph-sec-key-alice-bob`. And then, at once, she destroys `eph-priv-key-alice`. She'll never need it again."
+          "201" "Three things, in this order:\n\n1. Make the pair: `eph-priv-key-alice`, `eph-pub-key-alice`.\n2. Compute `eph-sec-key-alice-bob` from `eph-priv-key-alice` and `pub-key-bob`.\n3. Destroy `eph-priv-key-alice`.\n\nThe calculation is the same as before. Only the private key that goes into it is new. A new pair every time means a new secret every time."
+          "301" "This is `es` in Noise: Alice's ephemeral with Bob's static key. Alice can do all of it before Bob is even there, as for an encrypted e-mail.\n\nWhat got lost: nothing of Alice's long-term key is in it. So the result says nothing about who she is."
+          "ai" "Ephemeral-static (`es`): `X25519(e_a, B)`; erase `e_a` immediately. No initiator authentication."}}
+
+  {:id :send-eph :lane :wire :move :next :short "Send the public half" :title "Only the public half travels"
+   :sees ["`eph-pub-key-alice`"]
+   :text {"101" "Alice sends `eph-pub-key-alice` to Bob. Everyone may see it. The private half, which could do something with it, no longer exists."
+          "201" "Bob needs `eph-pub-key-alice`, because he can't know a key that was made a moment ago. Alice can send her first sealed message along with it: she already has the secret."
+          "301" "That it's Alice's is only a claim. Anyone who has `pub-key-bob` can make a pair, compute a secret with Bob, and send the public half. We tested it: Bob gets a perfectly good shared secret, with a stranger."
+          "ai" "Wire: `e_a·G` (32 bytes) in clear, unauthenticated; may be combined with 0-RTT ciphertext."}}
+
+  {:id :bob-computes :lane :bob :move :next :short "Bob gets it too" :title "Bob computes the same secret"
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`eph-pub-key-alice`, or so the message says" "`eph-sec-key-alice-bob`"]}
+   :text {"101" "Bob takes his own private key, `priv-key-bob`, and the key that just came in, `eph-pub-key-alice`. The same trick, and out comes the same secret: `eph-sec-key-alice-bob`."
+          "201" "Mirror images again:\n\n| Who   | Own private key      | The other's public key | Result                  |\n| ----- | -------------------- | ---------------------- | ----------------------- |\n| Alice | `eph-priv-key-alice` | `pub-key-bob`          | `eph-sec-key-alice-bob` |\n| Bob   | `priv-key-bob`       | `eph-pub-key-alice`    | `eph-sec-key-alice-bob` |\n\nLook at Bob's row: his private key is still the long-term one. That matters in the next step."
+          "301" "Alice now knows something about Bob: only `priv-key-bob` can compute this secret. As soon as he uses it, she knows it's him. That is how `box-1` proves Bob in the handshake."
+          "ai" "`X25519(b, E_a)` = `X25519(e_a, B)`. Use of the derived key authenticates the responder implicitly."}}
+
+  {:id :leak :lane [:alice :bob] :move :next :short "What if it leaks?" :title "A key leaks later: which one?"
+   :branches [["`priv-key-alice` is stolen later:" "no harm to this conversation. It was never used."]
+              ["`priv-key-bob` is stolen later:" "the thief takes `eph-pub-key-alice` from a recording, does what Bob did, and has `eph-sec-key-alice-bob`."]]
+   :text {"101" "Next year a thief steals `priv-key-alice`. That doesn't help them: it wasn't used, and the key that was used is gone.\n\nBut what if they steal `priv-key-bob`? Then they can do exactly what Bob did. `eph-pub-key-alice` was sent in the open, so they may have a copy. The old conversation opens.\n\nSo one key pair for one use protects _half_."
+          "201" "Forward secrecy depends on _which_ private keys can compute the secret, and whether they still exist:\n\n| Private key          | Can compute `eph-sec-key-alice-bob`? | Still there? |\n| -------------------- | ------------------------------------ | ------------ |\n| `eph-priv-key-alice` | yes                                  | destroyed    |\n| `priv-key-bob`       | **yes**                              | **yes**      |\n| `priv-key-alice`     | no                                   | yes          |\n\nThe weak spot is Bob's long-term key. This is why the letter in message 1 of the handshake is the exception that stays readable if `priv-key-bob` leaks."
+          "301" "Called _sender_ forward secrecy, or one-sided forward secrecy. It's what you get whenever the receiver contributes nothing fresh: encrypted e-mail, or the first message of nearly every handshake.\n\nSome systems soften it by having Bob publish medium-term public keys and destroy the private halves regularly, as Signal does with its prekeys."
+          "ai" "ES: forward secret w.r.t. initiator static key only; compromise of `b` + transcript → secret (tested). Same class as payload 1 of `KKnoss`."}}
+
+  {:id :both :lane [:alice :bob] :move :next :short "Both for one use" :title "The answer: Bob makes one too"
+   :sees ["`eph-pub-key-alice`" "`eph-pub-key-bob`"]
+   :has {:alice ["`priv-key-alice`, not used here" "`eph-pub-key-bob`" "`both-eph-sec-key-alice-bob`"] :bob ["`priv-key-bob`, not used here" "`eph-pub-key-alice`" "`both-eph-sec-key-alice-bob`"]}
+   :text {"101" "Bob also makes a pair for one use, and sends Alice the public half. Now both do the trick with their ephemeral keys, and both destroy the private halves.\n\nNo key is left in the world that could work out this secret again. Not even Alice and Bob could, with all the keys they still have. That is **forward secrecy**.\n\nBut there's a price: neither knows who the other is! There's nothing of `priv-key-alice` or `priv-key-bob` in it. So real protocols do both: ephemeral keys for secrecy later, and long-term keys to show who's who."
+          "201" "| Which pairs             | New every time | Safe if `priv-key-alice` leaks | Safe if `priv-key-bob` leaks | Shows who it is |\n| ----------------------- | -------------- | ------------------------------ | ---------------------------- | --------------- |\n| both long-term          | no             | no                             | no                           | both            |\n| Alice's ephemeral       | yes            | yes                            | **no**                       | only Bob        |\n| both ephemeral          | yes            | yes                            | yes                          | nobody          |\n\nNo single row has everything. So protocols combine several secrets into one key. The handshake does that with its three boxes: see [[walk:handshake|Alice and Bob agree on a secret]]."
+          "301" "These are `ss`, `es` and `ee`. Classic Noise `KK` mixes `es`, `ss`, `ee` and `se` into one chaining key.\n\n`KKnoss` gets there with KEMs. `box-1` plays the part of `es`: it proves Bob. `box-2` plays `ee`: it gives forward secrecy. `box-3` plays `se`: it proves Alice. Nothing plays `ss`.\n\n\"Can't be computed again\" holds for X25519 as long as nobody can compute discrete logarithms. Someone who records today and has a quantum computer later could do without any private key. ML-KEM is there for that."
+          "ai" "EE: forward secret vs. both static keys, unauthenticated. `KK` = es+ss | ee+se. `KKnoss`: box-1 ≈ es, box-2 ≈ ee, box-3 ≈ se, no ss. Harvest-now-decrypt-later is covered only by the ML-KEM half."}}
+
+  {:id :in-the-box :lane :alice :move :next :short "Inside the box" :title "This is one of the two locks on every box"
+   :in hfn.xwing-rebuild/encapsulate-with
+   :focus ["ct-x25519            (x25519-public x25519-sk)" "(x25519 x25519-sk x25519-pk)" "(join ciphertext ct-x25519)"]
+   :names [["x25519-sk" "`eph-priv-key-box-1`: fresh, for this box only"] ["ct-x25519" "`eph-pub-key-box-1`"] ["x25519-pk" "the X25519 half of `pub-key-bob`"] ["ss-x25519" "the result of the exchange"] [":shared-secret" "`secret-1`"]]
+   :has {:alice ["`pub-key-bob`" "`box-1`" "`secret-1`"] :bob ["`priv-key-bob`" "`pub-key-bob`"]}
+   :text {"101" "In the handshake, Alice locks `secret-1` in `box-1` for Bob. How does a lock like that work?\n\nIt's the same trick. For every box she makes a fresh key pair, just for that box, and combines its private half with `pub-key-bob`. The public half goes along, fixed to the box. The result of the trick is what locks it.\n\nThat's one of the two locks. The other one, ML-KEM, works differently."
+          "201" "This is what `encapsulate` does for X25519: make a pair, `eph-priv-key-box-1` and `eph-pub-key-box-1`, and combine the private half with Bob's public key. What X-Wing calls the _ciphertext_ of X25519 isn't encrypted at all: it's `eph-pub-key-box-1`, the last 32 bytes of the box.\n\nThe result is hashed together with ML-KEM's, and that gives `secret-1`."
+          "301" "This is the project's own rebuild of X-Wing, made to learn from. The handshake uses libsodium's, which gives the same bytes.\n\n`combine` hashes the ML-KEM secret, the X25519 secret, `eph-pub-key-box-1`, Bob's X25519 public key and a label. That is the \"mix the public keys in\" from the third step.\n\nEvery box is an ephemeral-static exchange, with the catch from before: `box-1` opens for whoever gets `priv-key-bob`, at any time. But `box-2` is locked with `eph-pub-key-alice`, and then _both_ pairs are ephemeral."
+          "ai" "DHKEM view: `Encaps(B)`: `e ← rand; ct = e·G; ss = X25519(e, B)`; X-Wing combiner SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label). box-1/box-3: ES; box-2: EE."}}
+
+  {:id :open-the-box :lane :bob :move :message :short "Open the box" :title "Bob opens it with the mirror image"
+   :in hfn.xwing-rebuild/decapsulate
+   :focus ["(x25519 x25519-sk ct-x25519)"]
+   :names [["x25519-sk" "the X25519 half of `priv-key-bob`"] ["ct-x25519" "`eph-pub-key-box-1`, taken from the box"] ["ss-x25519" "the same result that Alice got"]]
+   :has {:bob ["`priv-key-bob`" "`pub-key-bob`" "`box-1`" "`secret-1`"]}
+   :text {"101" "Bob takes the public key that is fixed to the box, combines it with `priv-key-bob`, and gets the same result as Alice. The lock opens, and he has `secret-1`.\n\nSo a box and this exchange are the same idea, told in two ways. Now you know what's inside, you can go on with the whole story: [[walk:handshake|Alice and Bob agree on a secret]]."
+          "201" "Compare it with Alice's side: she called `x25519` with the box's private key and Bob's public key, and Bob calls it with his private key and the box's public key. My private, your public.\n\nThe whole handshake is three of these, each with ML-KEM next to it: [[walk:handshake|Alice and Bob agree on a secret]]."
+          "301" "Note that `x25519-sk` is another key here than in `encapsulate-with`: there it belonged to the box, here to Bob. The names in code say what role a key plays, not whose it is.\n\nML-KEM can't be used in this mirrored way. It has no \"my private key with your public key\"; it can only encapsulate and decapsulate. That's why the protocol is built from boxes, with the exchange hidden inside, and not the other way round."
+          "ai" "`Decaps(b, ct) = X25519(b, ct_X)` + ML-KEM decaps + combiner. ML-KEM isn't a NIKE, hence KEM-shaped protocol with no `ss`."}}]}

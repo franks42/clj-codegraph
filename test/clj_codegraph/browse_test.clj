@@ -58,6 +58,55 @@
         (when (:parent s) (is (some #{(:parent s)} (map :id (take i steps))) "opened by an earlier step"))))
     (is (= (filter (set (map :in steps)) order) (distinct (map :in steps))) "functions are entered in the order of the recorded run")))
 
+(deftest an-exchange-is-well-formed
+  (doseq [w ["hybrid-flightdeck-noise.dh" "hybrid-flightdeck-noise.handshake" "later/hybrid-flightdeck-noise.mallory"]
+          :let [{:keys [steps goals lanes pattern recorded]} (edn/read-string (slurp (str "docs/design/walk-trial/" w ".edn")))
+                goal? (set (map :id goals)) lane? (set (map :id lanes)) token? (set (mapcat #(map first (rest %)) pattern))
+                as-set (fn [x] (cond (nil? x) #{} (set? x) x (vector? x) (set x) :else #{x}))]]
+    (is (apply distinct? (map :id steps)))
+    (doseq [[i s] (map-indexed vector steps)]
+      (testing (str w " " (:id s))
+        (is (= #{"101" "201" "301" "ai"} (set (keys (:text s)))))
+        (is (and (seq (as-set (:lane s))) (every? lane? (as-set (:lane s)))))
+        (is (every? token? (as-set (:token s))))
+        (is (every? goal? (keys (:pieces s))))
+        (is (every? #{:part :done :fake :misfit} (map first (vals (:pieces s)))))
+        (is (every? (fn [[side n]] (get-in recorded [:states side (dec n)])) (:at s)) "a recorded state")
+        (when (:in s) (is (some #{(:in s)} (:order recorded)) "the recorded run went through it"))
+        (when (:parent s) (is (some #{(:parent s)} (map :id (take i steps)))))))
+    (let [done (fn [i] (set (keep #(when (= :done (:status %)) (:id %)) (nth (#'model/puzzles goals steps) i))))
+          end (dec (count steps))]
+      (if (str/ends-with? w "handshake")
+        (do (is (= goal? (done end)) "the last message completes the puzzle")
+            (is (= #{:bob :hybrid} (done (dec end))) "and nothing before it does")
+            (is (apply = (map last (vals (:states recorded))))))
+        (is (empty? (done end)) "Mallory completes nothing, and the walk without goals has nothing to complete")))))
+
+(deftest every-key-has-one-name
+  (doseq [w ["dh" "handshake"]
+          :let [{ks :keys :keys [key-names] :as walk} (edn/read-string (slurp (str "docs/design/walk-trial/hybrid-flightdeck-noise." w ".edn")))
+                known (set (map :name ks))
+                texts (filter string? (tree-seq coll? seq (select-keys walk [:summary :purpose :goals :steps :key-names])))
+                numbered (set (keep :key (mapcat val (get-in walk [:recorded :states]))))]]
+    (is (apply distinct? (map :name ks)))
+    (is (every? #{:public :private :box :shared} (map :kind ks)))
+    (is (= numbered (disj (set (keys key-names)) :session)) "every recorded key has a name")
+    (doseq [t texts]
+      (testing t
+        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|\w+-to-\w+)" t))))
+        (is (every? #(.exists (io/file (str "docs/design/walk-trial/hybrid-flightdeck-noise." % ".edn")))
+                    (map second (re-seq #"\[\[walk:([^|\]]+)" t))) "a link goes to a walk")
+        (is (nil? (re-find #"(?i)\bone-time (?:secret|public|private)? ?key|\bkey \d\b|\bsecret \d\b|(?:his|her|own) long-term key\b" t))
+            "a key is called by its name")))))
+
+(deftest what-each-side-holds
+  (let [states {:a [{:h "1"} {:h "2" :key 1}] :b [{:h "1"}]}
+        rows (#'model/held [{:id :a} {:id :b}] states [{:at {:a 1} :has {:a ["x"]}} {} {:at {:a 2 :b 1}}])]
+    (is (= ["1" "1" "2"] (map #(:h (first %)) rows)) "a state stays until it changes")
+    (is (= [nil nil 1] (map #(:key (first %)) rows)))
+    (is (= [["x"] ["x"] ["x"]] (map #(:has (first %)) rows)))
+    (is (= [nil nil "1"] (map #(:h (second %)) rows)))))
+
 (defn- http-get
   "[status body], over a plain socket so that the Host header can be chosen."
   [port path host]
@@ -133,6 +182,21 @@
               (is (= 1 (times "has changed since this step")))
               (is (re-find #"class=\"at-focus\">\(<a href=[^>]+>b</a> x\)" body) "links survive inside the lit part"))
             (is (= 404 (first (get* (str base "/walk?name=nope"))))))
+          (testing "an exchange: lanes for people, the puzzle, and a step without code"
+            (spit (io/file walks "x.edn")
+                  (pr-str {:id "x" :project (last (str/split base #"/")) :title "X" :summary "s" :author "test"
+                           :lanes [{:id :a :name "Ann"} {:id :b :name "Ben"}] :pattern [["Ann →" [:e "e"]]]
+                           :goals [{:id :g :name "Goal <1>" :means "m"}]
+                           :recorded {:order '[fx.walked/a] :states {:a [{:h "abc123" :key 1}] :b [{:h "abc123" :key 1}]}}
+                           :steps '[{:id :s :lane [:a :b] :title "Start" :given "known keys" :not-yet "all" :text {"101" "Go."}}
+                                    {:id :t :lane :b :title "Then" :in fx.walked/a :move :message :token :e :focus ["(b x)"] :at {:a 1 :b 1}
+                                     :attacks [["Swaps it:" "refused."]] :pieces {:g [:done "yes"]} :text {"101" "On."}}]}))
+            (let [[status body] (get* (str base "/walk?name=x"))]
+              (is (= 200 status))
+              (doseq [s ["Goal &lt;1&gt;" "What must be true beforehand" "Not proven yet" "What if Mallory" "abc123" "Both sides have the same fingerprint" "A recorded run goes through here"]]
+                (is (str/includes? body s) s))
+              (is (= ["not yet" "in place"] (map second (re-seq #"piece-status[^>]*>([^<]+)<" body))))
+              (is (not (str/includes? body "has changed since")))))
           (testing "a draft: no texts yet, so the docstring shows"
             (spit (io/file walks "d.edn")
                   (pr-str {:id "d" :project (last (str/split base #"/")) :title "D" :summary "s" :author "cg-record" :draft true

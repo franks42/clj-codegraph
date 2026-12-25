@@ -862,8 +862,25 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 - **The false alarm:** `signet.vault.file/on-use` only *makes* a function, but has the effects of the one it makes. That's a limit of the effect analysis in general, not only of this check.
 - **Analyzer version 9:** files are analyzed again when their project is next indexed.
 
+## A walk through a protocol between two parties (2026-12-24, done: report back)
+
+- **What:** a walk through the post-quantum handshake in `hybrid-flightdeck-noise`, 18 steps. Format and reasons: `walkthroughs.md`, "Walks through an exchange between two parties".
+- **Found:** a call graph says little about a protocol. What helps is each side's state over time, and a list of what is proven when. Both sides' states matched after all 12 operations of a recorded run.
+- **Forward secrecy completes last too:** until Alice is proven, Bob can't know whose one-time key he used. If it was a stranger's who later gets Alice's long-term key, his message 2 can be opened. Tested.
+- **Recorder limit:** `cg-record` drafts far too many steps when a project has a generated C binding, and the drafting step got stuck on the whole handshake. Not fixed.
+- **Surprise:** inline styles don't work on the page, because its security policy blocks them. Use classes.
+
+## A test run can break the daemon's database connection (2026-12-24, cause found, not fixed)
+
+- **What happened:** at 18:28 every read and write of the daemon failed with "Invalid argument" from LMDB, until a restart. No data was lost.
+- **Cause:** on macOS, LMDB locks with System V semaphores. Their key is made from the lock file's device and the last 16 bits of its inode number. A second database with the same 16 bits gets the same semaphore, and deletes it when it closes. The first database then fails.
+- **Shown** with two throwaway databases whose lock files share the 16 bits: closing one breaks the other, with the same error. Closing one with another key doesn't. The daemon's key, as calculated, was missing from `ipcs -s` and came back with the restart.
+- **Likely trigger:** our test suite, which was running then and opens and closes many temporary databases. Not proven, because those files were deleted.
+- **How likely:** about 1 in 65,536 for each new database, so rare, but any program that uses LMDB on this Mac can do it.
+
 ## Open questions
 
+- **The daemon's lost semaphore (raised 2026-12-24).** Two small fixes are possible: when a new database is created, check its lock file against the daemon's and make another one if they share a key; and let the daemon exit when its database keeps failing this way, so that its supervisor restarts it. Suggestion: both. See "A test run can break the daemon's database connection".
 - **More function properties (raised 2026-12-23, Frank).** From Frank's two lists, and what they could mean for us:
   - **Can throw** (partial): report explicit throws with their place and condition, and otherwise "no throw found", never "total". Agreed as the next property in outline; not started. For Clojure, "accepts nil" is a useful special case: `(first nil)` is fine, `(inc nil)` throws.
   - **Requirements where a function is passed in.** Some core functions need a property from the function they're given: `swap!`, `alter` and `commute` may run it more than once, so it needs no effects; `memoize` needs it deterministic, and without effects unless they may be skipped; `reducers/fold` needs it associative, with an identity. We already know the effects of a named function, so `(swap! a f)` with an `f` that logs or does I/O can be flagged. Suggestion: build this one, starting with `swap!`. _Done for `swap!`, `swap-vals!`, `alter` and `commute` (2026-12-23), see "Settings apart from state". Not started: `memoize` and `fold`, which the three repos don't use._
@@ -942,6 +959,8 @@ From Frank's list of function properties. The definitions are in design §7.1 an
 
 ## Decisions
 
+- 2026-12-24: a walk through a protocol starts with its goals and prerequisites, and shows what is proven at each step as a puzzle (Frank). Why: the goals are only reached together, with the last message. First the honest exchange; the attacker gets a walk later.
+- 2026-12-24: a walk gives every key one name, used at all levels: `[eph-](pub|priv)-key-OWNER` for key pairs, `cek-N` for shared content-encryption keys (Frank asked for clear names and suggested `cek`). Why: "long-term key", "secret key" and "key 1" got mixed up, and the code's `sk` is a different key on each side.
 - 2026-12-23: reading settings (`pr-str`, `format`, `isa?` and the like) gets its own label, `:state/settings`, apart from `:state/read` (Frank). Why: "reads state" should point to real program state. Changes the decisions of 2026-12-22 on `pr-str`, `satisfies?`, `format` and `*out*`; they still aren't pure.
 - 2026-12-23: when we suggest splitting a function into a pure part and a thin `foo!`, the pure part is a `defn-` with a plain name, or `foo*`, not `-foo` (Frank). Why: a leading dash already marks protocol methods, as in signet.
 - 2026-12-23: one data dictionary for all classification labels, shown on hover in the UIs (Frank). Why: a label is only useful when everybody reads it the same way.

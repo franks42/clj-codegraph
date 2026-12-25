@@ -77,7 +77,9 @@
   :title "Steps of a walk"
   :about "How a walk through the code gets from one step to the next."
   :labels
-  [{:id :call :name "Calls" :means "A plain call. You can see in the code which function comes next."}
+  [{:id :next :name "Next, the program calls" :means "The program that uses this code makes this call; no function on the walk does."}
+   {:id :message :name "The message arrives in" :means "The other side runs this, on a message that came over the network. The two sides share no code path."}
+   {:id :call :name "Calls" :means "A plain call. You can see in the code which function comes next."}
    {:id :dispatch :name "Reaches, chosen at run time," :means "The code alone doesn't say which function comes next: a protocol method, a function passed in, or a var holding another function."}
    {:id :callback :name "Back into" :means "Runs a function that an earlier, still open function made and passed on."}
    {:id :continue :name "Still in" :means "Goes on in the same function."}
