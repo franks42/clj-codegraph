@@ -88,6 +88,7 @@
 (def auth-failed ::fd/auth-failed)
 (def ops (fn [run side] (mapv #(dissoc % :op) (get-in run [:states side]))))
 
+(defn get-hash* [sym] (subs (hex (raw-hash sym)) 0 6))
 (def claims
   (let [{:keys [m1 m2]} handshake
         a (ops handshake :alice) b (ops handshake :bob) m (ops forgery :mallory) fb (ops forgery :bob)
@@ -143,6 +144,26 @@
        (h/read-message1! y (h/write-message1! x (utf8 "x")))
        (h/read-message2! x (h/write-message2! y (utf8 "it's me, Bob")))
        (= "ok" (text (h/session-decrypt! (h/split! y) (h/session-encrypt! (h/split! x) (utf8 "ok"))))))
+     "the last key needs all three secrets: with any one of them different, it's another key"
+     (let [last-key (fn [secrets]
+                      (let [sym (#'h/init-symmetric)]
+                        (try (doseq [s secrets] (#'h/mix-key! sym s)) (same-key-mark (:k @sym))
+                             (finally (#'h/wipe-symmetric! sym)))))
+           secrets (vec (repeatedly 3 #(na/random-bytes 32)))
+           right (last-key secrets)]
+       (and (= right (last-key secrets))
+            (every? #(not= right (last-key (assoc secrets % (na/random-bytes 32)))) (range 3))))
+     "the fingerprint has no secrets in it: a listener gets the same one from the public keys and the messages"
+     (let [sym (#'h/init-symmetric) part (fn [bs from to] (java.util.Arrays/copyOfRange ^bytes bs (int from) (int to)))
+           before (get-hash* sym)]
+       (try
+         (doseq [k [(:pk alice) (:pk bob)]] (#'h/mix-hash! sym k :premsg))
+         (doseq [[m cuts] [[m1 [0 1216 2336]] [m2 [0 1120 2272]]], [from to] (partition 2 1 (conj cuts (count m)))]
+           (#'h/mix-hash! sym (part m from to) :msg))
+         (and (not= before (get-hash* sym)) (= (:h (last a)) (get-hash* sym)))
+         (finally (#'h/wipe-symmetric! sym))))
+     "a Bob who expects somebody else can't open Alice's first letter"
+     (= auth-failed (failure #(h/read-message1! (responder bob mallory) m1)))
      "a changed bit in either half of an X-Wing box gives another secret, not an error"
      (let [right (same-key-mark s0)] (and (= right (ss ct)) (not= right (ss (flip ct 10))) (not= right (ss (flip ct 1100)))
                                           (not= (ss (flip ct 10)) (ss (flip ct 1100))))))))

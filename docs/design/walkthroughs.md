@@ -128,7 +128,14 @@ cd ~/Development/hybrid-flightdeck-noise && ../clj-codegraph/bin/cg-browse
 
 A step without `:in` has no code, such as the one with the goals.
 
-**What is checked:** `tools/walks/kknoss.clj` runs the handshake with throwaway keys. It records the state of both sides after each operation, and tests 15 claims the texts make. For example: with both long-term keys and a recording, message 2 still can't be opened. It never prints keys. It doesn't show that the protocol is secure, and no tool checks the sentences themselves.
+**What is checked:** `tools/walks/kknoss.clj` runs the handshake with throwaway keys. It records the state of both sides after each operation, and tests 18 claims the texts make. For example: with both long-term keys and a recording, message 2 still can't be opened. It never prints keys. It doesn't show that the protocol is secure, and no tool checks the sentences themselves.
+
+**Why all the tricks** (Frank, 2026-12-24). The walk says what each one is for, not only how it works:
+
+- **At the pot** ("secret-1 becomes cek-1"): why the secrets are mixed. At 101 in Frank's notation: `(mix pot-1 secret-2) ==> pot-1+2`, `pot-1+2 =X=> secret-1`. The pot's name says which secrets are in it. At 201 all rounds in one table. Each secret has one good property; the mixed key has them all, and can't be traced back.
+- **At the first seal**, 201: `mix-key!` and `mix-hash!` side by side, because they're easily confused.
+- **At the final keys** ("Two final keys, and the leftovers are destroyed"): a look back at boxes, burned keys, mixing, two kinds of locks, and the box that is wrapped twice.
+- **What the fingerprint is** ("Start from what both already know", 201): of the conversation, not of a key. And at the pot: why it starts without a secret.
 
 **How two keys make one secret** (Frank, 2026-12-24: novices often don't grasp how Diffie-Hellman works). A walk of its own, 12 steps, linked from the handshake: `hybrid-flightdeck-noise.dh.edn`.
 
@@ -137,6 +144,7 @@ A step without `:in` has no code, such as the one with the goals.
 - **The X in X25519** is the x-coordinate, not "eXchange", which is a good memory aid: "X25519 is the recommended Montgomery-X-coordinate DH function" ([D. J. Bernstein, CFRG list, 2014](https://mailarchive.ietf.org/arch/msg/cfrg/-9LEdnzVrE5RORux3Oo_oDDRksU/)).
 - Shared secrets are called `sec-key-alice-bob`, `eph-sec-key-alice-bob` and `both-eph-sec-key-alice-bob`. A pair made just for a box ends with the box: `eph-priv-key-box-1`.
 - `tools/walks/dh.clj` tests 15 claims with throwaway keys. "Can't be computed" there means: not by any X25519 combination of the keys an attacker has.
+- A code block that starts with ```` ```keys ```` colours and explains the key names in it, for any walk with `:keys`.
 - `[[walk:ID|text]]` in a text links to another walk of the same project.
 
 **Mallory comes later** (Frank: the honest exchange first). That walk is written and tested, but not listed: `docs/design/walk-trial/later/`. In it Mallory's pieces fit for a surprisingly long time, until one doesn't.

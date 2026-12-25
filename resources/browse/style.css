@@ -154,6 +154,7 @@ main:has(.walk) { max-width: 1400px; }
 .pattern mark { padding: 1px 4px; color: var(--bg); background: var(--used); border-radius: 3px; }
 table.holds { font-size: 14px; } table.holds th:first-child { width: 7.5em; }
 /* a key by its name: private keys stand out, public ones are calm, shared ones have their own colour */
+span.key { color: var(--key); cursor: help; }
 code.key { white-space: nowrap; padding: 1px 4px; border: 1px solid var(--key); border-radius: 4px; color: var(--key); background: none; font-size: .87em; cursor: help; }
 .key.public { --key: var(--pure); } .key.private { --key: var(--effect); font-weight: 600; } .key.shared { --key: var(--kw); } .key.box { --key: var(--dim); }
 table.holds .key { display: inline-block; margin: 1px 0; }

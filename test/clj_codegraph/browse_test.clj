@@ -93,7 +93,7 @@
     (is (= numbered (disj (set (keys key-names)) :session)) "every recorded key has a name")
     (doseq [t texts]
       (testing t
-        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|\w+-to-\w+)" t))))
+        (is (empty? (remove known (re-seq #"(?<![\w-])(?:(?:both-)?eph-)?(?:pub|priv|sec)-key-(?:alice-bob|alice|bob|box-\d)\b|(?<![\w-])(?:box|secret|cek)-(?:\d+|\w+-to-\w+)|(?<![\w-])pot-(?:empty|\d+(?:\+\d+)*)" t))))
         (is (every? #(.exists (io/file (str "docs/design/walk-trial/hybrid-flightdeck-noise." % ".edn")))
                     (map second (re-seq #"\[\[walk:([^|\]]+)" t))) "a link goes to a walk")
         (is (nil? (re-find #"(?i)\bone-time (?:secret|public|private)? ?key|\bkey \d\b|\bsecret \d\b|(?:his|her|own) long-term key\b" t))
@@ -185,16 +185,20 @@
           (testing "an exchange: lanes for people, the puzzle, and a step without code"
             (spit (io/file walks "x.edn")
                   (pr-str {:id "x" :project (last (str/split base #"/")) :title "X" :summary "s" :author "test"
+                           :keys [{:name "pot-1" :kind :shared :means "one"} {:name "pot-1+2" :kind :shared :means "two"}]
                            :lanes [{:id :a :name "Ann"} {:id :b :name "Ben"}] :pattern [["Ann →" [:e "e"]]]
                            :goals [{:id :g :name "Goal <1>" :means "m"}]
                            :recorded {:order '[fx.walked/a] :states {:a [{:h "abc123" :key 1}] :b [{:h "abc123" :key 1}]}}
-                           :steps '[{:id :s :lane [:a :b] :title "Start" :given "known keys" :not-yet "all" :text {"101" "Go."}}
+                           :steps '[{:id :s :lane [:a :b] :title "Start" :given "known keys" :not-yet "all"
+                                     :text {"101" "```keys\npot-1+2  =X=>  pot-1  ; not pot-1 <b>\n```"}}
                                     {:id :t :lane :b :title "Then" :in fx.walked/a :move :message :token :e :focus ["(b x)"] :at {:a 1 :b 1}
                                      :attacks [["Swaps it:" "refused."]] :pieces {:g [:done "yes"]} :text {"101" "On."}}]}))
             (let [[status body] (get* (str base "/walk?name=x"))]
               (is (= 200 status))
               (doseq [s ["Goal &lt;1&gt;" "What must be true beforehand" "Not proven yet" "What if Mallory" "abc123" "Both sides have the same fingerprint" "A recorded run goes through here"]]
                 (is (str/includes? body s) s))
+              (is (= ["two" "one"] (map second (re-seq #"<span class=\"key shared\" title=\"(\w+)\"" body))) "key names in a block: the longest wins")
+              (is (re-find #"class=\"dim\">; not pot-1 &lt;b&gt;<" body) "a comment stays a comment")
               (is (= ["not yet" "in place"] (map second (re-seq #"piece-status[^>]*>([^<]+)<" body))))
               (is (not (str/includes? body "has changed since")))))
           (testing "a draft: no texts yet, so the docstring shows"

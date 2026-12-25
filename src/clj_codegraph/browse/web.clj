@@ -203,6 +203,20 @@
           (recur (.end m) (cond-> out (< pos b) (conj (subs s pos b)) true (conj node))))
         (seq (cond-> out (< pos (count s)) (conj (subs s pos))))))))
 
+(defn- key-lines
+  "A ```keys block: lines about the keys of a walk. The names are coloured and explained
+  as in the text, and what follows a ; is a comment."
+  [text]
+  (let [names (sort-by (comp - count) (keys *key-names*))
+        re (re-pattern (str "(?<![\\w+-])(?:" (str/join "|" (map #(java.util.regex.Pattern/quote %) names)) ")(?![\\w+-])|;[^\n]*"))
+        m (re-matcher re text)]
+    (loop [pos 0 out []]
+      (if (.find m)
+        (let [t (.group m) {:keys [kind means]} (*key-names* t)]
+          (recur (.end m) (conj out (subs text pos (.start m))
+                                (if kind [:span.key {:class (name kind) :title means} t] [:span.dim t]))))
+        (seq (conj out (subs text pos)))))))
+
 (defn- table-row [line] (map str/trim (str/split (str/replace line #"^\s*\||\|\s*$" "") #"\|")))
 
 (defn markdown
@@ -215,7 +229,8 @@
         (str/blank? l) (recur (rest lines) out)
         (str/starts-with? l "```")
         (let [[body more] (split-with #(not (str/starts-with? % "```")) (rest lines))]
-          (recur (rest more) (conj out [:pre.snippet [:code (code (str/join "\n" body) [])]])))
+          (recur (rest more) (conj out [:pre.snippet [:code (let [text (str/join "\n" body)]
+                                                              (if (and (= l "```keys") (seq *key-names*)) (key-lines text) (code text [])))]])))
         (re-find #"^#{1,4} " l)
         (recur (rest lines) (conj out [:h4 (inline (str/replace l #"^#+ " ""))]))
         (str/starts-with? l "|")
