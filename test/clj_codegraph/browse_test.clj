@@ -221,7 +221,14 @@
               (spit (io/file walks (str id ".edn"))
                     (pr-str {:id id :project (last (str/split base #"/")) :title id :summary "s" :author "test" :steps []
                              :start-here {:nr nr :why (str "why <" id ">")}})))
+            (spit (io/file walks (str (last (str/split base #"/")) ".intro.md"))
+                  "# Why <this>\n\nSee [the _paper_](https://example.org/a_b_c), not [that](javascript:x) or [[fx.walked/a]].\n")
             (let [body (second (get* (str base "/")))]
+              (is (str/includes? body "<h2>Why &lt;this&gt;</h2>"))
+              (is (re-find #"<a href=\"https://example.org/a_b_c\"[^>]*>the _paper_</a>" body))
+              (is (not (str/includes? body "href=\"javascript")))
+              (is (re-find #"href=\"[^\"]+\">fx.walked/a</a>" body) "a link into the code still works")
+              (is (< (str/index-of body "Why &lt;this") (str/index-of body "Start here")))
               (is (= ["y2" "y1" "w" "x"] (map second (re-seq #"walk\?name=(\w+)" body))))
               (is (str/includes? body "Start here"))
               (is (str/includes? body "why &lt;y1&gt;"))))

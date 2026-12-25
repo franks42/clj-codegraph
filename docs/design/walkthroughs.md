@@ -161,6 +161,8 @@ A step without `:in` has no code, such as the one with the goals.
 
 **Start here** (2026-12-24). The project page lists walks with a `:start-here` first, in their reading order, with one line each: Diffie-Hellman, the box, the handshake, Mallory. Other walks follow below, as before.
 
+**An introduction per project** (2026-12-25). `<project>.intro.md` in the folder with the walks shows above "Start here". The first is Frank's "Why hybrid?": why two methods, one key to the outside and two inside, what follows the key exchange, and whether the methods can be replaced. It names a date for the state of the research, because both methods got new theoretical attacks in the last weeks of 2026. Texts can now link to `https://` pages, for sources.
+
 **Mallory comes to visit** (Frank: the honest exchange first, 2026-12-24). A walk of its own, 8 steps, linked from the last step of the honest one: `hybrid-flightdeck-noise.mallory.edn`.
 
 - **First try:** Mallory changes one piece of the honest exchange. All attempts in one table, with who refuses and why.

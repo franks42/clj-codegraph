@@ -177,11 +177,11 @@
   {})
 
 (def ^:private inline-re
-  #"`[^`\n]+`|\*\*[^*\n]+\*\*|\[\[[^\]\n]+\]\]|(?<![\w`])_[^_\n]+_(?![\w`])")
+  #"`[^`\n]+`|\*\*[^*\n]+\*\*|\[\[[^\]\n]+\]\]|\[[^\[\]\n]+\]\(https://[^()\s]+\)|(?<![\w`])_[^_\n]+_(?![\w`])")
 
 (defn- inline
-  "Markdown inline text: `code`, **bold**, _italic_, and [[target]] or [[target|text]]
-  links to a var (with a /), a namespace, or with walk:ID a walk of this project."
+  "Markdown inline text: `code`, **bold**, _italic_, [text](https://...), and [[target]] or
+  [[target|text]] links to a var (with a /), a namespace, or with walk:ID a walk of this project."
   [s]
   (let [m (re-matcher inline-re s)]
     (loop [pos 0 out []]
@@ -194,12 +194,14 @@
                             [:code c]))
                      \* [:strong (inline (subs t 2 (- (count t) 2)))]
                      \_ [:em (inline (subs t 1 (dec (count t))))]
-                     \[ (let [[target label] (str/split (subs t 2 (- (count t) 2)) #"\|" 2)]
-                          [:a.mono {:class (when (str/starts-with? target "walk:") "walk-link")
-                                    :href (cond (str/starts-with? target "walk:") (walk-url (subs target 5))
-                                                (str/includes? target "/") (var-url target)
-                                                :else (ns-url target))}
-                           (or label (let [[n v] (str/split target #"/" 2)] (if (and v (= n (str *here*))) v target)))]))]
+                     \[ (if-let [[_ label url] (re-matches #"\[([^\[\]]+)\]\((.+)\)" t)]
+                          [:a {:href url :rel "noopener noreferrer"} label]
+                          (let [[target label] (str/split (subs t 2 (- (count t) 2)) #"\|" 2)]
+                            [:a.mono {:class (when (str/starts-with? target "walk:") "walk-link")
+                                      :href (cond (str/starts-with? target "walk:") (walk-url (subs target 5))
+                                                  (str/includes? target "/") (var-url target)
+                                                  :else (ns-url target))}
+                             (or label (let [[n v] (str/split target #"/" 2)] (if (and v (= n (str *here*))) v target)))])))]
           (recur (.end m) (cond-> out (< pos b) (conj (subs s pos b)) true (conj node))))
         (seq (cond-> out (< pos (count s)) (conj (subs s pos))))))))
 
@@ -324,7 +326,7 @@
          [:ul.plain (for [{:keys [summary] :as walk} others]
                       [:li (link walk) [:span.what summary]])])])))
 
-(defn- project-html [opts {:keys [layers tests totals walks]}]
+(defn- project-html [opts {:keys [layers tests totals walks intro]}]
   (let [title (:id opts)
         row (fn [{:keys [ns doc vars uses used-by tested-by]}]
               [:tr [:td (ns-link ns)] [:td.what doc]
@@ -333,6 +335,9 @@
             [:h1 title]
             [:p.dim (str (counted (:namespaces totals) "namespace") " with " (counted (:vars totals) "definition")
                          ", and " (counted (:tests totals) "test namespace"))]
+            (when intro
+              (let [[_ title text] (re-matches #"(?s)# ([^\n]+)\n(.*)" intro)]
+                [:section.intro [:h2 (or title "Introduction")] (markdown (or text intro))]))
             (walk-list walks)
             [:p [:a {:href (str *base* "/origins")} "Where side effects come in"]
              [:span.what "The definitions that introduce one themselves, and how many others inherit it."]]
@@ -747,6 +752,12 @@
          (map #(edn/read-string (slurp %)))
          (filterv #(= id (:project %))))))
 
+(defn- intro-in
+  "The introduction written for a project: <id>.intro.md in dir, or nil."
+  [dir id]
+  (when dir
+    (some-> (first (filter #(= (str id ".intro.md") (.getName ^java.io.File %)) (.listFiles (io/file dir)))) slurp)))
+
 (defn- search-html [opts {:keys [text namespaces vars total]}]
   (layout opts (str "Search: " text) ["Search"] text
           [:h1 (if (str/blank? text) "Search" (str "Results for “" text "”"))]
@@ -802,9 +813,9 @@
 
 (defn- project-page
   "[render model] for a path below /p/<id>, or nil."
-  [ask lines walks path req]
+  [ask lines walks intro path req]
   (case path
-    "/" [project-html #(assoc (model/project ask) :walks (walks))]
+    "/" [project-html #(assoc (model/project ask) :walks (walks) :intro (intro))]
     "/walk" (when-let [w (first (filter #(= (param req "name") (:id %)) (walks)))]
               [walk-html #(model/walk-page ask w)])
     "/ns" [namespace-html #(model/namespace-page ask (param req "name"))]
@@ -833,7 +844,7 @@
                  (binding [*base* (str "/p/" (enc id))]
                    (try
                      (if-let [[render model] (project-page (asker socket repo) (partial file-lines repo)
-                                                           #(walks-in walks id) path req)]
+                                                           #(walks-in walks id) #(intro-in walks id) path req)]
                        (do (refresh! repo) (html 200 (render project (model))))
                        (not-found))
                      (catch Exception e

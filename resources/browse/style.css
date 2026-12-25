@@ -34,6 +34,7 @@ li .what, p .what { margin-left: 10px; }
 .doc { max-width: 80ch; white-space: pre-wrap; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
 ul.plain li { padding: 2px 0; overflow-wrap: anywhere; }
+.intro { max-width: 86ch; } .intro h4 { margin: 20px 0 4px; } .intro li { margin: 4px 0; }
 .start-here { max-width: 86ch; margin: 0 0 14px; padding: 10px 16px; background: var(--panel); border-left: 4px solid var(--link); }
 .start-here p { margin: 0 0 6px; } .start-here .what { margin-left: 10px; } .start-here ol { margin: 0; padding-left: 24px; } .start-here li { padding: 4px 0; }
 details { margin: 10px 0; }
