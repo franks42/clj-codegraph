@@ -157,7 +157,7 @@ A step without `:in` has no code, such as the one with the goals.
 - **"Box" isn't NaCl's `box`** (Frank asked). It stands for a KEM ciphertext: you can't put a message in it, and it doesn't show who sent it.
 - Names: `mlkem-` and `x25519-` in front say which half, as in `x25519-secret-1`.
 - **ML-KEM next to X25519** (Frank asked whether ML-KEM sends the secret encrypted): it encrypts the random bytes that the secret is made from, while X25519 sends only a public key. Step 5 has the table, step 4 shows the likeness to Diffie-Hellman.
-- `tools/walks/box.clj` tests 15 claims with throwaway keys.
+- `tools/walks/box.clj` tests 16 claims with throwaway keys.
 
 **Start here** (2026-12-24). The project page lists walks with a `:start-here` first, in their reading order, with one line each: Diffie-Hellman, the box, the handshake, Mallory. Other walks follow below, as before.
 

@@ -40,8 +40,8 @@ _Noise_ is the [Noise Protocol Framework](https://noiseprotocol.org/noise.html),
 
 The name was coined by Perrin, who worked on it with Moxie Marlinspike. The archives we looked at don't say what it refers to. It may be a play on _signal versus noise_. Or it may describe what an eavesdropper sees: [the first design, from February 2013](https://github.com/noiseprotocol/noise_spec/wiki/Noise-design/89afe6ef1c02ddc8a32df6fe5c709f4ac3683014), wanted encrypted files to be "indistinguishable from random", so without the key they're just noise. It isn't a nod to the Signal app, which got its name only in 2014.
 
-The noise inside ML-KEM is something else: small errors that hide its private key.
+In this project's name, _noise_ has two meanings. The handshake follows a pattern from Perrin's Noise. And there's real noise inside: ML-KEM only works because small errors, added on purpose, hide the private key. [[walk:box|What's inside a box]] shows how, in step 4. So noise is added to the signal inside the protocol, and on the wire the encrypted messages look like nothing but noise.
 
-The rest of this project's name says what was changed: _hybrid_ for the two methods, and _FlightDeck_ for the symmetric cipher that replaces Noise's own. It follows a Noise pattern, but can't talk to other Noise programs.
+The rest of the name says what was changed: _hybrid_ for the two methods, and _FlightDeck_ for the symmetric cipher that replaces Noise's own. It follows a Noise pattern, but can't talk to other Noise programs.
 
 _Written by Frank, edited by Claude Opus 5.6, who also wrote the part about the name. The state of the research is that of 25 December 2026._

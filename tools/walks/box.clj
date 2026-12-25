@@ -57,6 +57,8 @@
    "toy numbers: near 48 is yes, near 0 is no" (= [1 0] (map (comp nearest toy-open toy-lock) [1 0]))
    "toy numbers: without the noise, one division gives the private number"
    (= [3] (filter #(= (mod (* 31 3) 97) (mod (* 31 %) 97)) (range 97)))
+   "toy numbers: 93 divided by 31 is 3 on the clock, but 94 divided by 31 is 75"
+   (= [[3] [75]] (for [public [93 94]] (filter #(= public (mod (* 31 %) 97)) (range 97))))
    "toy numbers: both sides calculate nearly the same number, 91 and 92"
    (= [91 92] [(mod (* toy-public 2) 97) (mod (* (:private toy) (first (toy-lock 1))) 97)])
    "the ML-KEM secret is made from Alice's random bytes and Bob's public key, with a hash"
